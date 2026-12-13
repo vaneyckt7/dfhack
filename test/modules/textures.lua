@@ -9,7 +9,8 @@ function test.deleteHandle()
         pixels[i] = 0xff0000ff
     end
 
-    for _ = 1, 20 do
+    local enabler = df.global.enabler
+    for round = 1, 20 do
         local handles, texposes = {}, {}
         for i = 1, 10 do
             handles[i] = dfhack.textures.createTile(pixels, 8, 12)
@@ -26,10 +27,18 @@ function test.deleteHandle()
         dfhack.textures.deleteHandle(handles) -- a second delete does nothing
 
         -- the textures are freed when DF next draws a frame; ask it to draw one
-        delay_until(function()
+        -- DIAGNOSTIC (temporary): log how the wait went
+        local frames, ms0, ticks0, last0 = 0, dfhack.getTickCount(), enabler.gputicks, enabler.gframe_last
+        repeat
             dfhack.screen.invalidate()
-            return not raws[texposes[10]]
-        end)
+            delay()
+            frames = frames + 1
+        until not raws[texposes[10]] or frames >= 300
+        print(('textures diag: round %d freed=%s frames=%d ms=%d draw_requests=%d drew=%s focus=%s flag=%d calc_gfps=%d calc_fps=%d'):format(
+            round, not raws[texposes[10]], frames, dfhack.getTickCount() - ms0,
+            enabler.gputicks - ticks0, enabler.gframe_last ~= last0,
+            dfhack.gui.getCurFocus(true)[1], enabler.flag.whole,
+            enabler.calculated_gfps, enabler.calculated_fps))
         for i = 1, 10 do
             expect.false_(raws[texposes[i]], 'the texpos should be empty')
         end
