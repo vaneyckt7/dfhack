@@ -29,13 +29,30 @@ function test.deleteHandle()
         end
         dfhack.textures.deleteHandle(handles) -- a second delete does nothing
 
+        -- until the frame frees them, the deleted textures keep their texpos
+        local early = dfhack.textures.createTile(pixels, 8, 12)
+        local early_texpos = dfhack.textures.getTexposByHandle(early)
+        for i = 1, 10 do
+            expect.ne(texposes[i], early_texpos, 'a texpos should not be reused before it is freed')
+        end
+        dfhack.textures.deleteHandle(early)
+
         -- the textures are freed when DF next draws a frame; ask it to draw one
         repeat
             dfhack.screen.invalidate()
             delay()
         until not raws[texposes[10]] or dfhack.getTickCount() > deadline
+        local emptied = {}
         for i = 1, 10 do
             expect.false_(raws[texposes[i]], 'the texpos should be empty')
+            emptied[texposes[i]] = true
         end
+
+        local size = #raws
+        local again = dfhack.textures.createTile(pixels, 8, 12)
+        expect.true_(emptied[dfhack.textures.getTexposByHandle(again)],
+            'a new texture should get an emptied texpos')
+        expect.eq(size, #raws, 'the raws should not grow')
+        dfhack.textures.deleteHandle(again)
     end
 end

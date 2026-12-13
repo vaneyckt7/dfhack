@@ -48,7 +48,8 @@ DFHACK_EXPORT long getTexposByHandle(TexposHandle handle);
  * Delete all info about texture by TexposHandle.
  * The handle is invalid at once. The texture itself is freed when the next
  * frame is rendered, because the render thread may still be drawing it.
- * Stop drawing the texture first: DF's anchored tile layers crash on an empty texpos.
+ * Stop drawing the texture first: DF's anchored tile layers crash on an empty texpos,
+ * and a texture made later may be given the same texpos.
  */
 DFHACK_EXPORT void deleteHandle(TexposHandle handle);
 

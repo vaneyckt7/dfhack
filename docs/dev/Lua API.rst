@@ -3449,7 +3449,7 @@ If reserved range buffer limit has been reached, dynamic range will be used by d
   Deletes all metadata and texture(s) related to the given handle(s). The handles
   become invalid after this call. The memory is freed when the next frame is
   rendered. Stop drawing a texture before you delete it: its ``texpos`` is
-  left empty and is not given to another texture. Most of DF's drawing skips an
+  left empty until a texture made later is given it. Most of DF's drawing skips an
   empty ``texpos``, but the anchored layers (``screentexpos_anchored`` and
   ``screentexpos_top_anchored``) do not.
 

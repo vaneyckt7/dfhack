@@ -67,6 +67,7 @@ struct DeletedTexture {
     bool delayed; // was waiting for registration, which holds a reference too
 };
 static std::vector<DeletedTexture> g_deleted;
+static std::vector<long> g_free_texpos; // dynamic slots emptied by flushDeleted()
 static std::mutex g_adding_mutex;
 static std::atomic<bool> loading_state = false;
 static SDL_Surface* dummy_surface = NULL;
@@ -105,6 +106,12 @@ SDL_Surface* canonicalize_format(SDL_Surface* src) {
 // register surface in texture raws, get a texpos
 static long add_texture(SDL_Surface* surface) {
     std::lock_guard<std::mutex> lg_add_texture(g_adding_mutex);
+    if (!g_free_texpos.empty()) {
+        auto texpos = g_free_texpos.back();
+        g_free_texpos.pop_back();
+        enabler->textures.raws[texpos] = surface;
+        return texpos;
+    }
     auto texpos = enabler->textures.raws.size();
     enabler->textures.raws.push_back(surface);
     return texpos;
@@ -305,10 +312,13 @@ void Textures::flushDeleted() {
         auto pos = static_cast<size_t>(deleted.texpos);
         // after a texture reset, the game has already dropped the surface from its slot
         if (deleted.texpos > 0 && pos < raws.size() && raws[pos] == deleted.surface) {
-            // the slot stays empty, so anything that still holds this texpos never
-            // gets another texture; most DF drawing skips empty slots (anchored tiles do not)
+            // most DF drawing skips empty slots (anchored tiles do not)
             raws[pos] = NULL;
             freed_texpos.insert(deleted.texpos);
+            // a dynamic slot goes to the next new texture; DF does not reuse a slot it
+            // did not empty itself, and it tidies its tile cache (below) before it draws
+            if (deleted.texpos >= enabler->textures.init_texture_size)
+                g_free_texpos.push_back(deleted.texpos);
             refs++;
         }
         while (refs-- > 0)
