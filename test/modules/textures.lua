@@ -9,6 +9,10 @@ function test.deleteHandle()
         pixels[i] = 0xff0000ff
     end
 
+    -- a time limit, not a frame limit: DF can run 1000+ frames without drawing,
+    -- e.g. just after it starts
+    local deadline = dfhack.getTickCount() + 10000
+
     for _ = 1, 20 do
         local handles, texposes = {}, {}
         for i = 1, 10 do
@@ -25,12 +29,11 @@ function test.deleteHandle()
         end
         dfhack.textures.deleteHandle(handles) -- a second delete does nothing
 
-        -- the textures are freed when DF next draws a frame; ask it to draw one.
-        -- the limit is high because DF can run 100+ sim frames between two draws
-        delay_until(function()
+        -- the textures are freed when DF next draws a frame; ask it to draw one
+        repeat
             dfhack.screen.invalidate()
-            return not raws[texposes[10]]
-        end, 1000)
+            delay()
+        until not raws[texposes[10]] or dfhack.getTickCount() > deadline
         for i = 1, 10 do
             expect.false_(raws[texposes[i]], 'the texpos should be empty')
         end
