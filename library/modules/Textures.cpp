@@ -277,11 +277,13 @@ void Textures::deleteHandle(TexposHandle handle) {
     if (auto it = g_handle_to_reserved_texpos.find(handle); it != g_handle_to_reserved_texpos.end()) {
         deleted.texpos = it->second;
         g_handle_to_reserved_texpos.erase(it);
-    } else if (auto it = g_handle_to_texpos.find(handle); it != g_handle_to_texpos.end()) {
+    }
+    if (auto it = g_handle_to_texpos.find(handle); it != g_handle_to_texpos.end()) {
         deleted.texpos = it->second;
         g_handle_to_texpos.erase(it);
-    } else if (auto it = std::find(g_delayed_regs.begin(), g_delayed_regs.end(), handle);
-               it != g_delayed_regs.end()) {
+    }
+    if (auto it = std::find(g_delayed_regs.begin(), g_delayed_regs.end(), handle);
+        it != g_delayed_regs.end()) {
         deleted.delayed = true;
         g_delayed_regs.erase(it);
     }
