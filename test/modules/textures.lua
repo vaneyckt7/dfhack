@@ -24,8 +24,11 @@ function test.deleteHandle()
         end
         dfhack.textures.deleteHandle(handles) -- a second delete does nothing
 
-        -- the textures are freed when the next frame is rendered
-        delay_until(function() return not raws[texposes[10]] end)
+        -- the textures are freed when DF next draws a frame; ask it to draw one
+        delay_until(function()
+            dfhack.screen.invalidate()
+            return not raws[texposes[10]]
+        end)
         for i = 1, 10 do
             expect.false_(raws[texposes[i]], 'the texpos should be empty')
         end
