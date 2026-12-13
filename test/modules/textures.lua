@@ -1,4 +1,5 @@
 config.target = 'core'
+config.mode = 'title' -- DF draws no frames, so frees nothing, until a screen is up
 
 local raws = df.global.enabler.textures.raws
 
