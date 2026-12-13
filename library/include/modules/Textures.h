@@ -78,7 +78,7 @@ void init(DFHack::color_ostream& out);
  * Free the textures of deleted handles. Call this only from the simulation
  * thread while the render thread waits for it (dfhooks_prerender).
  */
-void flushDeleted();
+DFHACK_EXPORT void flushDeleted();
 
 /**
  * Call this when DFHack is being unloaded.
