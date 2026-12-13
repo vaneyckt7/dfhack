@@ -305,8 +305,8 @@ void Textures::flushDeleted() {
         auto pos = static_cast<size_t>(deleted.texpos);
         // after a texture reset, the game has already dropped the surface from its slot
         if (deleted.texpos > 0 && pos < raws.size() && raws[pos] == deleted.surface) {
-            // the slot stays empty: DF skips empty slots when it draws, and
-            // anything that still holds this texpos must not get another texture
+            // the slot stays empty, so anything that still holds this texpos never
+            // gets another texture; most DF drawing skips empty slots (anchored tiles do not)
             raws[pos] = NULL;
             freed_texpos.insert(deleted.texpos);
             refs++;
