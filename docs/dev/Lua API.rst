@@ -3447,7 +3447,9 @@ If reserved range buffer limit has been reached, dynamic range will be used by d
 
   ``handle`` here can be single ``TexposHandle`` or an array of ``TexposHandle``.
   Deletes all metadata and texture(s) related to the given handle(s). The handles
-  become invalid after this call.
+  become invalid after this call. The memory is freed when the next frame is
+  rendered. The ``texpos`` of a deleted texture is never given to another
+  texture, and DF draws nothing for it.
 
 
 Filesystem module
