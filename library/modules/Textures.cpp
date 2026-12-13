@@ -265,32 +265,29 @@ std::vector<TexposHandle> Textures::createTileset(std::vector<uint32_t>& pixels,
 }
 
 void Textures::deleteHandle(TexposHandle handle) {
+    // THROWAWAY: the old code from develop, to check the test catches it
     if (!enabler)
         return;
-    auto surface = g_handle_to_surface.find(handle);
-    if (surface == g_handle_to_surface.end())
-        return;
 
-    // The render thread may be drawing from the surface right now, so only
-    // forget the handle here. flushDeleted() frees the surface.
-    DeletedTexture deleted{surface->second, -1, false};
-    if (auto it = g_handle_to_reserved_texpos.find(handle); it != g_handle_to_reserved_texpos.end()) {
-        deleted.texpos = it->second;
-        g_handle_to_reserved_texpos.erase(it);
+    auto texpos = Textures::getTexposByHandle(handle);
+    if (texpos > 0) {
+        std::lock_guard<std::mutex> lg_add_texture(g_adding_mutex);
+        if (static_cast<size_t>(texpos) < enabler->textures.raws.size())
+            enabler->textures.raws[texpos] = NULL;
     }
-    if (auto it = g_handle_to_texpos.find(handle); it != g_handle_to_texpos.end()) {
-        deleted.texpos = it->second;
-        g_handle_to_texpos.erase(it);
-    }
+    if (g_handle_to_reserved_texpos.contains(handle))
+        g_handle_to_reserved_texpos.erase(handle);
+    if (g_handle_to_texpos.contains(handle))
+        g_handle_to_texpos.erase(handle);
     if (auto it = std::find(g_delayed_regs.begin(), g_delayed_regs.end(), handle);
-        it != g_delayed_regs.end()) {
-        deleted.delayed = true;
+        it != g_delayed_regs.end())
         g_delayed_regs.erase(it);
+    if (g_handle_to_surface.contains(handle)) {
+        auto surface = g_handle_to_surface[handle];
+        while (surface->refcount)
+            DFSDL_FreeSurface(surface);
+        g_handle_to_surface.erase(handle);
     }
-    g_handle_to_surface.erase(surface);
-
-    std::lock_guard<std::mutex> lg(g_adding_mutex);
-    g_deleted.push_back(deleted);
 }
 
 void Textures::flushDeleted() {
