@@ -9,9 +9,6 @@ function test.deleteHandle()
         pixels[i] = 0xff0000ff
     end
 
-    -- a time limit, not a frame limit: DF can run 1000+ frames without drawing,
-    -- e.g. just after it starts
-    local deadline = dfhack.getTickCount() + 10000
     local ours = {} -- every texpos this test was given; it deletes them all
 
     for _ = 1, 20 do
@@ -40,7 +37,10 @@ function test.deleteHandle()
         end
         dfhack.textures.deleteHandle(early)
 
-        -- the textures are freed when DF next draws a frame; ask it to draw one
+        -- the textures are freed when DF next draws a frame; ask it to draw one.
+        -- a time limit, not a frame limit: DF can run 1000+ frames without drawing,
+        -- e.g. just after it starts
+        local deadline = dfhack.getTickCount() + 10000
         repeat
             dfhack.screen.invalidate()
             delay()
