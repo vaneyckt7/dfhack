@@ -42,7 +42,7 @@ set_source_files_properties( Brushes.h PROPERTIES HEADER_FILE_ONLY TRUE )
 
 option(BUILD_SUPPORTED "Build the supported plugins (reveal, probe, etc.)." ON)
 if(BUILD_SUPPORTED)
-    dfhack_plugin(issue5585ab issue5585ab.cpp)  # THROWAWAY issue 5585 A/B, never merge
+    dfhack_plugin(issue5585ab issue5585ab.cpp issue5585ab_c.cpp)  # THROWAWAY issue 5585 A/B, never merge
     dfhack_plugin(3dveins 3dveins.cpp)
     dfhack_plugin(army-controller-sanity army-controller-sanity.cpp)
     dfhack_plugin(add-spatter add-spatter.cpp LINK_LIBRARIES lua)
