@@ -2111,8 +2111,640 @@ static void updateReportToRelevantUnits_pr() {
     }
 }
 
-// ===== PR #5583 versions again (placement control), renamed *_pb =====
-static void manageJobStartedEvent_pb(color_ostream& out) {
+namespace ab_const {   // defined in issue5585ab_c.cpp, dynamically initialised from df::global at plugin load
+    extern decltype(df::global::building_next_id) const building_next_id;
+    extern decltype(df::global::item_next_id) const item_next_id;
+    extern decltype(df::global::world) const world;
+}
+
+// ===== original, copy 1, renamed *_o1 =====
+static void manageJobStartedEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = df::global::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+    for (df::unit* unit : df::global::world->units.active) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+    for (auto unit : df::global::world->units.all) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::item_next_id)
+        return;
+    if ( nextItem >= *df::global::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+    size_t index = df::item::binsearch_index(df::global::world->items.all, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < df::global::world->items.all.size(); a++ ) {
+        df::item* item = df::global::world->items.all[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *df::global::item_next_id;
+}
+
+static void manageBuildingEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *df::global::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    for (auto c : df::global::world->event.constructions) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    for (auto unit : df::global::world->units.all) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_o1(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    for (auto unit : df::global::world->units.all) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_o1() {
+    if (!df::global::world)
+        return;
+    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = df::global::world->frame_counter;
+
+    for (auto unit : df::global::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== PR #5583, copy 1, renamed *_p1 =====
+static void manageJobStartedEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
 
@@ -2146,7 +2778,7 @@ static void manageJobStartedEvent_pb(color_ostream& out) {
     startedJobs = std::move(newStartedJobs);
 }
 
-static void manageJobCompletedEvent_pb(color_ostream& out) {
+static void manageJobCompletedEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
 
@@ -2385,7 +3017,7 @@ static void manageJobCompletedEvent_pb(color_ostream& out) {
     prevJobs = std::move(nowJobs);
 }
 
-static void manageNewUnitActiveEvent_pb(color_ostream& out) {
+static void manageNewUnitActiveEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
 
@@ -2410,7 +3042,7 @@ static void manageNewUnitActiveEvent_pb(color_ostream& out) {
     activeUnits = std::move(next_activeUnits);
 }
 
-static void manageUnitDeathEvent_pb(color_ostream& out) {
+static void manageUnitDeathEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
     multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
@@ -2439,7 +3071,7 @@ static void manageUnitDeathEvent_pb(color_ostream& out) {
     }
 }
 
-static void manageItemCreationEvent_pb(color_ostream& out) {
+static void manageItemCreationEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
     if (!df::global::item_next_id)
@@ -2486,7 +3118,7 @@ static void manageItemCreationEvent_pb(color_ostream& out) {
     nextItem = *df::global::item_next_id;
 }
 
-static void manageBuildingEvent_pb(color_ostream& out) {
+static void manageBuildingEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
     if (!df::global::building_next_id)
@@ -2538,7 +3170,7 @@ static void manageBuildingEvent_pb(color_ostream& out) {
     });
 }
 
-static void manageConstructionEvent_pb(color_ostream& out) {
+static void manageConstructionEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
     //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
@@ -2584,7 +3216,7 @@ static void manageConstructionEvent_pb(color_ostream& out) {
     }
 }
 
-static void manageSyndromeEvent_pb(color_ostream& out) {
+static void manageSyndromeEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
     multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
@@ -2619,7 +3251,7 @@ static void manageSyndromeEvent_pb(color_ostream& out) {
     lastSyndromeTime = highestTime;
 }
 
-static void manageEquipmentEvent_pb(color_ostream& out) {
+static void manageEquipmentEvent_p1(color_ostream& out) {
     if (!df::global::world)
         return;
     multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
@@ -2729,7 +3361,7 @@ static void manageEquipmentEvent_pb(color_ostream& out) {
     });
 }
 
-static void updateReportToRelevantUnits_pb() {
+static void updateReportToRelevantUnits_p1() {
     if (!df::global::world)
         return;
     if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
@@ -2751,640 +3383,8 @@ static void updateReportToRelevantUnits_pb() {
     }
 }
 
-// ===== original versions again (placement control), renamed *_ob =====
-static void manageJobStartedEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-
-    // iterate event handler callbacks
-    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
-
-    std::vector<int32_t> newStartedJobs;
-    newStartedJobs.reserve(startedJobs.size());
-
-    for (const auto jobPtr : df::global::world->jobs.list) {
-        // posting_index of -1 implies a worker has been assigned to a new job.
-        if (jobPtr->posting_index == -1) {
-            auto jobId = jobPtr->id;
-            newStartedJobs.push_back(jobId);
-            /*
-             * The startedJobs set peaks at the number of work-eligible citizens.
-             * This set is small enough to fit comfortably in the CPU caches,
-             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
-             * ensuring better memory locality and thus more efficiency than a hashmap
-             * where memory access tends to be all over the place.
-             */
-            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
-                for (auto &[_,handle] : copy) {
-                    DEBUG(log,out).print("calling handler for job started event\n");
-                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
-                }
-            }
-        }
-    }
-    startedJobs = std::move(newStartedJobs);
-}
-
-static void manageJobCompletedEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-
-    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
-    std::vector<JobCompleteData> nowJobs;
-    // predict the size in advance, this will prevent or reduce memory reallocation.
-    nowJobs.reserve(prevJobs.size());
-    for (const auto jobPtr : df::global::world->jobs.list) {
-        auto& job = *jobPtr;
-
-        auto seenIt = seenJobs.find(job.id);
-        if (seenIt != seenJobs.end()) {
-            /*
-             * No reference here, to prevent dangling reference situation
-             * when job is re-cloned.
-             */
-            auto seenJob = seenIt->second.get();
-            // The key here is to strategically check the most important bits to reduce churn.
-            if (seenJob->flags.whole != job.flags.whole
-                    || (seenJob->items.size() != job.items.size())
-                    || (seenJob->general_refs.size() != job.general_refs.size())) {
-                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
-            }
-        } else if (job.completion_timer != -1 || job.flags.bits.working) {
-            // Restrict additions to seenJobs to jobs that we know have started.
-            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
-        }
-
-        if (job.completion_timer == -1 && job.flags.bits.working) {
-            auto ait = actionDrivenJobs.find(job.id);
-            if (ait == actionDrivenJobs.end()) {
-                if (df::unit* worker = Job::getWorker(&job))
-                    ait = actionDrivenJobs.emplace(job.id,
-                        ActionDrivenJobData{worker->id, -1, -1}).first;
-            }
-            if (ait != actionDrivenJobs.end()) {
-                auto& data = ait->second;
-                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
-                if (!unit || unit->job.current_job != &job) {
-                    // worker lost or swapped; re-register on a later poll
-                    actionDrivenJobs.erase(ait);
-                } else {
-                    for (auto action : unit->actions) {
-                        if (action->type == unit_action_type::Job) {
-                            data.action_timer = action->data.job.timer;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        /*
-         * We still need to push back all jobs to maintain the invariant of the
-         * algorithm used with prevJobs and nowJobs.
-         *
-         * Consider a list of job IDs from the job list, including those
-         * that haven't started:
-         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
-         *
-         * We push back all jobs, including those that haven't started or have
-         * been assigned yet. Jobs that haven't started or finished have a
-         * completion_timer of -1.
-         *
-         * If we don't push back all jobs to the vector, we could encounter
-         * this situation:
-         *
-         * prevJob IDs (jobs with completion_timer != -1):
-         * 2, 4, 8, 10
-         *
-         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
-         * 1, 2, 4, 8, 10
-         *
-         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
-         * But, nowJobs is not greater than or equal to prevJobs because the ID
-         * 1 in nowJobs is less than the smallest ID in prevJobs,
-         * which breaks the algorithm.
-         */
-        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
-    }
-
-    // Do we want this check?
-    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
-
-    // uncomment if bay12 changes things to make job IDs not be in ascending order.
-    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
-
-#if 0
-    //testing info on job initiation/completion
-    //newly allocated jobs
-    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
-        if ( prevJobs.find((*j).first) != prevJobs.end() )
-            continue;
-
-        df::job& job1 = *(*j).second;
-        out.print("new job\n"
-            "  location         : {:#X}\n"
-            "  id               : {}\n"
-            "  type             : {} {}\n"
-            "  working          : {}\n"
-            "  completion_timer : {}\n"
-            "  workerID         : {}\n"
-            "  time             : {} -> {}\n"
-            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
-    }
-    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
-        df::job& job0 = *(*i).second;
-        auto j = nowJobs.find((*i).first);
-        if ( j == nowJobs.end() ) {
-            out.print("job deallocated\n"
-                "  location         : {:#X}\n"
-                "  id               : {}\n"
-                "  type             : {} {}\n"
-                "  working          : {}\n"
-                "  completion_timer : {}\n"
-                "  workerID         : {}\n"
-                "  time             : {} -> {}\n"
-                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
-            continue;
-        }
-        df::job& job1 = *(*j).second;
-
-        if ( job0.flags.bits.working == job1.flags.bits.working &&
-               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
-               getWorkerID(&job0) == getWorkerID(&job1) )
-            continue;
-
-        out.print("job change\n"
-            "  location         : {:#X} -> {:#X}\n"
-            "  id               : {} -> {}\n"
-            "  type             : {} -> {}\n"
-            "  type             : {} -> {}\n"
-            "  working          : {} -> {}\n"
-            "  completion timer : {} -> {}\n"
-            "  workerID         : {} -> {}\n"
-            "  time             : {} -> {}\n"
-            "\n",
-            job0.list_link->item, job1.list_link->item,
-            job0.id, job1.id,
-            job0.job_type, job1.job_type,
-            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
-            job0.flags.bits.working, job1.flags.bits.working,
-            job0.completion_timer, job1.completion_timer,
-            getWorkerID(&job0), getWorkerID(&job1),
-            tick0, tick1
-        );
-    }
-#endif
-
-    auto prevIt = prevJobs.begin();
-    auto nowIt = nowJobs.begin();
-    int32_t tick = df::global::world->frame_counter;
-    /*
-     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
-     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
-     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
-     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
-     * than any in prevJobs.
-     */
-    while (prevIt != prevJobs.end()) {
-        auto& prevJob = *prevIt;
-        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
-            // recently finished or cancelled job
-            bool completed = prevJob.completion_timer == 0;
-            if (!completed) {
-                /*
-                 * Jobs whose work is tracked by the worker's Job unit action
-                 * are deleted the same tick they complete, before
-                 * completion_timer ever reaches 0. If the last observed action
-                 * timer was close enough to expiring that it could have hit 0
-                 * during the elapsed ticks, count it as a completion.
-                 */
-                auto ait = actionDrivenJobs.find(prevJob.id);
-                if (ait != actionDrivenJobs.end()
-                        && prevJob.flags.bits.working
-                        && !prevJob.flags.bits.suspend
-                        && !prevJob.flags.bits.item_lost
-                        && ait->second.action_timer >= 0
-                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
-                    completed = true;
-                }
-            }
-            actionDrivenJobs.erase(prevJob.id);
-            if (completed && !prevJob.flags.bits.repeat) {
-                // It should be in seenJobs.
-                auto seenIt = seenJobs.find(prevJob.id);
-                if (seenIt != seenJobs.end()) {
-                    df::job& seenJob = *seenIt->second;
-                    for (auto& [_, handle] : copy) {
-                        DEBUG(log, out).print("calling handler for job completed event\n");
-                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
-                    }
-                    seenJobs.erase(prevJob.id);
-                }
-            }
-        } else { // prevIt job ID and nowIt job ID are equal.
-            // could have just finished if it's a repeat job
-            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
-                    && nowIt->completion_timer == -1) {
-                // It should be in seenJobs.
-                auto seenIt = seenJobs.find(prevJob.id);
-                if (seenIt != seenJobs.end()) {
-                    df::job& seenJob = *seenIt->second;
-                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
-                    for (auto& [_, handle] : copy) {
-                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
-                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
-                    }
-                }
-            }
-            // prevIt has caught up to nowIt.
-            ++nowIt;
-        }
-        ++prevIt;
-    }
-
-    /*
-     * Clean up garbage, if any.
-     * Jobs may be missed if tick delta > zero,
-     * and possibly other circumstances.
-     * To prevent leaking memory, we need to cleanup
-     * these missed jobs.
-     */
-    if (seenJobs.size() > nowJobs.size() * 2) {
-        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
-        newMap.reserve(nowJobs.size());
-        for (auto& data : nowJobs) {
-            auto it = seenJobs.find(data.id);
-            if (it != seenJobs.end()) {
-                newMap.emplace(std::move(*it));
-            }
-        }
-        seenJobs.swap(newMap);
-    }
-
-    prevJobs = std::move(nowJobs);
-}
-
-static void manageNewUnitActiveEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-
-    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
-    unordered_set<int32_t> next_activeUnits;
-    vector<int32_t> newly_active_unit_ids;
-    for (df::unit* unit : df::global::world->units.active) {
-        if (!Units::isActive(unit))
-            continue;
-        next_activeUnits.emplace(unit->id);
-        if (!activeUnits.count(unit->id))
-            newly_active_unit_ids.emplace_back(unit->id);
-    }
-    for (int32_t unit_id : newly_active_unit_ids) {
-        for (auto &[_,handle] : copy) {
-            DEBUG(log,out).print("calling handler for new unit event\n");
-            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
-        }
-    }
-    activeUnits = std::move(next_activeUnits);
-}
-
-static void manageUnitDeathEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
-    vector<int32_t> dead_unit_ids;
-    for (auto unit : df::global::world->units.all) {
-        //if ( unit->counters.death_id == -1 ) {
-        if ( Units::isActive(unit) ) {
-            livingUnits.insert(unit->id);
-            continue;
-        }
-        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
-        //dead: if dead since last check, trigger events
-        if ( livingUnits.find(unit->id) == livingUnits.end() )
-            continue;
-        livingUnits.erase(unit->id);
-        dead_unit_ids.emplace_back(unit->id);
-    }
-
-    for (int32_t unit_id : dead_unit_ids) {
-        for (auto &[_,handle] : copy) {
-            DEBUG(log,out).print("calling handler for unit death event\n");
-            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
-        }
-    }
-}
-
-static void manageItemCreationEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-    if (!df::global::item_next_id)
-        return;
-    if ( nextItem >= *df::global::item_next_id ) {
-        return;
-    }
-
-    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
-    size_t index = df::item::binsearch_index(df::global::world->items.all, nextItem, false);
-    if ( index != 0 ) index--;
-
-    std::vector<int32_t> created_items;
-    for ( size_t a = index; a < df::global::world->items.all.size(); a++ ) {
-        df::item* item = df::global::world->items.all[a];
-        //already processed
-        if ( item->id < nextItem )
-            continue;
-        //invaders
-        if ( item->flags.bits.foreign )
-            continue;
-        //traders who bring back your items?
-        if ( item->flags.bits.trader )
-            continue;
-        //migrants
-        if ( item->flags.bits.owned )
-            continue;
-        //spider webs don't count
-        if ( item->flags.bits.spider_web )
-            continue;
-        created_items.push_back(item->id);
-    }
-
-    // handle all created items
-    for (int32_t item_id : created_items) {
-        for (auto &[_,handle] : copy) {
-            DEBUG(log,out).print("calling handler for item created event\n");
-            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
-        }
-    }
-
-    nextItem = *df::global::item_next_id;
-}
-
-static void manageBuildingEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-    if (!df::global::building_next_id)
-        return;
-    /*
-     * TODO: could be faster
-     * consider looking at jobs: building creation / destruction
-     **/
-    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
-    //first alert people about new buildings
-    vector<int32_t> new_buildings;
-    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
-        int32_t index = df::building::binsearch_index(df::global::world->buildings.all, a);
-        if ( index == -1 ) {
-            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
-            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
-            continue;
-        }
-        buildings.insert(a);
-        new_buildings.emplace_back(a);
-
-    }
-    nextBuilding = *df::global::building_next_id;
-
-    //now alert people about destroyed buildings
-    for ( auto it = buildings.begin(); it != buildings.end(); ) {
-        int32_t id = *it;
-        int32_t index = df::building::binsearch_index(df::global::world->buildings.all,id);
-        if ( index != -1 ) {
-            ++it;
-            continue;
-        }
-
-        for (auto &[_,handle] : copy) {
-            DEBUG(log,out).print("calling handler for destroyed building event\n");
-            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
-        }
-        it = buildings.erase(it);
-    }
-
-    //alert people about newly created buildings
-    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
-        for (auto &[_,handle] : copy) {
-            DEBUG(log,out).print("calling handler for created building event\n");
-            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
-        }
-    });
-}
-
-static void manageConstructionEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
-
-    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
-
-    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
-    next_construction_set.reserve(constructions.bucket_count());
-    vector<df::construction> new_constructions;
-
-    // find new constructions - swapping found constructions over from constructions to next_construction_set
-    for (auto c : df::global::world->event.constructions) {
-        auto &construction = *c;
-        auto it = constructions.find(construction);
-        if (it == constructions.end()) {
-            // handle new construction event later
-            new_constructions.emplace_back(construction);
-        }
-        else {
-            constructions.erase(it);
-        }
-        next_construction_set.emplace(construction);
-    }
-
-    constructions.swap(next_construction_set);
-
-    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
-    for (auto& construction : next_construction_set) {
-        // handle construction removed event
-        for (const auto &[_,handle]: copy) {
-            DEBUG(log,out).print("calling handler for destroyed construction event\n");
-            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
-        }
-    }
-
-    // now handle all the new constructions
-    for (auto& construction : new_constructions) {
-        for (const auto &[_,handle]: copy) {
-            DEBUG(log,out).print("calling handler for created construction event\n");
-            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
-        }
-    }
-}
-
-static void manageSyndromeEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
-    int32_t highestTime = -1;
-
-    std::vector<SyndromeData> new_syndrome_data;
-    for (auto unit : df::global::world->units.all) {
-
-/*
-        if ( unit->flags1.bits.inactive )
-            continue;
-*/
-        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
-            df::unit_syndrome* syndrome = unit->syndromes.active[b];
-            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
-            if ( startTime > highestTime )
-                highestTime = startTime;
-            if ( startTime <= lastSyndromeTime )
-                continue;
-
-            new_syndrome_data.emplace_back(unit->id, b);
-        }
-    }
-    for (auto& data : new_syndrome_data) {
-        for (auto &[_,handle] : copy) {
-            DEBUG(log,out).print("calling handler for syndrome event\n");
-            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
-        }
-    }
-
-    lastSyndromeTime = highestTime;
-}
-
-static void manageEquipmentEvent_ob(color_ostream& out) {
-    if (!df::global::world)
-        return;
-    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
-
-    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
-    unordered_set<int32_t> currentlyEquipped;
-
-    vector<InventoryChangeData> equipment_pickups;
-    vector<InventoryChangeData> equipment_drops;
-    vector<InventoryChangeData> equipment_changes;
-
-
-    // This vector stores the pointers to newly created changed items
-    // needed as the stack allocated temporary (in the loop) is lost when we go to
-    // handle the event calls, so we move that data to the heap if its needed,
-    // and then once we are done we delete everything.
-    vector<InventoryItem*> changed_items;
-
-    for (auto unit : df::global::world->units.all) {
-        itemIdToInventoryItem.clear();
-        currentlyEquipped.clear();
-        /*if ( unit->flags1.bits.inactive )
-            continue;
-        */
-
-        auto oldEquipment = equipmentLog.find(unit->id);
-        bool hadEquipment = oldEquipment != equipmentLog.end();
-        vector<InventoryItem>* temp;
-        if ( hadEquipment ) {
-            temp = &((*oldEquipment).second);
-        } else {
-            temp = new vector<InventoryItem>;
-        }
-        //vector<InventoryItem>& v = (*oldEquipment).second;
-        vector<InventoryItem>& v = *temp;
-        for (auto & i : v) {
-            itemIdToInventoryItem[i.itemId] = i;
-        }
-        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
-            df::unit_inventory_item* dfitem_new = unit->inventory[b];
-            currentlyEquipped.insert(dfitem_new->item->id);
-            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
-            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
-            if ( c == itemIdToInventoryItem.end() ) {
-                //new item equipped (probably just picked up)
-                changed_items.emplace_back(new InventoryItem(item_new));
-                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
-                continue;
-            }
-            InventoryItem item_old = c->second;
-
-            df::unit_inventory_item& item0 = item_old.item;
-            df::unit_inventory_item& item1 = item_new.item;
-            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
-                continue;
-            //some sort of change in how it's equipped
-            changed_items.emplace_back(new InventoryItem(item_new));
-            InventoryItem* item_new_ptr = changed_items.back();
-            changed_items.emplace_back(new InventoryItem(item_old));
-            InventoryItem* item_old_ptr = changed_items.back();
-            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
-        }
-        //check for dropped items
-        for (auto i : v) {
-            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
-                continue;
-            //TODO: delete ptr if invalid
-            changed_items.emplace_back(new InventoryItem(i));
-            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
-        }
-        if ( !hadEquipment )
-            delete temp;
-
-        //update equipment
-        vector<InventoryItem>& equipment = equipmentLog[unit->id];
-        equipment.clear();
-        for (auto dfitem : unit->inventory) {
-            InventoryItem item(dfitem->item->id, *dfitem);
-            equipment.push_back(item);
-        }
-    }
-
-    // now handle events
-    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
-        for (auto &[_, handle] : copy) {
-            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
-            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
-        }
-    });
-    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
-        for (auto &[_, handle] : copy) {
-            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
-            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
-        }
-    });
-    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
-        for (auto &[_, handle] : copy) {
-            DEBUG(log,out).print("calling handler for inventory change event\n");
-            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
-        }
-    });
-
-    // clean up changed items list
-    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
-        delete p;
-    });
-}
-
-static void updateReportToRelevantUnits_ob() {
-    if (!df::global::world)
-        return;
-    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
-        return;
-    reportToRelevantUnitsTime = df::global::world->frame_counter;
-
-    for (auto unit : df::global::world->units.all) {
-        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
-            if ( b == df::unit_report_type::Sparring )
-                continue;
-            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
-                int32_t report = unit->reports.log[b][c];
-                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
-                    continue;
-                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
-            }
-        }
-    }
-}
-
-namespace ab_const {   // defined in issue5585ab_c.cpp, dynamically initialised from df::global at plugin load
-    extern decltype(df::global::building_next_id) const building_next_id;
-    extern decltype(df::global::item_next_id) const item_next_id;
-    extern decltype(df::global::world) const world;
-}
-
-// ===== original versions reading const global pointers, renamed *_c =====
-static void manageJobStartedEvent_c(color_ostream& out) {
+// ===== original reading const global pointers, copy 1, renamed *_c1 =====
+static void manageJobStartedEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
 
@@ -3417,7 +3417,7 @@ static void manageJobStartedEvent_c(color_ostream& out) {
     startedJobs = std::move(newStartedJobs);
 }
 
-static void manageJobCompletedEvent_c(color_ostream& out) {
+static void manageJobCompletedEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
 
@@ -3655,7 +3655,7 @@ static void manageJobCompletedEvent_c(color_ostream& out) {
     prevJobs = std::move(nowJobs);
 }
 
-static void manageNewUnitActiveEvent_c(color_ostream& out) {
+static void manageNewUnitActiveEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
 
@@ -3678,7 +3678,7 @@ static void manageNewUnitActiveEvent_c(color_ostream& out) {
     activeUnits = std::move(next_activeUnits);
 }
 
-static void manageUnitDeathEvent_c(color_ostream& out) {
+static void manageUnitDeathEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
     multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
@@ -3705,7 +3705,7 @@ static void manageUnitDeathEvent_c(color_ostream& out) {
     }
 }
 
-static void manageItemCreationEvent_c(color_ostream& out) {
+static void manageItemCreationEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
     if (!ab_const::item_next_id)
@@ -3750,7 +3750,7 @@ static void manageItemCreationEvent_c(color_ostream& out) {
     nextItem = *ab_const::item_next_id;
 }
 
-static void manageBuildingEvent_c(color_ostream& out) {
+static void manageBuildingEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
     if (!ab_const::building_next_id)
@@ -3800,7 +3800,7 @@ static void manageBuildingEvent_c(color_ostream& out) {
     });
 }
 
-static void manageConstructionEvent_c(color_ostream& out) {
+static void manageConstructionEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
     //unordered_set<df::construction*> constructionsNow(ab_const::world->event.constructions.begin(), ab_const::world->event.constructions.end());
@@ -3845,7 +3845,7 @@ static void manageConstructionEvent_c(color_ostream& out) {
     }
 }
 
-static void manageSyndromeEvent_c(color_ostream& out) {
+static void manageSyndromeEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
     multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
@@ -3879,7 +3879,7 @@ static void manageSyndromeEvent_c(color_ostream& out) {
     lastSyndromeTime = highestTime;
 }
 
-static void manageEquipmentEvent_c(color_ostream& out) {
+static void manageEquipmentEvent_c1(color_ostream& out) {
     if (!ab_const::world)
         return;
     multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
@@ -3988,7 +3988,7 @@ static void manageEquipmentEvent_c(color_ostream& out) {
     });
 }
 
-static void updateReportToRelevantUnits_c() {
+static void updateReportToRelevantUnits_c1() {
     if (!ab_const::world)
         return;
     if ( ab_const::world->frame_counter <= reportToRelevantUnitsTime )
@@ -3996,6 +3996,5682 @@ static void updateReportToRelevantUnits_c() {
     reportToRelevantUnitsTime = ab_const::world->frame_counter;
 
     for (auto unit : ab_const::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== PR #5583, copy 2, renamed *_p2 =====
+static void manageJobStartedEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    const auto& jobsList = df::global::world->jobs.list;
+    for (const auto jobPtr : jobsList) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    const auto& jobsList = df::global::world->jobs.list;
+    for (const auto jobPtr : jobsList) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = df::global::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+
+    const auto& units = df::global::world->units.active;
+    for (df::unit* unit : units) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::item_next_id)
+        return;
+    if ( nextItem >= *df::global::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+
+    const auto& items = df::global::world->items.all;
+    size_t index = df::item::binsearch_index(items, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < items.size(); a++ ) {
+        df::item* item = items[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *df::global::item_next_id;
+}
+
+static void manageBuildingEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    const auto& worldBuildings = df::global::world->buildings.all;
+
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(worldBuildings, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *df::global::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(worldBuildings,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    const auto& worldConstructs = df::global::world->event.constructions;
+    for (auto c : worldConstructs) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_p2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_p2() {
+    if (!df::global::world)
+        return;
+    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = df::global::world->frame_counter;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== original reading const global pointers, copy 2, renamed *_c2 =====
+static void manageJobStartedEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    for (const auto jobPtr : ab_const::world->jobs.list) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    for (const auto jobPtr : ab_const::world->jobs.list) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = ab_const::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+    for (df::unit* unit : ab_const::world->units.active) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+    for (auto unit : ab_const::world->units.all) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    if (!ab_const::item_next_id)
+        return;
+    if ( nextItem >= *ab_const::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+    size_t index = df::item::binsearch_index(ab_const::world->items.all, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < ab_const::world->items.all.size(); a++ ) {
+        df::item* item = ab_const::world->items.all[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *ab_const::item_next_id;
+}
+
+static void manageBuildingEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    if (!ab_const::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *ab_const::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(ab_const::world->buildings.all, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *ab_const::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(ab_const::world->buildings.all,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(ab_const::world->event.constructions.begin(), ab_const::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    for (auto c : ab_const::world->event.constructions) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in ab_const::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    for (auto unit : ab_const::world->units.all) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_c2(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    for (auto unit : ab_const::world->units.all) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_c2() {
+    if (!ab_const::world)
+        return;
+    if ( ab_const::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = ab_const::world->frame_counter;
+
+    for (auto unit : ab_const::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== original, copy 2, renamed *_o2 =====
+static void manageJobStartedEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = df::global::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+    for (df::unit* unit : df::global::world->units.active) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+    for (auto unit : df::global::world->units.all) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::item_next_id)
+        return;
+    if ( nextItem >= *df::global::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+    size_t index = df::item::binsearch_index(df::global::world->items.all, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < df::global::world->items.all.size(); a++ ) {
+        df::item* item = df::global::world->items.all[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *df::global::item_next_id;
+}
+
+static void manageBuildingEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *df::global::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    for (auto c : df::global::world->event.constructions) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    for (auto unit : df::global::world->units.all) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_o2(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    for (auto unit : df::global::world->units.all) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_o2() {
+    if (!df::global::world)
+        return;
+    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = df::global::world->frame_counter;
+
+    for (auto unit : df::global::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== original reading const global pointers, copy 3, renamed *_c3 =====
+static void manageJobStartedEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    for (const auto jobPtr : ab_const::world->jobs.list) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    for (const auto jobPtr : ab_const::world->jobs.list) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = ab_const::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+    for (df::unit* unit : ab_const::world->units.active) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+    for (auto unit : ab_const::world->units.all) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    if (!ab_const::item_next_id)
+        return;
+    if ( nextItem >= *ab_const::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+    size_t index = df::item::binsearch_index(ab_const::world->items.all, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < ab_const::world->items.all.size(); a++ ) {
+        df::item* item = ab_const::world->items.all[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *ab_const::item_next_id;
+}
+
+static void manageBuildingEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    if (!ab_const::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *ab_const::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(ab_const::world->buildings.all, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *ab_const::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(ab_const::world->buildings.all,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(ab_const::world->event.constructions.begin(), ab_const::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    for (auto c : ab_const::world->event.constructions) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in ab_const::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    for (auto unit : ab_const::world->units.all) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_c3(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    for (auto unit : ab_const::world->units.all) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_c3() {
+    if (!ab_const::world)
+        return;
+    if ( ab_const::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = ab_const::world->frame_counter;
+
+    for (auto unit : ab_const::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== original, copy 3, renamed *_o3 =====
+static void manageJobStartedEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = df::global::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+    for (df::unit* unit : df::global::world->units.active) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+    for (auto unit : df::global::world->units.all) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::item_next_id)
+        return;
+    if ( nextItem >= *df::global::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+    size_t index = df::item::binsearch_index(df::global::world->items.all, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < df::global::world->items.all.size(); a++ ) {
+        df::item* item = df::global::world->items.all[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *df::global::item_next_id;
+}
+
+static void manageBuildingEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *df::global::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    for (auto c : df::global::world->event.constructions) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    for (auto unit : df::global::world->units.all) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_o3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    for (auto unit : df::global::world->units.all) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_o3() {
+    if (!df::global::world)
+        return;
+    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = df::global::world->frame_counter;
+
+    for (auto unit : df::global::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== PR #5583, copy 3, renamed *_p3 =====
+static void manageJobStartedEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    const auto& jobsList = df::global::world->jobs.list;
+    for (const auto jobPtr : jobsList) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    const auto& jobsList = df::global::world->jobs.list;
+    for (const auto jobPtr : jobsList) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = df::global::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+
+    const auto& units = df::global::world->units.active;
+    for (df::unit* unit : units) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::item_next_id)
+        return;
+    if ( nextItem >= *df::global::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+
+    const auto& items = df::global::world->items.all;
+    size_t index = df::item::binsearch_index(items, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < items.size(); a++ ) {
+        df::item* item = items[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *df::global::item_next_id;
+}
+
+static void manageBuildingEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    const auto& worldBuildings = df::global::world->buildings.all;
+
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(worldBuildings, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *df::global::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(worldBuildings,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    const auto& worldConstructs = df::global::world->event.constructions;
+    for (auto c : worldConstructs) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_p3(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_p3() {
+    if (!df::global::world)
+        return;
+    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = df::global::world->frame_counter;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== original, copy 4, renamed *_o4 =====
+static void manageJobStartedEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    for (const auto jobPtr : df::global::world->jobs.list) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = df::global::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+    for (df::unit* unit : df::global::world->units.active) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+    for (auto unit : df::global::world->units.all) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::item_next_id)
+        return;
+    if ( nextItem >= *df::global::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+    size_t index = df::item::binsearch_index(df::global::world->items.all, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < df::global::world->items.all.size(); a++ ) {
+        df::item* item = df::global::world->items.all[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *df::global::item_next_id;
+}
+
+static void manageBuildingEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *df::global::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(df::global::world->buildings.all,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    for (auto c : df::global::world->event.constructions) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    for (auto unit : df::global::world->units.all) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_o4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    for (auto unit : df::global::world->units.all) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_o4() {
+    if (!df::global::world)
+        return;
+    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = df::global::world->frame_counter;
+
+    for (auto unit : df::global::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== original reading const global pointers, copy 4, renamed *_c4 =====
+static void manageJobStartedEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    for (const auto jobPtr : ab_const::world->jobs.list) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    for (const auto jobPtr : ab_const::world->jobs.list) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = ab_const::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+    for (df::unit* unit : ab_const::world->units.active) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+    for (auto unit : ab_const::world->units.all) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    if (!ab_const::item_next_id)
+        return;
+    if ( nextItem >= *ab_const::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+    size_t index = df::item::binsearch_index(ab_const::world->items.all, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < ab_const::world->items.all.size(); a++ ) {
+        df::item* item = ab_const::world->items.all[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *ab_const::item_next_id;
+}
+
+static void manageBuildingEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    if (!ab_const::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *ab_const::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(ab_const::world->buildings.all, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *ab_const::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(ab_const::world->buildings.all,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(ab_const::world->event.constructions.begin(), ab_const::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    for (auto c : ab_const::world->event.constructions) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in ab_const::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    for (auto unit : ab_const::world->units.all) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_c4(color_ostream& out) {
+    if (!ab_const::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    for (auto unit : ab_const::world->units.all) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_c4() {
+    if (!ab_const::world)
+        return;
+    if ( ab_const::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = ab_const::world->frame_counter;
+
+    for (auto unit : ab_const::world->units.all) {
+        for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
+            if ( b == df::unit_report_type::Sparring )
+                continue;
+            for ( size_t c = 0; c < unit->reports.log[b].size(); c++ ) {
+                int32_t report = unit->reports.log[b][c];
+                if ( std::find(reportToRelevantUnits[report].begin(), reportToRelevantUnits[report].end(), unit->id) != reportToRelevantUnits[report].end() )
+                    continue;
+                reportToRelevantUnits[unit->reports.log[b][c]].push_back(unit->id);
+            }
+        }
+    }
+}
+
+// ===== PR #5583, copy 4, renamed *_p4 =====
+static void manageJobStartedEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    // iterate event handler callbacks
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_STARTED].begin(), handlers[EventType::JOB_STARTED].end());
+
+    std::vector<int32_t> newStartedJobs;
+    newStartedJobs.reserve(startedJobs.size());
+
+    const auto& jobsList = df::global::world->jobs.list;
+    for (const auto jobPtr : jobsList) {
+        // posting_index of -1 implies a worker has been assigned to a new job.
+        if (jobPtr->posting_index == -1) {
+            auto jobId = jobPtr->id;
+            newStartedJobs.push_back(jobId);
+            /*
+             * The startedJobs set peaks at the number of work-eligible citizens.
+             * This set is small enough to fit comfortably in the CPU caches,
+             * e.g., 200 workers * 4 bytes (jobId) = 800 bytes,
+             * ensuring better memory locality and thus more efficiency than a hashmap
+             * where memory access tends to be all over the place.
+             */
+            if (!std::binary_search(startedJobs.begin(), startedJobs.end(), jobId)) {
+                for (auto &[_,handle] : copy) {
+                    DEBUG(log,out).print("calling handler for job started event\n");
+                    run_handler(out, EventType::JOB_STARTED, handle, jobPtr);
+                }
+            }
+        }
+    }
+    startedJobs = std::move(newStartedJobs);
+}
+
+static void manageJobCompletedEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::JOB_COMPLETED].begin(), handlers[EventType::JOB_COMPLETED].end());
+    std::vector<JobCompleteData> nowJobs;
+    // predict the size in advance, this will prevent or reduce memory reallocation.
+    nowJobs.reserve(prevJobs.size());
+    const auto& jobsList = df::global::world->jobs.list;
+    for (const auto jobPtr : jobsList) {
+        auto& job = *jobPtr;
+
+        auto seenIt = seenJobs.find(job.id);
+        if (seenIt != seenJobs.end()) {
+            /*
+             * No reference here, to prevent dangling reference situation
+             * when job is re-cloned.
+             */
+            auto seenJob = seenIt->second.get();
+            // The key here is to strategically check the most important bits to reduce churn.
+            if (seenJob->flags.whole != job.flags.whole
+                    || (seenJob->items.size() != job.items.size())
+                    || (seenJob->general_refs.size() != job.general_refs.size())) {
+                seenIt->second = Job::JobUniquePtr(Job::cloneJobStruct(&job, true));
+            }
+        } else if (job.completion_timer != -1 || job.flags.bits.working) {
+            // Restrict additions to seenJobs to jobs that we know have started.
+            seenJobs.emplace(job.id, Job::JobUniquePtr(Job::cloneJobStruct(&job, true)));
+        }
+
+        if (job.completion_timer == -1 && job.flags.bits.working) {
+            auto ait = actionDrivenJobs.find(job.id);
+            if (ait == actionDrivenJobs.end()) {
+                if (df::unit* worker = Job::getWorker(&job))
+                    ait = actionDrivenJobs.emplace(job.id,
+                        ActionDrivenJobData{worker->id, -1, -1}).first;
+            }
+            if (ait != actionDrivenJobs.end()) {
+                auto& data = ait->second;
+                df::unit* unit = Units::get_cached_unit_by_global_id(data.unit_id, data.unit_index);
+                if (!unit || unit->job.current_job != &job) {
+                    // worker lost or swapped; re-register on a later poll
+                    actionDrivenJobs.erase(ait);
+                } else {
+                    for (auto action : unit->actions) {
+                        if (action->type == unit_action_type::Job) {
+                            data.action_timer = action->data.job.timer;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        /*
+         * We still need to push back all jobs to maintain the invariant of the
+         * algorithm used with prevJobs and nowJobs.
+         *
+         * Consider a list of job IDs from the job list, including those
+         * that haven't started:
+         * 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
+         *
+         * We push back all jobs, including those that haven't started or have
+         * been assigned yet. Jobs that haven't started or finished have a
+         * completion_timer of -1.
+         *
+         * If we don't push back all jobs to the vector, we could encounter
+         * this situation:
+         *
+         * prevJob IDs (jobs with completion_timer != -1):
+         * 2, 4, 8, 10
+         *
+         * nowJobs IDs (completion_timer != -1 or had completion_timer != -1):
+         * 1, 2, 4, 8, 10
+         *
+         * In this case, Job with ID 1 has started after jobs 2, 4, 8, and 10.
+         * But, nowJobs is not greater than or equal to prevJobs because the ID
+         * 1 in nowJobs is less than the smallest ID in prevJobs,
+         * which breaks the algorithm.
+         */
+        nowJobs.emplace_back(job.id, job.completion_timer, job.flags);
+    }
+
+    // Do we want this check?
+    //assert(std::is_sorted(nowJobs.begin(), nowJobs.end()));
+
+    // uncomment if bay12 changes things to make job IDs not be in ascending order.
+    //std::ranges::sort(nowJobs, {}, &JobCompleteData::id);
+
+#if 0
+    //testing info on job initiation/completion
+    //newly allocated jobs
+    for ( auto j = nowJobs.begin(); j != nowJobs.end(); j++ ) {
+        if ( prevJobs.find((*j).first) != prevJobs.end() )
+            continue;
+
+        df::job& job1 = *(*j).second;
+        out.print("new job\n"
+            "  location         : {:#X}\n"
+            "  id               : {}\n"
+            "  type             : {} {}\n"
+            "  working          : {}\n"
+            "  completion_timer : {}\n"
+            "  workerID         : {}\n"
+            "  time             : {} -> {}\n"
+            "\n", job1.list_link->item, job1.id, job1.job_type, ENUM_ATTR(job_type, caption, job1.job_type), job1.flags.bits.working, job1.completion_timer, getWorkerID(&job1), tick0, tick1);
+    }
+    for ( auto i = prevJobs.begin(); i != prevJobs.end(); i++ ) {
+        df::job& job0 = *(*i).second;
+        auto j = nowJobs.find((*i).first);
+        if ( j == nowJobs.end() ) {
+            out.print("job deallocated\n"
+                "  location         : {:#X}\n"
+                "  id               : {}\n"
+                "  type             : {} {}\n"
+                "  working          : {}\n"
+                "  completion_timer : {}\n"
+                "  workerID         : {}\n"
+                "  time             : {} -> {}\n"
+                ,job0.list_link == NULL ? 0 : job0.list_link->item, job0.id, job0.job_type, ENUM_ATTR(job_type, caption, job0.job_type), job0.flags.bits.working, job0.completion_timer, getWorkerID(&job0), tick0, tick1);
+            continue;
+        }
+        df::job& job1 = *(*j).second;
+
+        if ( job0.flags.bits.working == job1.flags.bits.working &&
+               (job0.completion_timer == job1.completion_timer || (job1.completion_timer > 0 && job0.completion_timer-1 == job1.completion_timer)) &&
+               getWorkerID(&job0) == getWorkerID(&job1) )
+            continue;
+
+        out.print("job change\n"
+            "  location         : {:#X} -> {:#X}\n"
+            "  id               : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  type             : {} -> {}\n"
+            "  working          : {} -> {}\n"
+            "  completion timer : {} -> {}\n"
+            "  workerID         : {} -> {}\n"
+            "  time             : {} -> {}\n"
+            "\n",
+            job0.list_link->item, job1.list_link->item,
+            job0.id, job1.id,
+            job0.job_type, job1.job_type,
+            ENUM_ATTR(job_type, caption, job0.job_type), ENUM_ATTR(job_type, caption, job1.job_type),
+            job0.flags.bits.working, job1.flags.bits.working,
+            job0.completion_timer, job1.completion_timer,
+            getWorkerID(&job0), getWorkerID(&job1),
+            tick0, tick1
+        );
+    }
+#endif
+
+    auto prevIt = prevJobs.begin();
+    auto nowIt = nowJobs.begin();
+    int32_t tick = df::global::world->frame_counter;
+    /*
+     * Iterate through two ordered sets, prevJobs and nowJobs, where job IDs in nowJobs are invariably
+     * greater than or equal to job IDs in prevJobs. The algorithm maintains the invariant that for each
+     * iteration nowIt is within valid range (not equal to nowJobs.end()), and prevIt->id is less than
+     * or equal to nowIt->id. Entries in nowJobs that are not found in prevJobs have IDs greater
+     * than any in prevJobs.
+     */
+    while (prevIt != prevJobs.end()) {
+        auto& prevJob = *prevIt;
+        if (nowIt == nowJobs.end() || prevJob.id != nowIt->id) { // job ID is in prevJobs. ID does not exist in nowJobs.
+            // recently finished or cancelled job
+            bool completed = prevJob.completion_timer == 0;
+            if (!completed) {
+                /*
+                 * Jobs whose work is tracked by the worker's Job unit action
+                 * are deleted the same tick they complete, before
+                 * completion_timer ever reaches 0. If the last observed action
+                 * timer was close enough to expiring that it could have hit 0
+                 * during the elapsed ticks, count it as a completion.
+                 */
+                auto ait = actionDrivenJobs.find(prevJob.id);
+                if (ait != actionDrivenJobs.end()
+                        && prevJob.flags.bits.working
+                        && !prevJob.flags.bits.suspend
+                        && !prevJob.flags.bits.item_lost
+                        && ait->second.action_timer >= 0
+                        && ait->second.action_timer <= tick - eventLastTick[EventType::JOB_COMPLETED]) {
+                    completed = true;
+                }
+            }
+            actionDrivenJobs.erase(prevJob.id);
+            if (completed && !prevJob.flags.bits.repeat) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                    seenJobs.erase(prevJob.id);
+                }
+            }
+        } else { // prevIt job ID and nowIt job ID are equal.
+            // could have just finished if it's a repeat job
+            if (prevJob.flags.bits.repeat && prevJob.completion_timer == 0
+                    && nowIt->completion_timer == -1) {
+                // It should be in seenJobs.
+                auto seenIt = seenJobs.find(prevJob.id);
+                if (seenIt != seenJobs.end()) {
+                    df::job& seenJob = *seenIt->second;
+                    // still false positive if cancelled at EXACTLY the right time, but experiments show this doesn't happen
+                    for (auto& [_, handle] : copy) {
+                        DEBUG(log, out).print("calling handler for repeated job completed event\n");
+                        run_handler(out, EventType::JOB_COMPLETED, handle, (void*)&seenJob);
+                    }
+                }
+            }
+            // prevIt has caught up to nowIt.
+            ++nowIt;
+        }
+        ++prevIt;
+    }
+
+    /*
+     * Clean up garbage, if any.
+     * Jobs may be missed if tick delta > zero,
+     * and possibly other circumstances.
+     * To prevent leaking memory, we need to cleanup
+     * these missed jobs.
+     */
+    if (seenJobs.size() > nowJobs.size() * 2) {
+        std::unordered_map<int32_t, Job::JobUniquePtr> newMap;
+        newMap.reserve(nowJobs.size());
+        for (auto& data : nowJobs) {
+            auto it = seenJobs.find(data.id);
+            if (it != seenJobs.end()) {
+                newMap.emplace(std::move(*it));
+            }
+        }
+        seenJobs.swap(newMap);
+    }
+
+    prevJobs = std::move(nowJobs);
+}
+
+static void manageNewUnitActiveEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_NEW_ACTIVE].begin(), handlers[EventType::UNIT_NEW_ACTIVE].end());
+    unordered_set<int32_t> next_activeUnits;
+    vector<int32_t> newly_active_unit_ids;
+
+    const auto& units = df::global::world->units.active;
+    for (df::unit* unit : units) {
+        if (!Units::isActive(unit))
+            continue;
+        next_activeUnits.emplace(unit->id);
+        if (!activeUnits.count(unit->id))
+            newly_active_unit_ids.emplace_back(unit->id);
+    }
+    for (int32_t unit_id : newly_active_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for new unit event\n");
+            run_handler(out, EventType::UNIT_NEW_ACTIVE, handle, (void*) intptr_t(unit_id)); // intptr_t() avoids cast from smaller type warning
+        }
+    }
+    activeUnits = std::move(next_activeUnits);
+}
+
+static void manageUnitDeathEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_DEATH].begin(), handlers[EventType::UNIT_DEATH].end());
+    vector<int32_t> dead_unit_ids;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        //if ( unit->counters.death_id == -1 ) {
+        if ( Units::isActive(unit) ) {
+            livingUnits.insert(unit->id);
+            continue;
+        }
+        if (!Units::isDead(unit)) continue; // for units that have left the map but aren't dead
+        //dead: if dead since last check, trigger events
+        if ( livingUnits.find(unit->id) == livingUnits.end() )
+            continue;
+        livingUnits.erase(unit->id);
+        dead_unit_ids.emplace_back(unit->id);
+    }
+
+    for (int32_t unit_id : dead_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit death event\n");
+            run_handler(out, EventType::UNIT_DEATH, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
+
+static void manageItemCreationEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::item_next_id)
+        return;
+    if ( nextItem >= *df::global::item_next_id ) {
+        return;
+    }
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::ITEM_CREATED].begin(), handlers[EventType::ITEM_CREATED].end());
+
+    const auto& items = df::global::world->items.all;
+    size_t index = df::item::binsearch_index(items, nextItem, false);
+    if ( index != 0 ) index--;
+
+    std::vector<int32_t> created_items;
+    for ( size_t a = index; a < items.size(); a++ ) {
+        df::item* item = items[a];
+        //already processed
+        if ( item->id < nextItem )
+            continue;
+        //invaders
+        if ( item->flags.bits.foreign )
+            continue;
+        //traders who bring back your items?
+        if ( item->flags.bits.trader )
+            continue;
+        //migrants
+        if ( item->flags.bits.owned )
+            continue;
+        //spider webs don't count
+        if ( item->flags.bits.spider_web )
+            continue;
+        created_items.push_back(item->id);
+    }
+
+    // handle all created items
+    for (int32_t item_id : created_items) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for item created event\n");
+            run_handler(out, EventType::ITEM_CREATED, handle, (void*)intptr_t(item_id));
+        }
+    }
+
+    nextItem = *df::global::item_next_id;
+}
+
+static void manageBuildingEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    if (!df::global::building_next_id)
+        return;
+    /*
+     * TODO: could be faster
+     * consider looking at jobs: building creation / destruction
+     **/
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::BUILDING].begin(), handlers[EventType::BUILDING].end());
+    const auto& worldBuildings = df::global::world->buildings.all;
+
+    //first alert people about new buildings
+    vector<int32_t> new_buildings;
+    for ( int32_t a = nextBuilding; a < *df::global::building_next_id; a++ ) {
+        int32_t index = df::building::binsearch_index(worldBuildings, a);
+        if ( index == -1 ) {
+            //out.print("%s, line %d: Couldn't find new building with id %d.\n", __FILE__, __LINE__, a);
+            //the tricky thing is that when the game first starts, it's ok to skip buildings, but otherwise, if you skip buildings, something is probably wrong. TODO: make this smarter
+            continue;
+        }
+        buildings.insert(a);
+        new_buildings.emplace_back(a);
+
+    }
+    nextBuilding = *df::global::building_next_id;
+
+    //now alert people about destroyed buildings
+    for ( auto it = buildings.begin(); it != buildings.end(); ) {
+        int32_t id = *it;
+        int32_t index = df::building::binsearch_index(worldBuildings,id);
+        if ( index != -1 ) {
+            ++it;
+            continue;
+        }
+
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for destroyed building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(id));
+        }
+        it = buildings.erase(it);
+    }
+
+    //alert people about newly created buildings
+    std::for_each(new_buildings.begin(), new_buildings.end(), [&](int32_t building){
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for created building event\n");
+            run_handler(out, EventType::BUILDING, handle, (void*)intptr_t(building));
+        }
+    });
+}
+
+static void manageConstructionEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    //unordered_set<df::construction*> constructionsNow(df::global::world->event.constructions.begin(), df::global::world->event.constructions.end());
+
+    multimap<Plugin*, EventHandler> copy(handlers[EventType::CONSTRUCTION].begin(), handlers[EventType::CONSTRUCTION].end());
+
+    unordered_set<df::construction> next_construction_set; // will be swapped with constructions
+    next_construction_set.reserve(constructions.bucket_count());
+    vector<df::construction> new_constructions;
+
+    // find new constructions - swapping found constructions over from constructions to next_construction_set
+    const auto& worldConstructs = df::global::world->event.constructions;
+    for (auto c : worldConstructs) {
+        auto &construction = *c;
+        auto it = constructions.find(construction);
+        if (it == constructions.end()) {
+            // handle new construction event later
+            new_constructions.emplace_back(construction);
+        }
+        else {
+            constructions.erase(it);
+        }
+        next_construction_set.emplace(construction);
+    }
+
+    constructions.swap(next_construction_set);
+
+    // now next_construction_set contains all the constructions that were removed (not found in df::global::world->event.constructions)
+    for (auto& construction : next_construction_set) {
+        // handle construction removed event
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for destroyed construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+
+    // now handle all the new constructions
+    for (auto& construction : new_constructions) {
+        for (const auto &[_,handle]: copy) {
+            DEBUG(log,out).print("calling handler for created construction event\n");
+            run_handler(out, EventType::CONSTRUCTION, handle, (void*) &construction);
+        }
+    }
+}
+
+static void manageSyndromeEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::SYNDROME].begin(), handlers[EventType::SYNDROME].end());
+    int32_t highestTime = -1;
+
+    std::vector<SyndromeData> new_syndrome_data;
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+
+/*
+        if ( unit->flags1.bits.inactive )
+            continue;
+*/
+        for ( size_t b = 0; b < unit->syndromes.active.size(); b++ ) {
+            df::unit_syndrome* syndrome = unit->syndromes.active[b];
+            int32_t startTime = syndrome->year*ticksPerYear + syndrome->year_time;
+            if ( startTime > highestTime )
+                highestTime = startTime;
+            if ( startTime <= lastSyndromeTime )
+                continue;
+
+            new_syndrome_data.emplace_back(unit->id, b);
+        }
+    }
+    for (auto& data : new_syndrome_data) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for syndrome event\n");
+            run_handler(out, EventType::SYNDROME, handle, (void*)&data);
+        }
+    }
+
+    lastSyndromeTime = highestTime;
+}
+
+static void manageEquipmentEvent_p4(color_ostream& out) {
+    if (!df::global::world)
+        return;
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::INVENTORY_CHANGE].begin(), handlers[EventType::INVENTORY_CHANGE].end());
+
+    unordered_map<int32_t, InventoryItem> itemIdToInventoryItem;
+    unordered_set<int32_t> currentlyEquipped;
+
+    vector<InventoryChangeData> equipment_pickups;
+    vector<InventoryChangeData> equipment_drops;
+    vector<InventoryChangeData> equipment_changes;
+
+
+    // This vector stores the pointers to newly created changed items
+    // needed as the stack allocated temporary (in the loop) is lost when we go to
+    // handle the event calls, so we move that data to the heap if its needed,
+    // and then once we are done we delete everything.
+    vector<InventoryItem*> changed_items;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
+        itemIdToInventoryItem.clear();
+        currentlyEquipped.clear();
+        /*if ( unit->flags1.bits.inactive )
+            continue;
+        */
+
+        auto oldEquipment = equipmentLog.find(unit->id);
+        bool hadEquipment = oldEquipment != equipmentLog.end();
+        vector<InventoryItem>* temp;
+        if ( hadEquipment ) {
+            temp = &((*oldEquipment).second);
+        } else {
+            temp = new vector<InventoryItem>;
+        }
+        //vector<InventoryItem>& v = (*oldEquipment).second;
+        vector<InventoryItem>& v = *temp;
+        for (auto & i : v) {
+            itemIdToInventoryItem[i.itemId] = i;
+        }
+        for ( size_t b = 0; b < unit->inventory.size(); b++ ) {
+            df::unit_inventory_item* dfitem_new = unit->inventory[b];
+            currentlyEquipped.insert(dfitem_new->item->id);
+            InventoryItem item_new(dfitem_new->item->id, *dfitem_new);
+            auto c = itemIdToInventoryItem.find(dfitem_new->item->id);
+            if ( c == itemIdToInventoryItem.end() ) {
+                //new item equipped (probably just picked up)
+                changed_items.emplace_back(new InventoryItem(item_new));
+                equipment_pickups.emplace_back(unit->id, nullptr, changed_items.back());
+                continue;
+            }
+            InventoryItem item_old = c->second;
+
+            df::unit_inventory_item& item0 = item_old.item;
+            df::unit_inventory_item& item1 = item_new.item;
+            if ( item0.mode == item1.mode && item0.body_part_id == item1.body_part_id && item0.wound_id == item1.wound_id )
+                continue;
+            //some sort of change in how it's equipped
+            changed_items.emplace_back(new InventoryItem(item_new));
+            InventoryItem* item_new_ptr = changed_items.back();
+            changed_items.emplace_back(new InventoryItem(item_old));
+            InventoryItem* item_old_ptr = changed_items.back();
+            equipment_changes.emplace_back(unit->id, item_old_ptr, item_new_ptr);
+        }
+        //check for dropped items
+        for (auto i : v) {
+            if ( currentlyEquipped.find(i.itemId) != currentlyEquipped.end() )
+                continue;
+            //TODO: delete ptr if invalid
+            changed_items.emplace_back(new InventoryItem(i));
+            equipment_drops.emplace_back(unit->id, changed_items.back(), nullptr);
+        }
+        if ( !hadEquipment )
+            delete temp;
+
+        //update equipment
+        vector<InventoryItem>& equipment = equipmentLog[unit->id];
+        equipment.clear();
+        for (auto dfitem : unit->inventory) {
+            InventoryItem item(dfitem->item->id, *dfitem);
+            equipment.push_back(item);
+        }
+    }
+
+    // now handle events
+    std::for_each(equipment_pickups.begin(), equipment_pickups.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for new item equipped inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_drops.begin(), equipment_drops.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for dropped item inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+    std::for_each(equipment_changes.begin(), equipment_changes.end(), [&](InventoryChangeData& data) {
+        for (auto &[_, handle] : copy) {
+            DEBUG(log,out).print("calling handler for inventory change event\n");
+            run_handler(out, EventType::INVENTORY_CHANGE, handle, (void*) &data);
+        }
+    });
+
+    // clean up changed items list
+    std::for_each(changed_items.begin(), changed_items.end(), [](InventoryItem* p){
+        delete p;
+    });
+}
+
+static void updateReportToRelevantUnits_p4() {
+    if (!df::global::world)
+        return;
+    if ( df::global::world->frame_counter <= reportToRelevantUnitsTime )
+        return;
+    reportToRelevantUnitsTime = df::global::world->frame_counter;
+
+    const auto& units = df::global::world->units.all;
+    for (auto unit : units) {
         for ( int16_t b = df::enum_traits<df::unit_report_type>::first_item_value; b <= df::enum_traits<df::unit_report_type>::last_item_value; b++ ) {
             if ( b == df::unit_report_type::Sparring )
                 continue;
@@ -4017,6 +9693,7 @@ static void updateReportToRelevantUnits_c() {
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 #include <vector>
 
 DFHACK_PLUGIN("issue5585ab");
@@ -4024,21 +9701,20 @@ DFHACK_PLUGIN("issue5585ab");
 static void ab_noop(color_ostream&, void*) {}
 static bool ab_ready = false;
 
-static void rep_orig(color_ostream&) { updateReportToRelevantUnits(); }
-static void rep_pr(color_ostream&) { updateReportToRelevantUnits_pr(); }
-static void rep_pb(color_ostream&) { updateReportToRelevantUnits_pb(); }
-static void rep_ob(color_ostream&) { updateReportToRelevantUnits_ob(); }
-static void rep_c(color_ostream&) { updateReportToRelevantUnits_c(); }
+#define REP(s) static void rep##s(color_ostream&) { updateReportToRelevantUnits##s(); }
+REP(_o1) REP(_p1) REP(_c1) REP(_o2) REP(_p2) REP(_c2) REP(_o3) REP(_p3) REP(_c3) REP(_o4) REP(_p4) REP(_c4)
+#undef REP
 static void reset_none() {}
 static void reset_items() { nextItem = 0; }                       // every item counts as new: the index loop runs over all of them
 static void reset_report() { reportToRelevantUnitsTime = -1; }    // otherwise it returns early until the next tick
 
-// arms: 0 = original, 1 = PR, 2 = PR copy at another address, 3 = original copy at another address,
-//       4 = arm 0 again (same function: checks that the ordering design leaves no bias),
-//       5 = original source reading the globals through const pointers (the issue #5585 proposal)
-static const int ARMS = 6;
+// arms 0..11: copy k (1..4) of variant v (0 = original, 1 = PR #5583, 2 = original source reading const global
+// pointers, the issue #5585 proposal) is arm 3*(k-1)+v; the 4 copies of a variant are identical code at 4 addresses.
+// arm 12 = arm 0 again (same function, same address): checks that the measurement itself is unbiased.
+static const int ARMS = 13, COPIES = 12;
 struct AbCase { const char *name; eventManager_t fn[ARMS]; void (*reset)(); };
-#define AB(name, f, reset) {name, {f, f##_pr, f##_pb, f##_ob, f, f##_c}, reset}
+#define AB(name, f, reset) {name, {f##_o1, f##_p1, f##_c1, f##_o2, f##_p2, f##_c2, f##_o3, f##_p3, f##_c3, \
+                                   f##_o4, f##_p4, f##_c4, f##_o1}, reset}
 static const AbCase ab_cases[] = {
     AB("JOB_STARTED", manageJobStartedEvent, reset_none),
     AB("JOB_COMPLETED", manageJobCompletedEvent, reset_none),
@@ -4049,7 +9725,7 @@ static const AbCase ab_cases[] = {
     AB("CONSTRUCTION", manageConstructionEvent, reset_none),
     AB("SYNDROME", manageSyndromeEvent, reset_none),
     AB("INVENTORY_CHANGE", manageEquipmentEvent, reset_none),
-    {"REPORT_UNITS", {rep_orig, rep_pr, rep_pb, rep_ob, rep_orig, rep_c}, reset_report},
+    AB("REPORT_UNITS", rep, reset_report),
 };
 #undef AB
 static const int AB_N = sizeof(ab_cases) / sizeof(ab_cases[0]);
@@ -4066,14 +9742,14 @@ static int64_t median(std::vector<int64_t> v) {
 }
 
 // usage: issue5585ab [rounds] [csv path]
-// Every round runs each case's 6 arms in one of the 720 orders, cycling through all of them, so each arm
-// is equally often first and equally often preceded by each other arm (no warm-cache carryover bias).
+// Every round runs each case's 13 arms in a fresh random order, so no arm is systematically first or follows
+// a particular other arm (no warm-cache carryover bias in expectation).
 static command_result ab_cmd(color_ostream &out, std::vector<std::string> &params) {
     if (!df::global::world || !Core::getInstance().isMapLoaded()) {
         out.printerr("issue5585ab: load a fort first\n");
         return CR_FAILURE;
     }
-    int rounds = params.empty() ? 7200 : std::max(1, atoi(params[0].c_str()));
+    int rounds = params.empty() ? 10000 : std::max(1, atoi(params[0].c_str()));
     if (ab_const::world != df::global::world || ab_const::item_next_id != df::global::item_next_id ||
             ab_const::building_next_id != df::global::building_next_id) {
         out.printerr("issue5585ab: const copies of the globals do not match df::global\n");
@@ -4089,18 +9765,21 @@ static command_result ab_cmd(color_ostream &out, std::vector<std::string> &param
     say(out, "world: units.all=%zu items.all=%zu buildings.all=%zu constructions=%zu reports=%zu frame=%d\n",
         w->units.all.size(), w->items.all.size(), w->buildings.all.size(), w->event.constructions.size(),
         w->status.reports.size(), w->frame_counter);
+    int folded = 0;
     for (int c = 0; c < AB_N; c++) {
         const auto &f = ab_cases[c].fn;
-        bool folded = false;
-        for (int a : {0, 1, 2, 3, 5}) for (int b : {0, 1, 2, 3, 5}) folded |= a < b && f[a] == f[b];
-        say(out, "fn %-17s orig=%p pr=%p pr_b=%p orig_b=%p const=%p%s\n", ab_cases[c].name, (void*)f[0], (void*)f[1],
-            (void*)f[2], (void*)f[3], (void*)f[5], folded ? "  FOLDED: copies share an address" : "");
+        say(out, "fn %-17s", ab_cases[c].name);
+        for (int a = 0; a < COPIES; a++) say(out, " %llx", (unsigned long long)(uintptr_t)f[a]);
+        say(out, "\n");
+        for (int a = 0; a < COPIES; a++)
+            for (int b = a + 1; b < COPIES; b++)
+                if (f[a] == f[b]) { folded++; say(out, "FOLDED: %s arms %d and %d share an address\n", ab_cases[c].name, a, b); }
     }
+    if (folded) { out.printerr("issue5585ab: the linker folded copies; the placement design needs distinct addresses\n"); return CR_FAILURE; }
 
-    std::vector<std::array<int, ARMS>> orders;
-    std::array<int, ARMS> p;
-    for (int i = 0; i < ARMS; i++) p[i] = i;
-    do orders.push_back(p); while (std::next_permutation(p.begin(), p.end()));
+    std::mt19937 rng(5585);  // fixed seed: a fresh uniformly random arm order for every round and case
+    std::array<int, ARMS> order;
+    for (int i = 0; i < ARMS; i++) order[i] = i;
 
     for (int c = 0; c < AB_N; c++)  // warm-up
         for (int k = 0; k < 50; k++)
@@ -4110,7 +9789,7 @@ static command_result ab_cmd(color_ostream &out, std::vector<std::string> &param
     for (auto &v : ns) v.reserve(rounds);
     for (int r = 0; r < rounds; r++) {
         for (int c = 0; c < AB_N; c++) {
-            const auto &order = orders[(r + 13 * c) % orders.size()];
+            std::shuffle(order.begin(), order.end(), rng);
             for (int k = 0; k < ARMS; k++) {
                 int arm = order[k];
                 ab_cases[c].reset();
@@ -4122,10 +9801,11 @@ static command_result ab_cmd(color_ostream &out, std::vector<std::string> &param
         }
     }
 
-    say(out, "%-17s %8s %8s %8s %8s %8s %8s   (median ns over %d rounds)\n", "case", "orig", "pr", "pr_b", "orig_b", "orig'", "const", rounds);
+    say(out, "%-17s %6s %6s %6s %6s %6s %6s %6s %6s %6s %6s %6s %6s %6s   (median ns over %d rounds)\n", "case",
+        "o1", "p1", "c1", "o2", "p2", "c2", "o3", "p3", "c3", "o4", "p4", "c4", "o1'", rounds);
     for (int c = 0; c < AB_N; c++) {
         say(out, "%-17s", ab_cases[c].name);
-        for (int a = 0; a < ARMS; a++) say(out, " %8lld", (long long)median(ns[c * ARMS + a]));
+        for (int a = 0; a < ARMS; a++) say(out, " %6lld", (long long)median(ns[c * ARMS + a]));
         say(out, "\n");
     }
     if (params.size() > 1) {
@@ -4143,7 +9823,7 @@ static command_result ab_cmd(color_ostream &out, std::vector<std::string> &param
 }
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> &commands) {
-    commands.push_back(PluginCommand("issue5585ab", "A/B timing of EventManager loops, original vs PR #5583, with placement controls (issue #5585).", ab_cmd));
+    commands.push_back(PluginCommand("issue5585ab", "A/B timing of EventManager loops: original vs PR #5583 vs const globals, 4 placements each (issue #5585).", ab_cmd));
     return CR_OK;
 }
 
