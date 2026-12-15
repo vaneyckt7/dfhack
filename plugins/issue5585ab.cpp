@@ -24964,7 +24964,7 @@ static command_result ab_cmd(color_ostream &out, std::vector<std::string> &param
 }
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> &commands) {
-    commands.push_back(PluginCommand("issue5585ab", "A/B timing of EventManager loops: original vs PR #5583 vs const globals, 4 placements each (issue #5585).", ab_cmd));
+    commands.push_back(PluginCommand("issue5585ab", "A/B timing of EventManager loops: original vs PR #5583 vs const globals, 12 placements each (issue #5585).", ab_cmd));
     return CR_OK;
 }
 
