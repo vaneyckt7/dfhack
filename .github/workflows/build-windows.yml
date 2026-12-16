@@ -143,7 +143,7 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=output `
             -DCMAKE_C_COMPILER_LAUNCHER=sccache `
             -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
-            -DBUILD_PDBS:BOOL=${{ inputs.cache-id == 'release' }} `
+            -DBUILD_PDBS:BOOL=true `
             -DDFHACK_RUN_URL='https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}' `
             -DBUILD_LIBRARY=${{ inputs.platform-files }} `
             -DBUILD_PLUGINS:BOOL=${{ inputs.platform-files && inputs.plugins }} `

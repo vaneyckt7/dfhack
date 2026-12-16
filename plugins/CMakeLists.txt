@@ -43,6 +43,9 @@ set_source_files_properties( Brushes.h PROPERTIES HEADER_FILE_ONLY TRUE )
 option(BUILD_SUPPORTED "Build the supported plugins (reveal, probe, etc.)." ON)
 if(BUILD_SUPPORTED)
     dfhack_plugin(issue5585ab issue5585ab.cpp issue5585ab_c.cpp)  # THROWAWAY issue 5585 A/B, never merge
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")  # THROWAWAY: gcc IPA-ICF turns the 12 identical copies into jumps to one body
+        target_compile_options(issue5585ab PRIVATE -fno-ipa-icf)
+    endif()
     dfhack_plugin(3dveins 3dveins.cpp)
     dfhack_plugin(army-controller-sanity army-controller-sanity.cpp)
     dfhack_plugin(add-spatter add-spatter.cpp LINK_LIBRARIES lua)
