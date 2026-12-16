@@ -63,6 +63,8 @@ jobs:
           plugins: "default"
         - gcc: 12 # highest available in ubuntu 22.04
           plugins: "all"
+        - gcc: 15 # THROWAWAY issue 5585: the compiler PR 5583's profile used
+          plugins: "default"
 
   test-windows:
     name: Run Windows test suite
@@ -110,4 +112,16 @@ jobs:
       os: ubuntu
       compiler: gcc-12
       plugins: all
+      config: default
+
+  test-linux-gcc-15:
+    name: Run Linux test suite (gcc-15)
+    needs: build-linux
+    uses: ./.github/workflows/test-suite.yml
+    with:
+      dfhack_repo: ${{ inputs.dfhack_repo }}
+      dfhack_ref: ${{ inputs.dfhack_ref }}
+      os: ubuntu
+      compiler: gcc-15
+      plugins: default
       config: default

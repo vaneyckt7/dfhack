@@ -77,6 +77,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install ninja-build
+      - name: Add toolchain PPA for gcc 15 (THROWAWAY issue 5585)
+        if: inputs.gcc-ver == '15'
+        run: |
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
       - name: Install binary build dependencies
         if: inputs.platform-files || inputs.xml-dump-type-sizes
         run: |

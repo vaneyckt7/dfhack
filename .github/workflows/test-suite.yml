@@ -31,6 +31,13 @@ jobs:
         sudo apt-get install \
           libsdl2-2.0-0 \
           libsdl2-image-2.0-0
+    - name: Newer libstdc++ for gcc-15 builds (THROWAWAY issue 5585)
+      if: inputs.compiler == 'gcc-15'
+      run: |
+        sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+        sudo apt-get update
+        sudo apt-get install -y libstdc++6
+        strings /usr/lib/x86_64-linux-gnu/libstdc++.so.6 | grep -c GLIBCXX_3.4.34
     - name: Clone DFHack
       uses: actions/checkout@v4
       with:
