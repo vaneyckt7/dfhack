@@ -1,5 +1,6 @@
 -- THROWAWAY issue 5585: run the A/B harness natively on the CI test fort (Dreamfort). Never merge.
 config.mode = 'fortress'
+config.target = 'core'  -- without a target ci/test.lua skips the file and still reports passed
 
 local function world_counts()
     local n, f = 0, 0
