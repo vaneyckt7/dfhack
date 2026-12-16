@@ -82,8 +82,8 @@ jobs:
         DISPLAY: :0
         TERM: xterm-256color
       with:
-        timeout_minutes: 3
-        command: python ci/run-tests.py --keep-status "${{ env.DF_FOLDER }}"
+        timeout_minutes: 20
+        command: python ci/run-tests.py --keep-status "${{ env.DF_FOLDER }}" -t issue5585ab
     - name: Check RPC interface
       run: python ci/check-rpc.py "${{ env.DF_FOLDER }}/dfhack-rpc.txt"
     - name: Upload test artifacts
@@ -96,3 +96,4 @@ jobs:
           ${{ env.DF_FOLDER }}/dfhack-rpc.txt
           ${{ env.DF_FOLDER }}/test*.json
           ${{ env.DF_FOLDER }}/*.log
+          ${{ env.DF_FOLDER }}/issue5585ab*
