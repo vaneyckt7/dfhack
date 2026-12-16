@@ -19,8 +19,19 @@ local function world_counts()
         n, f, n - f, j, p, #df.global.world.buildings.all, df.global.world.frame_counter, tostring(df.global.pause_state))
 end
 
+local function cpu_model()
+    local f = io.open('/proc/cpuinfo')
+    if f then
+        local m = f:read('a'):match('model name%s*:%s*([^\n]+)'); f:close(); return m
+    end
+    local ok, p = pcall(io.popen, 'reg query "HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0" /v ProcessorNameString')
+    local r = ok and p and p:read('a') or ''
+    if ok and p then p:close() end
+    return (r:match('REG_SZ%s+([^\r\n]+)') or '?') .. ' / ' .. tostring(os.getenv('PROCESSOR_IDENTIFIER'))
+end
 function test.native_ab()
     local log = io.open('issue5585ab_native.txt', 'w')
+    log:write('cpu: ', tostring(cpu_model()), '\n')
     log:write('before: ', world_counts(), '\n')
     for run = 1, 2 do
         local out, res = dfhack.run_command_silent('issue5585ab', '20000', ('issue5585ab_run%d.csv'):format(run))
