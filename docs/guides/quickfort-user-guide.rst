@@ -259,7 +259,7 @@ In Quickfort, the following blueprints are equivalent::
     d d d #
     # # # #
 
-    #dig the same area with d(3x3) specified in row 1, col 1
+    "#dig the same area with d(3x3) specified in row 1, col 1"
     d(3x3)#
     ` ` ` #
     ` ` ` #
@@ -308,12 +308,12 @@ combining with the lower, freeform syntax stockpile.
 Area expansion syntax can also be used for buildings which have an adjustable
 size, like bridges. The following blueprints are equivalent::
 
-    #build a 4x2 bridge from row 1, col 1
+    "#build a 4x2 bridge from row 1, col 1"
     ga(4x2)  `  #
     `  `  `  `  #
     #  #  #  #  #
 
-    #build a 4x2 bridge from row 1, col 1
+    "#build a 4x2 bridge from row 1, col 1"
     ga ga ga ga #
     ga ga ga ga #
     #  #  #  #  #
@@ -323,7 +323,7 @@ in any corner of the resulting rectangle. Just use negative numbers to indicate
 which direction the designation should expand in. For example, the previous
 blueprint could also be written as::
 
-    #build a 4x2 bridge from row 2, col 4
+    "#build a 4x2 bridge from row 2, col 4"
     `  `  `  `  #
     ga(4x-2) `  #
     #  #  #  #  #
@@ -387,7 +387,7 @@ Buildings larger than 1x1, like workshops, can be represented in any of three
 ways. You can designate just their center tile with empty cells around it to
 leave room for the footprint, like this::
 
-    #build a stonecutter workshop in row 2, col 2 that will occupy the 3x3 area
+    "#build a stonecutter workshop in row 2, col 2 that will occupy the 3x3 area"
     ` `  ` #
     ` wm ` #
     ` `  ` #
@@ -761,7 +761,7 @@ any type). For example::
     #place a stone stockpile with five wheelbarrows
     s{wheelbarrows=5}(3x3)
 
-    #place a bar, ammo, weapon, and armor stockpile with 20 bins
+    "#place a bar, ammo, weapon, and armor stockpile with 20 bins"
     bzpd{bins=20}(5x5)
 
     #place a weapon stockpile with no bins
@@ -1138,7 +1138,7 @@ could more naturally be written as a ``#notes`` blueprint::
     This is the help text for the blueprint set
     contained in this file
 
-    First, make sure that you embark in...
+    "First, make sure that you embark in..."
 
 The ``#meta`` blueprint is all squashed into a single spreadsheet cell, using
 embedded newlines. Each line of the ``#notes`` "blueprint", however, is in a
@@ -1306,7 +1306,7 @@ or space between the direction and the number is optional as well. The following
 lines are all equivalent::
 
     /2beds repeat(down 3)
-    /2beds repeat(down, 3)
+    "/2beds repeat(down, 3)"
     /2beds repeat(>3)
 
 **Shifting blueprints**
