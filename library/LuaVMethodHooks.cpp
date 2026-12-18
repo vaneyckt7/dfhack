@@ -41,6 +41,10 @@ using namespace DFHack::vmethod_hooks;
  * One link per (class, vmethod) that has had a Lua handler. Links live until
  * the library unloads, so a call that read the vtable on another thread just
  * before its handler was removed still finds its link and last chain.
+ *
+ * Removing a handler while a call through its link runs on the thread that
+ * holds Core leaves the link applied until that call returns, so the handler's
+ * next() can read the link's chain, which VTableInterpose keeps up to date.
  */
 struct DFHack::vmethod_hooks::hook_link {
     const vmethod_hook_desc *desc;
@@ -49,8 +53,9 @@ struct DFHack::vmethod_hooks::hook_link {
     alignas(void*) char chain[METHOD_POINTER_SIZE] = {};
     // the chain when the link was last removed: removing it clears chain
     alignas(void*) char last_chain[METHOD_POINTER_SIZE] = {};
-    // counts applies and removals, so 0 means the link never applied
-    unsigned epoch = 0;
+    bool was_removed = false;
+    // calls through the link in progress on the thread that holds Core
+    int core_calls = 0;
     VMethodInterposeLinkBase interpose;
     std::atomic<bool> has_handler{false};
 
@@ -73,8 +78,9 @@ static std::map<std::pair<const struct_identity*, const vmethod_hook_desc*>, std
  */
 static thread_local struct { void *self; hook_link *lk; } pending = {nullptr, nullptr};
 
-// The nearest link from id up, or the nearest removed one for a call that read the vtable before the removal
-static hook_link *find_link(const struct_identity *id, const vmethod_hook_desc *desc, void *chain_out, unsigned *epoch_out)
+// The nearest applied link from id up, else, if removed_ok, the nearest removed
+// one, for a call that read the vtable just before the removal
+static hook_link *find_link(const struct_identity *id, const vmethod_hook_desc *desc, void *chain_out, bool removed_ok)
 {
     std::shared_lock lock(links_mutex);
     hook_link *removed = nullptr;
@@ -85,29 +91,36 @@ static hook_link *find_link(const struct_identity *id, const vmethod_hook_desc *
         hook_link *lk = it->second.get();
         if (lk->interpose.is_applied()) {
             memcpy(chain_out, lk->chain, METHOD_POINTER_SIZE);
-            *epoch_out = lk->epoch;
             return lk;
         }
-        if (!removed && lk->epoch)
+        if (!removed && removed_ok && lk->was_removed)
             removed = lk;
     }
-    if (removed) {
+    if (removed)
         memcpy(chain_out, removed->last_chain, METHOD_POINTER_SIZE);
-        *epoch_out = removed->epoch;
-    }
     return removed;
 }
 
-hook_link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self, void *chain_out, unsigned *epoch_out)
+hook_link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self, void *chain_out)
 {
-    hook_link *lk = nullptr;
+    const struct_identity *parent = nullptr;
     if (pending.lk && pending.self == self && pending.lk->desc == desc) {
-        lk = find_link(pending.lk->host->getParent(), desc, chain_out, epoch_out);
+        parent = pending.lk->host->getParent();
         pending = {nullptr, nullptr};
     }
-    // a call on self made while next() runs that is not from the chain may find no link above lk
+    auto own = virtual_identity::get((virtual_ptr)self);
+    hook_link *lk = nullptr;
+    // A call from the chain reaches an applied link above. A call on self made
+    // while next() runs that is not from the chain may find none there.
+    if (parent)
+        lk = find_link(parent, desc, chain_out, false);
     if (!lk)
-        lk = find_link(virtual_identity::get((virtual_ptr)self), desc, chain_out, epoch_out);
+        lk = find_link(own, desc, chain_out, false);
+    // a call that read the vtable on another thread just before a removal
+    if (!lk && parent)
+        lk = find_link(parent, desc, chain_out, true);
+    if (!lk)
+        lk = find_link(own, desc, chain_out, true);
     if (lk)
         return lk;
 
@@ -117,15 +130,38 @@ hook_link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self, void 
     abort();
 }
 
-void vmethod_hooks::next_chain(hook_link *lk, unsigned epoch, void *chain)
+void vmethod_hooks::next_chain(hook_link *lk, void *chain)
 {
     std::shared_lock lock(links_mutex);
     // links removed or added below lk since the call started change lk's chain
-    if (lk->epoch == epoch && lk->interpose.is_applied())
+    if (lk->interpose.is_applied())
         memcpy(chain, lk->chain, METHOD_POINTER_SIZE);
-    // lk was removed once since the call started: its chain then
-    else if (lk->epoch == epoch + 1 && !lk->interpose.is_applied())
-        memcpy(chain, lk->last_chain, METHOD_POINTER_SIZE);
+}
+
+// The caller holds links_mutex exclusively
+static void remove_link(hook_link *lk)
+{
+    if (lk->interpose.is_applied()) {
+        memcpy(lk->last_chain, lk->chain, METHOD_POINTER_SIZE);
+        lk->was_removed = true;
+    }
+    lk->interpose.remove();
+}
+
+call_guard::call_guard(hook_link *lk)
+    : lk(Core::noInstance() || !Core::getInstance().isSuspended() ? nullptr : lk)
+{
+    if (this->lk)
+        this->lk->core_calls++;
+}
+
+call_guard::~call_guard()
+{
+    if (!lk || --lk->core_calls > 0 || lk->has_handler)
+        return;
+    // the handler was removed during the call
+    std::unique_lock lock(links_mutex);
+    remove_link(lk);
 }
 
 next_guard::next_guard(hook_link *lk, void *self)
@@ -254,16 +290,14 @@ int vmethod_hooks::set_hook(lua_State *L)
     lua_rawsetp(L, -2, lk);
     lk->has_handler = enable;
 
-    bool ok;
+    bool ok = true;
     {
         // patching takes the exclusive lock so no call looks up links meanwhile
         std::unique_lock lock(links_mutex);
-        bool was_applied = lk->interpose.is_applied();
-        if (!enable && was_applied)
-            memcpy(lk->last_chain, lk->chain, METHOD_POINTER_SIZE);
-        ok = lk->interpose.apply(enable);
-        if (lk->interpose.is_applied() != was_applied)
-            lk->epoch++;
+        if (enable)
+            ok = lk->interpose.apply();
+        else if (lk->core_calls == 0)
+            remove_link(lk);
     }
     if (!ok) {
         lk->has_handler = false;
@@ -279,10 +313,6 @@ void vmethod_hooks::remove_all()
     std::unique_lock lock(links_mutex);
     for (auto &[_, lk] : links) {
         lk->has_handler = false;
-        if (lk->interpose.is_applied()) {
-            memcpy(lk->last_chain, lk->chain, METHOD_POINTER_SIZE);
-            lk->epoch++;
-        }
-        lk->interpose.remove();
+        remove_link(lk.get());
     }
 }

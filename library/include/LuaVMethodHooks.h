@@ -54,10 +54,21 @@ namespace DFHack {
 
         // The hook that this call of desc's hook function on self belongs to. Copies the
         // pointer to method of the next function in its chain to chain_out, so the call
-        // keeps it if the hook is removed meanwhile, and the hook's epoch to epoch_out.
-        DFHACK_EXPORT hook_link *enter(const vmethod_hook_desc *desc, void *self, void *chain_out, unsigned *epoch_out);
-        // Updates chain, which enter gave, to where lk's chain leads now, if lk has not moved since
-        DFHACK_EXPORT void next_chain(hook_link *lk, unsigned epoch, void *chain);
+        // keeps it if the hook is removed meanwhile.
+        DFHACK_EXPORT hook_link *enter(const vmethod_hook_desc *desc, void *self, void *chain_out);
+        // Updates chain, which enter gave, to where lk's chain leads now, if lk is applied
+        DFHACK_EXPORT void next_chain(hook_link *lk, void *chain);
+
+        // While alive on the thread that holds Core, removing lk's handler leaves lk
+        // applied, and the last guard of lk removes it
+        class DFHACK_EXPORT call_guard {
+            hook_link *lk;
+        public:
+            explicit call_guard(hook_link *lk);
+            ~call_guard();
+            call_guard(const call_guard&) = delete;
+            call_guard &operator=(const call_guard&) = delete;
+        };
 
         // While alive, a call of the same hook function on self continues lk's chain
         class DFHACK_EXPORT next_guard {
@@ -116,7 +127,6 @@ namespace DFHack {
             CT *self;
             T chain;
             vmethod_hooks::hook_link *lk;
-            unsigned epoch;
             std::tuple<AT&...> args;
             std::optional<value_t> result, next_result;
         };
@@ -125,7 +135,7 @@ namespace DFHack {
 
         static RT call_next(frame &f, AT&... args) {
             T chain = f.chain;
-            vmethod_hooks::next_chain(f.lk, f.epoch, &chain);
+            vmethod_hooks::next_chain(f.lk, &chain);
             vmethod_hooks::next_guard guard(f.lk, f.self);
             if constexpr (std::is_void_v<RT>) {
                 (f.self->*chain)(args...);
@@ -140,9 +150,9 @@ namespace DFHack {
         static RT run(CT *self, AT&... args) {
             T chain{};
             static_assert(sizeof(T) == METHOD_POINTER_SIZE);
-            unsigned epoch;
-            vmethod_hooks::hook_link *lk = vmethod_hooks::enter(&desc, self, &chain, &epoch);
-            frame f{self, chain, lk, epoch, {args...}};
+            vmethod_hooks::hook_link *lk = vmethod_hooks::enter(&desc, self, &chain);
+            vmethod_hooks::call_guard guard(lk);
+            frame f{self, chain, lk, {args...}};
             auto res = vmethod_hooks::call_lua(lk, &body, &f);
             // after a Lua error, keep the result of the original if the handler got it
             if (res != vmethod_hooks::lua_result::ok && !f.next_result)

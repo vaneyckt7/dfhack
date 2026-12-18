@@ -6,8 +6,6 @@ local utils = require('utils')
 
 local KEY = 'test-vmethod-hooks'
 
--- runs fn(ref) with a new general_ref_unit_workerst (a general_ref_unit, which
--- is a general_ref) whose id is 5, and removes every handler fn set with hook()
 local hooked = {}
 local function hook(cls, name, fn, key)
     table.insert(hooked, {cls, name, key or KEY})
@@ -19,6 +17,8 @@ local function unhook_all()
     hooked = {}
 end
 
+-- runs fn(ref) with a new general_ref_unit_workerst (a general_ref_unit, which
+-- is a general_ref) whose id is 5, and removes every handler fn set with hook()
 local function with_ref(fn)
     local ref = df.general_ref_unit_workerst:new()
     dfhack.with_finalize(function()
@@ -203,6 +203,52 @@ function test.remove_cpp_interpose_during_call()
     end)
 end
 
+-- a handler that removes itself stays in the chain until its call returns, so
+-- its next() still follows the chain when a C++ interpose below goes away
+function test.remove_self_then_cpp_interpose()
+    local tweak = require('plugins.tweak')
+    local was_enabled = tweak.tweak_get_status()['fast-heat']
+    with_items(function(rock)
+        dfhack.with_finalize(function()
+            unhook_all()
+            dfhack.run_command_silent('tweak', 'fast-heat', was_enabled and 'enable' or 'disable')
+        end, function()
+            dfhack.run_command_silent('tweak', 'fast-heat', 'disable')
+            local base_calls = 0
+            hook(df.item_actual, 'adjustTemperature', function()
+                base_calls = base_calls + 1
+                return true
+            end)
+            local function rock_handler(rehook)
+                return function(next, self, temp, mult)
+                    dfhack.hookVMethod(df.item_rockst, 'adjustTemperature', KEY, nil)
+                    dfhack.run_command_silent('tweak', 'fast-heat', 'disable')
+                    if rehook then
+                        hook(df.item_rockst, 'adjustTemperature', function(n, s, t, m) return n(t, m) end, KEY..'2')
+                    end
+                    return next(temp, mult)
+                end
+            end
+            for _,rehook in ipairs{false, true} do
+                dfhack.run_command_silent('tweak', 'fast-heat')
+                expect.true_(tweak.tweak_get_status()['fast-heat'])
+                hook(df.item_rockst, 'adjustTemperature', rock_handler(rehook))
+                base_calls = 0
+                expect.true_(rock:adjustTemperature(10000, 1))
+                expect.false_(tweak.tweak_get_status()['fast-heat'])
+                expect.eq(1, base_calls, rehook and 'rehooked' or 'removed')
+                expect.true_(rock:adjustTemperature(10000, 1))
+                expect.eq(2, base_calls)
+                unhook_all()
+                hook(df.item_actual, 'adjustTemperature', function()
+                    base_calls = base_calls + 1
+                    return true
+                end)
+            end
+        end)
+    end)
+end
+
 -- DF has no item_crafted vtable on Windows, so a handler for it cannot be set
 -- there, and a chain from item_gobletst passes it to reach item
 function test.unhookable_class_between()
@@ -235,6 +281,9 @@ function test.same_object_call_during_next()
         str:delete()
         boulder:delete()
     end, function()
+        -- a parent class that had a handler once does not take the inner call
+        hook(df.item_actual, 'getItemDescription', function(next, self, ...) return next(...) end)
+        dfhack.hookVMethod(df.item_actual, 'getItemDescription', KEY, nil)
         local desc_calls, armed = 0, true
         hook(df.item_boulderst, 'getItemDescription', function(next, self, ...)
             desc_calls = desc_calls + 1
