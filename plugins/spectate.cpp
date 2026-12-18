@@ -167,6 +167,12 @@ public:
 
 static void follow_a_dwarf(color_ostream &out);
 
+// DF stops following a unit that dies, leaves the map, hides or is caged (not chained)
+static bool is_gone(df::unit *unit) {
+    // caged first: Units::isHidden never returns for a caged unit that has no cage item
+    return !unit || Units::isDead(unit) || !Units::isActive(unit) || unit->flags1.bits.caged || Units::isHidden(unit);
+}
+
 static class UnitHistory {
     std::deque<int32_t> history;
     size_t offset = 0;
@@ -212,11 +218,14 @@ public:
     }
 
     void scan_back(color_ostream &out) {
-        if (history.empty() || offset >= history.size()-1) {
+        size_t next = offset + 1; // step over units that are gone, or DF drops the follow
+        while (next < history.size() && is_gone(df::unit::find(history[history.size() - (1 + next)])))
+            ++next;
+        if (next >= history.size()) {
             DEBUG(cycle,out).print("already at beginning of history\n");
             return;
         }
-        ++offset;
+        offset = next;
         int unit_id = get_cur_unit_id();
         DEBUG(cycle,out).print("scanning back to unit {} at offset {}\n", unit_id, offset);
         if (auto unit = df::unit::find(unit_id))
@@ -227,13 +236,14 @@ public:
     }
 
     void scan_forward(color_ostream &out) {
-        if (history.empty() || offset == 0) {
-            DEBUG(cycle,out).print("already at most recent unit; following new unit\n");
-            follow_a_dwarf(out);
-            return;
-        }
-
-        --offset;
+        do {
+            if (history.empty() || offset == 0) {
+                DEBUG(cycle,out).print("already at most recent unit; following new unit\n");
+                follow_a_dwarf(out);
+                return;
+            }
+            --offset;
+        } while (is_gone(df::unit::find(get_cur_unit_id())));
         int unit_id = get_cur_unit_id();
         DEBUG(cycle,out).print("scanning forward to unit {} at offset {}\n", unit_id, offset);
         if (auto unit = df::unit::find(unit_id))
@@ -399,12 +409,9 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_chan
 DFhackCExport command_result plugin_onupdate(color_ostream &out) {
     announcement_settings.on_update(out);
 
-    // DF stops following a unit that dies, leaves the map, hides or is caged (not chained);
-    // that is not the player taking back the camera
+    // a follow DF dropped because the unit is gone is not the player taking back the camera
     if (plotinfo->follow_unit < 0 && plotinfo->follow_item < 0 && !is_squads_open()) {
-        auto unit = df::unit::find(last_follow_unit);
-        // caged first: Units::isHidden never returns for a caged unit that has no cage item
-        if (!unit || Units::isDead(unit) || !Units::isActive(unit) || unit->flags1.bits.caged || Units::isHidden(unit)) {
+        if (is_gone(df::unit::find(last_follow_unit))) {
             DEBUG(cycle,out).print("followed unit {} is gone; choosing another\n", last_follow_unit);
             follow_a_dwarf(out);
         }
@@ -460,7 +467,7 @@ static void get_dwarf_buckets(color_ostream &out,
     vector<df::unit*> &other_units)
 {
     for (auto unit : world->units.active) {
-        if (Units::isDead(unit) || !Units::isActive(unit) || unit->flags1.bits.caged || unit->flags1.bits.chained || Units::isHidden(unit))
+        if (is_gone(unit) || unit->flags1.bits.chained)
             continue;
         if (!config.include_animals && Units::isAnimal(unit))
             continue;
