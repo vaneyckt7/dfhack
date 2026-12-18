@@ -3794,6 +3794,8 @@ and are only documented here for completeness:
   (``df.global.d_init.feature.flags.MULTITHREADING``) off after every frame.
   DF can turn that option on by itself when the frame rate drops, and its
   multithreaded line-of-sight code can corrupt data or crash the game.
+  While this is on, DF's settings screen shows multithreading as off and
+  saves it that way when it closes, so it stays off after this is turned off.
 
 * ``dfhack.internal.setMortalMode(value)``
 * ``dfhack.internal.setArmokTools(tool_names)``
