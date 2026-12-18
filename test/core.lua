@@ -50,6 +50,14 @@ function test.global_table_size()
         ('global_table size mismatch: expected: %d, actual: %d'):format(declared_arr_size, actual_arr_size))
 end
 
+-- the entry names are pointer strings, which must read as Lua strings
+function test.global_table_entry_name()
+    local name = df.global.global_table[0].name
+    expect.eq('string', type(name))
+    expect.true_(#name > 0)
+    expect.true_(require('memscan').read_global_table()[name])
+end
+
 function test.script_file_bom()
     local path = dfhack.getConfigPath() .. '/tmp-script-file-test.txt'
     dfhack.with_finalize(
