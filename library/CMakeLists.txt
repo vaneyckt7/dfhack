@@ -403,14 +403,14 @@ DEPENDS ${GIT_DESCRIBE_DEPS}
 )
 
 if(WIN32)
-    # FILEVERSION takes four numbers: 53.18-r2rc1 becomes 53,18,2,0
-    string(REGEX MATCH "^([0-9]*)\\.?([0-9]*)-?[a-z]*([0-9]*)" DFHACK_RC_MATCH "${DFHACK_VERSION}")
+    # FILEVERSION takes four numbers: 53.16-r1.1 becomes 53,16,1,1 and 53.18-r2rc1 becomes 53,18,2,0
+    string(REGEX MATCH "^([0-9]*)\\.?([0-9]*)-?[a-z]*([0-9]*)\\.?([0-9]*)" DFHACK_RC_MATCH "${DFHACK_VERSION}")
     set(DFHACK_RC_VERSION "")
-    foreach(part "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" "${CMAKE_MATCH_3}")
+    foreach(part "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" "${CMAKE_MATCH_3}" "${CMAKE_MATCH_4}")
         math(EXPR part "0${part}") # 0 if empty, and no leading zeros
-        string(APPEND DFHACK_RC_VERSION "${part},")
+        list(APPEND DFHACK_RC_VERSION "${part}")
     endforeach()
-    string(APPEND DFHACK_RC_VERSION "0")
+    list(JOIN DFHACK_RC_VERSION "," DFHACK_RC_VERSION)
     set(DFHACK_RC ${CMAKE_CURRENT_BINARY_DIR}/dfhack.rc)
     configure_file(dfhack.rc.in ${DFHACK_RC} @ONLY)
 endif()
