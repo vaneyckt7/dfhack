@@ -330,7 +330,7 @@ namespace DFHack::Lua {
     }
     // without this, an enum_field converts to its enum and then to bool
     template<class ET, class IT>
-    inline void Push(lua_State *state, df::enum_field<ET, IT> value) {
+    [[deprecated("ENUMFIELD_CENSUS")]] inline void Push(lua_State *state, df::enum_field<ET, IT> value) {
         lua_pushinteger(state, value.value);
     }
 
