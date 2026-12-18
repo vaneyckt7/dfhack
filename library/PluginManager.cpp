@@ -156,6 +156,18 @@ static command_result call_hook(Plugin *plugin, color_ostream &out, const char *
     }
 }
 
+// Calls one of the plugin's functions. An exception is reported, and the call returns on_throw.
+template <typename T, typename Fn>
+static T call_guarded(Plugin *plugin, color_ostream &out, const char *what, T on_throw, Fn &&fn)
+{
+    try {
+        return fn();
+    } catch (...) {
+        plugin->report_exception(out, what);
+        return on_throw;
+    }
+}
+
 struct Plugin::LuaCommand {
     Plugin *owner;
     std::string name;
@@ -388,13 +400,7 @@ bool Plugin::load(color_ostream &con)
     index_lua(plug);
     plugin_lib = plug;
     commands.clear();
-    command_result init_result = CR_FAILURE;
-    try {
-        init_result = plugin_init(con, commands);
-    } catch (...) {
-        report_exception(con, "plugin_init");
-    }
-    if (init_result == CR_OK)
+    if (call_guarded(this, con, "plugin_init", CR_FAILURE, [&]{ return plugin_init(con, commands); }) == CR_OK)
     {
         bool load_threw = false;
         auto load_data = [&](const char *what, auto fn) {
@@ -479,16 +485,8 @@ bool Plugin::unload(color_ostream &con)
         EventManager::unregisterAll(this);
         // notify the plugin about an attempt to shutdown; a plugin that throws
         // has not refused, and must stay unloadable
-        command_result begin_unload = CR_OK;
-        if (plugin_onstatechange)
-        {
-            try {
-                begin_unload = plugin_onstatechange(con, SC_BEGIN_UNLOAD);
-            } catch (...) {
-                report_exception(con, "plugin_onstatechange");
-            }
-        }
-        if (begin_unload != CR_OK)
+        if (plugin_onstatechange &&
+            call_guarded(this, con, "plugin_onstatechange", CR_OK, [&]{ return plugin_onstatechange(con, SC_BEGIN_UNLOAD); }) != CR_OK)
         {
             con.printerr("Plugin {} has refused to be unloaded.\n", name);
             access->unlock();
@@ -509,14 +507,7 @@ bool Plugin::unload(color_ostream &con)
         // only attempt to unload site or world data if the core is in a valid state
         if (suspend)
         {
-            auto save_data = [&](const char *what, auto fn) {
-                try {
-                    return fn(con);
-                } catch (...) {
-                    report_exception(con, what);
-                    return CR_FAILURE;
-                }
-            };
+            auto save_data = [&](const char *what, auto fn) { return call_guarded(this, con, what, CR_FAILURE, [&]{ return fn(con); }); };
             if (Core::getInstance().isMapLoaded() && plugin_save_site_data && World::IsSiteLoaded() && save_data("plugin_save_site_data", plugin_save_site_data) != CR_OK)
                 con.printerr("Plugin {} has failed to save site data.\n", name);
             if (Core::getInstance().isWorldLoaded() && plugin_save_world_data && save_data("plugin_save_world_data", plugin_save_world_data) != CR_OK)
@@ -542,14 +533,7 @@ bool Plugin::unload(color_ostream &con)
         // shutdown may touch DF state; access is not, so nothing can block on it
         command_result cr = CR_OK;
         if(plugin_shutdown)
-        {
-            try {
-                cr = plugin_shutdown(con);
-            } catch (...) {
-                report_exception(con, "plugin_shutdown");
-                cr = CR_FAILURE;
-            }
-        }
+            cr = call_guarded(this, con, "plugin_shutdown", CR_FAILURE, [&]{ return plugin_shutdown(con); });
 
         // dlclose runs static destructors, which remove any interposes still applied
         bool closed_safely = (cr == CR_OK) && ClosePlugin(plugin_lib);
@@ -681,13 +665,7 @@ void Plugin::disable_after_exception(color_ostream &out)
     if (!plugin_is_enabled || !*plugin_is_enabled)
         return;
     if (plugin_enable)
-    {
-        try {
-            plugin_enable(out, false);
-        } catch (...) {
-            report_exception(out, "plugin_enable");
-        }
-    }
+        call_guarded(this, out, "plugin_enable", CR_FAILURE, [&]{ return plugin_enable(out, false); });
     // even if plugin_enable failed: this stops plugin_onupdate
     *plugin_is_enabled = false;
     out.printerr("Plugin {} has been disabled.\n", name);
@@ -810,12 +788,7 @@ RPCService *Plugin::rpc_connect(color_ostream &out)
 
     if(state == PS_LOADED && plugin_rpcconnect)
     {
-        try {
-            rv = plugin_rpcconnect(out);
-        } catch (...) {
-            report_exception(out, "plugin_rpcconnect");
-            rv = NULL;
-        }
+        rv = call_guarded(this, out, "plugin_rpcconnect", static_cast<RPCService *>(nullptr), [&]{ return plugin_rpcconnect(out); });
     }
 
     if (rv)
