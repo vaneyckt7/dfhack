@@ -213,7 +213,7 @@ Finally, let's place a booze stockpile in the 2 unoccupied tiles in the room::
     #place personal booze stockpile
     ` ` ` ` #
     ` ~ ~ ` #
-    ` f f{name="bedroom booze"}:=booze
+    ` f "f{name=""bedroom booze""}:=booze"
     ` `   ` #
     # # # # #
 
@@ -237,6 +237,13 @@ the stockpile. The remaining part, from the colon (``:``) onward, applies the
 stockpile to accept only booze. You can use presets (along with other options
 that we'll go over later) to configure stockpiles however you want, directly
 from the ``#place`` blueprint.
+
+The cell is surrounded by double quotes, and the double quotes inside it are
+doubled, because that is how a .csv file stores a cell that contains double
+quotes or commas. The examples in this guide are written that way, so you can
+copy them into a .csv file. In a spreadsheet application, type the cell without
+the extra quotes, as ``f{name="bedroom booze"}:=booze``, and the application
+will add them when it saves the file.
 
 And that's it! You now have a series of blueprints that you can "stamp" across
 your fort to quickly build new bedrooms.
@@ -346,7 +353,7 @@ feeder stockpile::
     f{name=Seeds links_only=true}:=seeds(3x2)
 
     f
-    f{name="Seeds feeder" give_to=Seeds}:=seeds
+    "f{name=""Seeds feeder"" give_to=Seeds}:=seeds"
     f{containers=0}
 
 Different modes and different types may have different properties that you can
@@ -364,14 +371,14 @@ same zone or stockpile. Note that every tile in the zone or stockpile must be
 marked with the same label::
 
     #place two touching stockpiles of the same type
-    f/feed f/feed f/feed{name="Seeds feeder" containers=0}:=seeds
+    f/feed f/feed "f/feed{name=""Seeds feeder"" containers=0}:=seeds"
     f/feed f      f/feed
-    f      f      f{name=Seeds links_only=true take_from="Seeds feeder"}:=seeds
+    f      f      "f{name=Seeds links_only=true take_from=""Seeds feeder""}:=seeds"
 
     #zone one pasture in two disconnected regions
     n/slots n/slots n/slots
 
-    n/slots{name="Pasture slots"}(3x1)
+    "n/slots{name=""Pasture slots""}(3x1)"
 
 Automatic area expansion
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -647,26 +654,26 @@ A zone is declared with a symbol followed by optional properties::
     #zone a single tile garbage dump zone
     d
 
-    #zone a single tile garbage dump zone named "The Dump"
-    d{name="The Dump"}
+    "#zone a single tile garbage dump zone named ""The Dump"""
+    "d{name=""The Dump""}"
 
     #zone interrogation room
     o{name=Interrogation assigned_unit=sheriff}
 
     #zone a small inactive pond zone
-    p{name="Fill me" pond=true active=false}(3x3)
+    "p{name=""Fill me"" pond=true active=false}(3x3)"
 
 If you want multiple zones that have the same footprint, they can be declared
 from the same cell::
 
     #zone pasture and training area
-    n{name="Main pasture"}t{name="Pet training area"}(14x10)
+    "n{name=""Main pasture""}t{name=""Pet training area""}(14x10)"
 
 or from different corners of the same rectangle::
 
     #zone pasture and training area
-    n{name="Main pasture"}(10x2)
-    t{name="Pet training area"}(10x-2)
+    "n{name=""Main pasture""}(10x2)"
+    "t{name=""Pet training area""}(10x-2)"
 
 and you can use this technique to achieve partial overlap, of course. The only
 configuration that can't be specified in a single blueprint is multiple
@@ -691,8 +698,8 @@ label (not a name -- you can name zones, but you can't directly name locations)
 and then using that label for each of the zones you want to attach::
 
     #zone tavern and rented room
-    b{location=tavern/bigpub name="Rent me"}(3x1)
-    h{location=tavern/bigpub name="Central pub" allow=residents}(25x40)
+    "b{location=tavern/bigpub name=""Rent me""}(3x1)"
+    "h{location=tavern/bigpub name=""Central pub"" allow=residents}(25x40)"
 
 Note that the label ("bigpub" in this case) will never appear in-game. It is
 only used in the context of the blueprint to identify a common location.
@@ -830,7 +837,7 @@ you can also add a slash (``/``) and a comma-separated list of filter strings
 to customize the settings further::
 
     #place
-    p{name="Metal weapons"}:-cat_weapons/other/(7x3)
+    "p{name=""Metal weapons""}:-cat_weapons/other/(7x3)"
 
 Note that the "op" in this case lets us disable the matched preset, which in
 this case is the "Other materials" types in the Weapons category. This
@@ -842,7 +849,7 @@ And we can chain multiple `stockpiles` commands together by adding another "op"
 character and another preset::
 
     #place
-    p{name="Steel weapons"}:-cat_weapons/mats/,other/+steelweapons(7x3)
+    "p{name=""Steel weapons""}:-cat_weapons/mats/,other/+steelweapons(7x3)"
 
 which corresponds to running these two commands::
 
@@ -878,7 +885,7 @@ Here's an example of a simple 5x5 square of flooring::
 or a named Jeweler's workshop that takes from specific stockpiles::
 
     #build
-    wj{name="Encrusting center" take_from="Furniture,Gem storage"}
+    "wj{name=""Encrusting center"" take_from=""Furniture,Gem storage""}"
 
 or a forge that specializes in high-quality armor::
 
@@ -904,9 +911,9 @@ stockpile, or when a stop only wants a subset of items from a stockpile.
 Here is a common setup for a quantum stone stockpile::
 
     #place
-    s{name="Stone quantum" quantum=true} ~ s5{name="Stone feeder"}(3x3)
+    "s{name=""Stone quantum"" quantum=true}" ~ "s5{name=""Stone feeder""}(3x3)"
     #build
-    ~ trackstopW{take_from="Stone feeder" route="Stone dumper"}
+    ~ "trackstopW{take_from=""Stone feeder"" route=""Stone dumper""}"
 
 This sets up the quantum stockpile and the feeder stockpile in the ``#place``
 blueprint, followed by the trackstop and the hauling route configuration in the
@@ -921,13 +928,13 @@ Let's look at a slightly more complicated setup where we sort the stone into
 different output quantum stockpiles::
 
     #place
-    s{name="Other stone quantum" quantum=true}    ~ s5e{name="Rock feeder"}(3x3)
-    s{name="Ore/clay stone quantum" quantum=true} ~
-    s{name="Gem quantum" quantum=true}            ~
+    "s{name=""Other stone quantum"" quantum=true}"    ~ "s5e{name=""Rock feeder""}(3x3)"
+    "s{name=""Ore/clay stone quantum"" quantum=true}" ~
+    "s{name=""Gem quantum"" quantum=true}"            ~
     #build
-    ~ trackstopW{take_from="Rock feeder" route="Other stone"}:=otherstone
-    ~ trackstopW{take_from="Rock feeder" route="Ore/clay"}:=cat_stone-otherstone
-    ~ trackstopW{take_from="Rock feeder" route="Gems"}:=cat_gems
+    ~ "trackstopW{take_from=""Rock feeder"" route=""Other stone""}:=otherstone"
+    ~ "trackstopW{take_from=""Rock feeder"" route=""Ore/clay""}:=cat_stone-otherstone"
+    ~ "trackstopW{take_from=""Rock feeder"" route=""Gems""}:=cat_gems"
 
 You can see how we make use of the stockpile-style configuration syntax to
 fine-tune the items desired by the hauling route stop.
@@ -939,7 +946,7 @@ names an existing route, the stop will be added to that route::
     #dig
     trackE trackEW trackEW trackW
     #build
-    trackstop{route="Tick tock"} ~ ~ trackstop{route="Tick tock"}
+    "trackstop{route=""Tick tock""}" ~ ~ "trackstop{route=""Tick tock""}"
 
 These two track stops (which do not dump their contents) simply exist on a
 common route at the ends of a connected carved track.
@@ -1080,9 +1087,10 @@ embed newlines::
     "#meta label(surface1) message(This would be a good time to start digging the industry level.
     Once the area is clear, continue with /surface2.) clear the embark site and set up pastures"
 
-The quotes surrounding the cell text are only necessary if you are writing a
-.csv file by hand. Spreadsheet applications will surround multi-line text with
-quotes automatically when they save/export the file.
+As with cells that contain double quotes or commas, the quotes surrounding the
+cell text are only necessary if you are writing a .csv file by hand.
+Spreadsheet applications will surround multi-line text with quotes
+automatically when they save/export the file.
 
 .. _quickfort-other-modes:
 
@@ -1757,7 +1765,7 @@ that have spaces in their names, remember to surround the whole list with
 quotes. For example::
 
     #build
-    trackstopW{name="Goods/wood dumper" take_from="Wood feeder,Goods feeder,Furniture feeder" route="Goods/wood quantum"}
+    "trackstopW{name=""Goods/wood dumper"" take_from=""Wood feeder,Goods feeder,Furniture feeder"" route=""Goods/wood quantum""}"
 
 The services_ level: handling multi-level dig blueprints
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
