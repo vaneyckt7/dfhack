@@ -3876,11 +3876,11 @@ Core context specific functions:
 
   Handlers run only when the method is called on the thread that holds the
   core suspended, which includes calls from Lua and DF's own calls from its
-  simulation thread. Calls on other threads, such as DF's rendering thread,
-  skip the handlers and run the rest of the chain. Running a handler is slow
-  compared to a C++ interpose, so do not hook methods that DF calls many times
-  per frame, and a handler that raises an error prints it on every call. Only
-  methods whose return type Lua can hold by value can be hooked.
+  simulation thread. Calls on any other thread skip the handlers and run the
+  rest of the chain. Running a handler is slow compared to a C++ interpose, so
+  do not hook methods that DF calls many times per frame, and a handler that
+  raises an error prints it on every call. Only methods whose return type Lua
+  can hold by value can be hooked.
 
 
 Event type

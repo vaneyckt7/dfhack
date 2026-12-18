@@ -158,6 +158,8 @@ namespace DFHack {
         // Calls handler(next, self, args...) and keeps what it returns
         static int body(lua_State *L) {
             auto &f = *static_cast<frame*>(vmethod_hooks::get_frame(L));
+            if (!lua_checkstack(L, 10 + sizeof...(AT)))
+                DFHack::LuaWrapper::field_error(L, DFHack::LuaWrapper::UPVAL_METHOD_NAME, "stack overflow", "invoke");
             lua_pushvalue(L, 1);
             vmethod_hooks::push_sibling(L, &next);
             df::detail::marshal_to_lua(L, f.self);

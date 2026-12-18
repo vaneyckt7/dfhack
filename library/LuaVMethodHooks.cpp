@@ -141,6 +141,9 @@ lua_result vmethod_hooks::call_lua(hook_link *lk, lua_CFunction body, void *fram
         return lua_result::not_run;
 
     lua_State *L = core.getLuaState();
+    // a C++ caller may come from a Lua function that used its stack up
+    if (!lua_checkstack(L, 10))
+        return lua_result::not_run;
     int top = lua_gettop(L);
 
     // stays on the stack until it is cleared, so no closure can see a dead frame
