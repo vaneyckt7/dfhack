@@ -35,6 +35,7 @@ distribution.
 #include "DFHackVersion.h"
 #include "LuaTools.h"
 #include "LuaWrapper.h"
+#include "LuaVMethodHooks.h"
 #include "md5wrapper.h"
 #include "MemoryPatcher.h"
 #include "MiscUtils.h"
@@ -4755,6 +4756,7 @@ static const luaL_Reg dfhack_internal_funcs[] = {
     { "getAddress", internal_getAddress },
     { "setAddress", internal_setAddress },
     { "getVTable", internal_getVTable },
+    { "setVMethodHook", vmethod_hooks::set_hook },
     { "adjustOffset", internal_adjustOffset },
     { "getMemRanges", internal_getMemRanges },
     { "patchMemory", internal_patchMemory },

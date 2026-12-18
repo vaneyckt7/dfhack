@@ -57,6 +57,8 @@ namespace df {
 
 namespace DFHack
 {
+    struct vmethod_hook_desc;
+
     class DFHACK_EXPORT function_identity_base : public type_identity {
         const int num_args;
         const bool vararg;
@@ -73,6 +75,8 @@ namespace DFHack
         const std::string getFullName() const override { return "function"; }
 
         virtual void invoke(lua_State *state, int base) const = 0;
+        // Non-null for methods that can have a Lua handler (LuaVMethodHooks.h)
+        virtual const vmethod_hook_desc *getVMethodHook() const { return nullptr; }
 
         virtual void lua_read(lua_State *state, int fname_idx, void *ptr) const override;
         virtual void lua_write(lua_State *state, int fname_idx, void *ptr, int val_index) const override;

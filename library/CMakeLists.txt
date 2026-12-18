@@ -83,6 +83,7 @@ set(MAIN_HEADERS
     include/VersionInfo.h
     include/VersionInfoFactory.h
     include/VTableInterpose.h
+    include/LuaVMethodHooks.h
 )
 
 set(MAIN_HEADERS_WINDOWS
@@ -103,6 +104,7 @@ set(MAIN_SOURCES
     LuaTypes.cpp
     LuaTools.cpp
     LuaApi.cpp
+    LuaVMethodHooks.cpp
     DataStatics.cpp
     DataStaticsCtor.cpp
     MemoryPatcher.cpp

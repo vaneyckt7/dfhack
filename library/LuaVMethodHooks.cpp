@@ -1,0 +1,245 @@
+/*
+https://github.com/peterix/dfhack
+Copyright (c) 2009-2012 Petr Mrázek (peterix@gmail.com)
+
+This software is provided 'as-is', without any express or implied
+warranty. In no event will the authors be held liable for any
+damages arising from the use of this software.
+
+Permission is granted to anyone to use this software for any
+purpose, including commercial applications, and to alter it and
+redistribute it freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must
+not claim that you wrote the original software. If you use this
+software in a product, an acknowledgment in the product documentation
+would be appreciated but is not required.
+
+2. Altered source versions must be plainly marked as such, and
+must not be misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source
+distribution.
+*/
+
+#include "LuaVMethodHooks.h"
+
+#include "Core.h"
+#include "LuaTools.h"
+#include "LuaWrapper.h"
+
+#include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <shared_mutex>
+
+using namespace DFHack;
+using namespace DFHack::vmethod_hooks;
+
+/*
+ * One link per (class, vmethod) that has had a Lua handler. Links live until
+ * the library unloads, so a call that is still running on another thread when
+ * its handler is removed keeps a valid chain.
+ */
+struct DFHack::vmethod_hooks::link {
+    const vmethod_hook_desc *desc;
+    const virtual_identity *host;
+    std::string name;
+    alignas(void*) char chain[METHOD_POINTER_SIZE] = {};
+    VMethodInterposeLinkBase interpose;
+    std::atomic<bool> has_handler{false};
+
+    link(const vmethod_hook_desc *desc, const virtual_identity *host, std::string name)
+        : desc(desc), host(host), name(std::move(name)),
+          interpose(host, desc->vmethod_idx, desc->hook_fn, chain, 0, this->name.c_str())
+    {}
+};
+
+static std::shared_mutex links_mutex;
+// destroying a link removes its interpose, as for the static links of plugins
+static std::map<std::pair<const struct_identity*, const vmethod_hook_desc*>, std::unique_ptr<link>> links;
+
+/*
+ * Every link of a vmethod has the same hook function, so a call that comes
+ * from one link's chain (a subclass hook) into a superclass hook reaches the
+ * hook function again with the same object. next_guard marks that, and the
+ * next call then belongs to the nearest superclass with a link. Any other call
+ * belongs to the nearest link from the object's own class up.
+ */
+static thread_local struct { void *self; link *lk; } pending = {nullptr, nullptr};
+
+link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self)
+{
+    const struct_identity *id;
+    if (pending.lk && pending.self == self && pending.lk->desc == desc) {
+        id = pending.lk->host->getParent();
+        pending = {nullptr, nullptr};
+    } else
+        id = virtual_identity::get((virtual_ptr)self);
+
+    {
+        std::shared_lock lock(links_mutex);
+        link *removed = nullptr;
+        for (; id; id = id->getParent()) {
+            auto it = links.find({id, desc});
+            if (it == links.end())
+                continue;
+            if (it->second->interpose.is_applied())
+                return it->second.get();
+            if (!removed)
+                removed = it->second.get();
+        }
+        // the call read the vtable before its link was removed; the link keeps its chain
+        if (removed)
+            return removed;
+    }
+
+    // the hook function only gets into vtables through a link
+    fmt::print(stderr, "vmethod hook: no link for a call on {}\n", fmt::ptr(self));
+    fflush(stderr);
+    abort();
+}
+
+void *vmethod_hooks::chain_of(link *lk)
+{
+    return lk->chain;
+}
+
+next_guard::next_guard(link *lk, void *self)
+    : saved_self(pending.self), saved_link(pending.lk)
+{
+    pending = {self, lk};
+}
+
+next_guard::~next_guard()
+{
+    pending = {saved_self, saved_link};
+}
+
+static int hooks_token = 0;
+
+// The registry table of handlers, keyed by link
+static void push_hooks_table(lua_State *L)
+{
+    if (lua_rawgetp(L, LUA_REGISTRYINDEX, &hooks_token) != LUA_TNIL)
+        return;
+    lua_pop(L, 1);
+    lua_newtable(L);
+    lua_pushvalue(L, -1);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &hooks_token);
+}
+
+lua_result vmethod_hooks::call_lua(link *lk, lua_CFunction body, void *frame)
+{
+    // links stay applied after Core::Shutdown, while DF may still call the vmethod
+    if (!lk->has_handler || Core::noInstance())
+        return lua_result::not_run;
+    auto &core = Core::getInstance();
+    if (!core.isSuspended())
+        return lua_result::not_run;
+
+    lua_State *L = core.getLuaState();
+    int top = lua_gettop(L);
+
+    // stays on the stack until it is cleared, so no closure can see a dead frame
+    auto cell = static_cast<void**>(lua_newuserdata(L, sizeof(void*)));
+    *cell = frame;
+
+    lua_rawgetp(L, LUA_REGISTRYINDEX, &LuaWrapper::DFHACK_TYPETABLE_TOKEN);
+    lua_pushlightuserdata(L, nullptr);
+    lua_pushfstring(L, "%s()", lk->name.c_str());
+    lua_pushvalue(L, top + 1);
+    lua_pushcclosure(L, body, 4);
+
+    push_hooks_table(L);
+    lua_rawgetp(L, -1, lk);
+    lua_remove(L, -2);
+
+    bool ok = Lua::SafeCall(core.getConsole(), L, 1, 0);
+    *cell = nullptr;
+    lua_settop(L, top);
+    return ok ? lua_result::ok : lua_result::failed;
+}
+
+void *vmethod_hooks::get_frame(lua_State *L)
+{
+    void *frame = *static_cast<void**>(lua_touserdata(L, LuaWrapper::UPVAL_CONTAINER_ID));
+    if (!frame)
+        luaL_error(L, "%s: next called after the handler returned",
+                   lua_tostring(L, LuaWrapper::UPVAL_METHOD_NAME));
+    return frame;
+}
+
+void vmethod_hooks::push_sibling(lua_State *L, lua_CFunction fn)
+{
+    for (int i = 1; i <= 4; i++)
+        lua_pushvalue(L, lua_upvalueindex(i));
+    lua_pushcclosure(L, fn, 4);
+}
+
+static const vmethod_hook_desc *find_method(lua_State *L, const virtual_identity *id, const char *name)
+{
+    for (const struct_identity *cls = id; cls; cls = cls->getParent()) {
+        for (auto f = cls->getFields(); f && f->mode != struct_field_info::END; ++f) {
+            if (f->mode != struct_field_info::OBJ_METHOD || strcmp(f->name, name) != 0)
+                continue;
+            auto fn = static_cast<const function_identity_base*>(f->type);
+            auto desc = fn ? fn->getVMethodHook() : nullptr;
+            if (!desc || desc->vmethod_idx < 0)
+                luaL_error(L, "%s.%s is not a virtual method that Lua can handle", id->getName(), name);
+            return desc;
+        }
+    }
+    luaL_error(L, "%s has no method %s", id->getName(), name);
+    return nullptr;
+}
+
+int vmethod_hooks::set_hook(lua_State *L)
+{
+    if (!Lua::IsCoreContext(L))
+        luaL_error(L, "vmethod hooks can only be set from the core context");
+    auto id = dynamic_cast<const virtual_identity*>(
+        LuaWrapper::get_object_identity(L, 1, "dfhack.internal.setVMethodHook()", true));
+    if (!id)
+        luaL_argerror(L, 1, "class type expected");
+    const char *name = luaL_checkstring(L, 2);
+    bool enable = !lua_isnil(L, 3);
+    if (enable)
+        luaL_checktype(L, 3, LUA_TFUNCTION);
+    lua_settop(L, 3);
+
+    auto desc = find_method(L, id, name);
+
+    link *lk;
+    {
+        std::unique_lock lock(links_mutex);
+        auto it = links.find({id, desc});
+        if (it == links.end()) {
+            if (!enable)
+                return 0;
+            it = links.emplace(std::make_pair(id, desc),
+                std::make_unique<link>(desc, id, fmt::format("{}.{}", id->getName(), name))).first;
+        }
+        lk = it->second.get();
+    }
+
+    push_hooks_table(L);
+    lua_pushvalue(L, 3);
+    lua_rawsetp(L, -2, lk);
+    lk->has_handler = enable;
+
+    bool ok;
+    {
+        // patching takes the exclusive lock so no call looks up links meanwhile
+        std::unique_lock lock(links_mutex);
+        ok = lk->interpose.apply(enable);
+    }
+    if (!ok) {
+        lk->has_handler = false;
+        lua_pushnil(L);
+        lua_rawsetp(L, -2, lk);
+        luaL_error(L, "could not hook %s", lk->name.c_str());
+    }
+    return 0;
+}

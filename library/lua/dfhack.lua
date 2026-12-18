@@ -172,6 +172,33 @@ end
 
 dfhack.exception.__index = dfhack.exception
 
+-- Lua handlers for virtual methods
+
+local vmethod_handlers = {}
+
+-- Sets fn(next, self, ...) as the handler of key for the vmethod name of the
+-- class cls and its subclasses, or removes it if fn is nil. The handler set
+-- last runs first; next(...) calls the one before it, and then the original.
+function dfhack.hookVMethod(cls, name, key, fn)
+    local list = {}
+    for _,h in ipairs(ensure_key(vmethod_handlers, cls)[name] or {}) do
+        if h.key ~= key then table.insert(list, h) end
+    end
+    if fn then table.insert(list, {key=key, fn=fn}) end
+    local dispatch
+    if #list > 0 then
+        dispatch = function(next, self, ...)
+            local function call(i, ...)
+                if i == 0 then return next(...) end
+                return list[i].fn(function(...) return call(i-1, ...) end, self, ...)
+            end
+            return call(#list, ...)
+        end
+    end
+    dfhack.internal.setVMethodHook(cls, name, dispatch)
+    vmethod_handlers[cls][name] = #list > 0 and list or nil
+end
+
 -- Module loading
 
 local function find_required_module_arg()

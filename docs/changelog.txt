@@ -67,6 +67,7 @@ Template for new versions:
 ## API
 
 ## Lua
+- ``dfhack.hookVMethod``: new function that sets a Lua handler for a virtual method of a DF class, like a vmethod interpose in C++
 
 ## Removed
 
