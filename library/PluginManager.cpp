@@ -142,6 +142,20 @@ struct Plugin::RefAutoinc
     ~RefAutoinc(){ lock->lock_sub(); };
 };
 
+// Runs one of the plugin's hooks that DFHack calls on its own, such as
+// plugin_onupdate. An exception is reported and disables the plugin.
+template <typename Fn>
+static command_result call_hook(Plugin *plugin, color_ostream &out, const char *what, Fn &&fn)
+{
+    try {
+        return fn();
+    } catch (...) {
+        plugin->report_exception(out, what);
+        plugin->disable_after_exception(out);
+        return CR_FAILURE;
+    }
+}
+
 struct Plugin::LuaCommand {
     Plugin *owner;
     std::string name;
@@ -374,17 +388,38 @@ bool Plugin::load(color_ostream &con)
     index_lua(plug);
     plugin_lib = plug;
     commands.clear();
-    if (plugin_init(con, commands) == CR_OK)
+    command_result init_result = CR_FAILURE;
+    try {
+        init_result = plugin_init(con, commands);
+    } catch (...) {
+        report_exception(con, "plugin_init");
+    }
+    if (init_result == CR_OK)
     {
-        RefAutolock lock(access);
-        state = PS_LOADED;
-        parent->registerCommands(this);
-        if ((plugin_onupdate || plugin_enable) && !plugin_is_enabled)
-            con.printerr("Plugin {} has no enabled var!\n", name);
-        if (Core::getInstance().isWorldLoaded() && plugin_load_world_data && plugin_load_world_data(con) != CR_OK)
-            con.printerr("Plugin {} has failed to load saved world data.\n", name);
-        if (Core::getInstance().isMapLoaded() && plugin_load_site_data && World::IsSiteLoaded() && plugin_load_site_data(con) != CR_OK)
-            con.printerr("Plugin {} has failed to load saved site data.\n", name);
+        bool load_threw = false;
+        auto load_data = [&](const char *what, auto fn) {
+            try {
+                return fn(con);
+            } catch (...) {
+                report_exception(con, what);
+                load_threw = true;
+                return CR_FAILURE;
+            }
+        };
+        {
+            RefAutolock lock(access);
+            state = PS_LOADED;
+            parent->registerCommands(this);
+            if ((plugin_onupdate || plugin_enable) && !plugin_is_enabled)
+                con.printerr("Plugin {} has no enabled var!\n", name);
+            if (Core::getInstance().isWorldLoaded() && plugin_load_world_data && load_data("plugin_load_world_data", plugin_load_world_data) != CR_OK)
+                con.printerr("Plugin {} has failed to load saved world data.\n", name);
+            if (Core::getInstance().isMapLoaded() && plugin_load_site_data && World::IsSiteLoaded() && load_data("plugin_load_site_data", plugin_load_site_data) != CR_OK)
+                con.printerr("Plugin {} has failed to load saved site data.\n", name);
+        }
+        // not under access: the plugin's disable code may call back into it
+        if (load_threw)
+            disable_after_exception(con);
 
         fmt::print(stderr, "loaded plugin {}; DFHack build {}\n", name, plug_git_desc);
         return true;
@@ -395,6 +430,8 @@ bool Plugin::load(color_ostream &con)
         plugin_is_enabled = 0;
         plugin_onupdate = 0;
         reset_lua();
+        // handlers it registered before failing would call into the closed library
+        EventManager::unregisterAll(this);
         plugin_abort_load;
         return false;
     }
@@ -440,9 +477,18 @@ bool Plugin::unload(color_ostream &con)
             return false;
         }
         EventManager::unregisterAll(this);
-        // notify the plugin about an attempt to shutdown
-        if (plugin_onstatechange &&
-            plugin_onstatechange(con, SC_BEGIN_UNLOAD) != CR_OK)
+        // notify the plugin about an attempt to shutdown; a plugin that throws
+        // has not refused, and must stay unloadable
+        command_result begin_unload = CR_OK;
+        if (plugin_onstatechange)
+        {
+            try {
+                begin_unload = plugin_onstatechange(con, SC_BEGIN_UNLOAD);
+            } catch (...) {
+                report_exception(con, "plugin_onstatechange");
+            }
+        }
+        if (begin_unload != CR_OK)
         {
             con.printerr("Plugin {} has refused to be unloaded.\n", name);
             access->unlock();
@@ -463,9 +509,17 @@ bool Plugin::unload(color_ostream &con)
         // only attempt to unload site or world data if the core is in a valid state
         if (suspend)
         {
-            if (Core::getInstance().isMapLoaded() && plugin_save_site_data && World::IsSiteLoaded() && plugin_save_site_data(con) != CR_OK)
+            auto save_data = [&](const char *what, auto fn) {
+                try {
+                    return fn(con);
+                } catch (...) {
+                    report_exception(con, what);
+                    return CR_FAILURE;
+                }
+            };
+            if (Core::getInstance().isMapLoaded() && plugin_save_site_data && World::IsSiteLoaded() && save_data("plugin_save_site_data", plugin_save_site_data) != CR_OK)
                 con.printerr("Plugin {} has failed to save site data.\n", name);
-            if (Core::getInstance().isWorldLoaded() && plugin_save_world_data && plugin_save_world_data(con) != CR_OK)
+            if (Core::getInstance().isWorldLoaded() && plugin_save_world_data && save_data("plugin_save_world_data", plugin_save_world_data) != CR_OK)
                 con.printerr("Plugin {} has failed to save world data.\n", name);
         }
         // close every way back into the plugin before its shutdown code runs;
@@ -488,7 +542,14 @@ bool Plugin::unload(color_ostream &con)
         // shutdown may touch DF state; access is not, so nothing can block on it
         command_result cr = CR_OK;
         if(plugin_shutdown)
-            cr = plugin_shutdown(con);
+        {
+            try {
+                cr = plugin_shutdown(con);
+            } catch (...) {
+                report_exception(con, "plugin_shutdown");
+                cr = CR_FAILURE;
+            }
+        }
 
         // dlclose runs static destructors, which remove any interposes still applied
         bool closed_safely = (cr == CR_OK) && ClosePlugin(plugin_lib);
@@ -538,38 +599,32 @@ command_result Plugin::invoke(color_ostream &out, const std::string & command, s
         if (auto cmdIt = std::ranges::find_if(commands, [&](const PluginCommand &cmd) { return cmd.name == command; });
             commands.end() != cmdIt)
         {
-            // an uncaught exception from a plugin command would propagate
-            // through runCommand and terminate the game; report it instead
-            auto call = [&]() -> command_result {
-                try {
-                    return cmdIt->function(out, parameters);
-                } catch (const std::exception &e) {
-                    out.printerr("Exception in {} command '{}': {}\n", name, command, e.what());
-                    return CR_FAILURE;
-                } catch (...) {
-                    out.printerr("Exception in {} command '{}'\n", name, command);
-                    return CR_FAILURE;
+            // a command that throws fails, but does not disable its plugin:
+            // the cause is often bad input
+            try {
+                // running interactive things from some other source than the console would break it
+                if (!out.is_console() && cmdIt->interactive)
+                    cr = CR_NEEDS_CONSOLE;
+                else if (cmdIt->guard) {
+                    CoreSuspender suspend;
+                    if (!cmdIt->guard(Core::getInstance().getTopViewscreen())) {
+                        out.printerr("Could not invoke {}: unsuitable UI state.\n", command);
+                        cr = CR_WRONG_USAGE;
+                    }
+                    else {
+                        cr = cmdIt->function(out, parameters);
+                    }
                 }
-            };
-            // running interactive things from some other source than the console would break it
-            if (!out.is_console() && cmdIt->interactive)
-                cr = CR_NEEDS_CONSOLE;
-            else if (cmdIt->guard) {
-                CoreSuspender suspend;
-                if (!cmdIt->guard(Core::getInstance().getTopViewscreen())) {
-                    out.printerr("Could not invoke {}: unsuitable UI state.\n", command);
-                    cr = CR_WRONG_USAGE;
+                else if (cmdIt->unlocked) {
+                    cr = cmdIt->function(out, parameters);
                 }
                 else {
-                    cr = call();
+                    CoreSuspender suspend;
+                    cr = cmdIt->function(out, parameters);
                 }
-            }
-            else if (cmdIt->unlocked) {
-                cr = call();
-            }
-            else {
-                CoreSuspender suspend;
-                cr = call();
+            } catch (...) {
+                report_exception(out, fmt::format("command '{}'", command));
+                cr = CR_FAILURE;
             }
         }
     }
@@ -591,7 +646,15 @@ bool Plugin::can_invoke_hotkey(const std::string & command, df::viewscreen *top 
                 if (cmd.interactive)
                     cr = false;
                 else if (cmd.guard)
-                    cr = cmd.guard(top);
+                {
+                    try {
+                        cr = cmd.guard(top);
+                    } catch (...) {
+                        color_ostream_proxy out(Core::getInstance().getConsole());
+                        report_exception(out, fmt::format("hotkey guard of '{}'", command));
+                        cr = false;
+                    }
+                }
                 else
                     cr = Gui::default_hotkey(top);
                 break;
@@ -600,6 +663,34 @@ bool Plugin::can_invoke_hotkey(const std::string & command, df::viewscreen *top 
     }
     access->lock_sub();
     return cr;
+}
+
+void Plugin::report_exception(color_ostream &out, const std::string &what)
+{
+    try {
+        throw;
+    } catch (const std::exception &e) {
+        out.printerr("Exception in {} {}: {}\n", name, what, e.what());
+    } catch (...) {
+        out.printerr("Exception in {} {}\n", name, what);
+    }
+}
+
+void Plugin::disable_after_exception(color_ostream &out)
+{
+    if (!plugin_is_enabled || !*plugin_is_enabled)
+        return;
+    if (plugin_enable)
+    {
+        try {
+            plugin_enable(out, false);
+        } catch (...) {
+            report_exception(out, "plugin_enable");
+        }
+    }
+    // even if plugin_enable failed: this stops plugin_onupdate
+    *plugin_is_enabled = false;
+    out.printerr("Plugin {} has been disabled.\n", name);
 }
 
 command_result Plugin::on_update(color_ostream &out)
@@ -614,7 +705,7 @@ command_result Plugin::on_update(color_ostream &out)
     access->lock_add();
     if(state == PS_LOADED && plugin_onupdate)
     {
-        cr = plugin_onupdate(out);
+        cr = call_hook(this, out, "plugin_onupdate", [&]{ return plugin_onupdate(out); });
         Lua::Core::Reset(out, "plugin_onupdate");
     }
     access->lock_sub();
@@ -627,7 +718,13 @@ command_result Plugin::set_enabled(color_ostream &out, bool enable)
     access->lock_add();
     if(state == PS_LOADED && plugin_is_enabled && plugin_enable)
     {
-        cr = plugin_enable(out, enable);
+        try {
+            cr = plugin_enable(out, enable);
+        } catch (...) {
+            report_exception(out, "plugin_enable");
+            disable_after_exception(out);
+            cr = CR_FAILURE;
+        }
 
         if (cr == CR_OK && enable != is_enabled())
             cr = CR_FAILURE;
@@ -645,7 +742,7 @@ command_result Plugin::on_state_change(color_ostream &out, state_change_event ev
     access->lock_add();
     if((state == PS_LOADED || state == PS_UNLOADING) && plugin_onstatechange)
     {
-        cr = plugin_onstatechange(out, event);
+        cr = call_hook(this, out, "plugin_onstatechange", [&]{ return plugin_onstatechange(out, event); });
         Lua::Core::Reset(out, "plugin_onstatechange");
     }
     access->lock_sub();
@@ -658,7 +755,7 @@ command_result Plugin::save_world_data(color_ostream &out)
     access->lock_add();
     if((state == PS_LOADED || state == PS_UNLOADING) && plugin_save_world_data)
     {
-        cr = plugin_save_world_data(out);
+        cr = call_hook(this, out, "plugin_save_world_data", [&]{ return plugin_save_world_data(out); });
         Lua::Core::Reset(out, "plugin_save_world_data");
     }
     access->lock_sub();
@@ -671,7 +768,7 @@ command_result Plugin::save_site_data(color_ostream &out)
     access->lock_add();
     if((state == PS_LOADED || state == PS_UNLOADING) && plugin_save_site_data)
     {
-        cr = plugin_save_site_data(out);
+        cr = call_hook(this, out, "plugin_save_site_data", [&]{ return plugin_save_site_data(out); });
         Lua::Core::Reset(out, "plugin_save_site_data");
     }
     access->lock_sub();
@@ -684,7 +781,7 @@ command_result Plugin::load_world_data(color_ostream &out)
     access->lock_add();
     if((state == PS_LOADED || state == PS_UNLOADING) && plugin_load_world_data)
     {
-        cr = plugin_load_world_data(out);
+        cr = call_hook(this, out, "plugin_load_world_data", [&]{ return plugin_load_world_data(out); });
         Lua::Core::Reset(out, "plugin_load_world_data");
     }
     access->lock_sub();
@@ -697,7 +794,7 @@ command_result Plugin::load_site_data(color_ostream &out)
     access->lock_add();
     if((state == PS_LOADED || state == PS_UNLOADING) && plugin_load_site_data)
     {
-        cr = plugin_load_site_data(out);
+        cr = call_hook(this, out, "plugin_load_site_data", [&]{ return plugin_load_site_data(out); });
         Lua::Core::Reset(out, "plugin_load_site_data");
     }
     access->lock_sub();
@@ -712,7 +809,12 @@ RPCService *Plugin::rpc_connect(color_ostream &out)
 
     if(state == PS_LOADED && plugin_rpcconnect)
     {
-        rv = plugin_rpcconnect(out);
+        try {
+            rv = plugin_rpcconnect(out);
+        } catch (...) {
+            report_exception(out, "plugin_rpcconnect");
+            rv = NULL;
+        }
     }
 
     if (rv)

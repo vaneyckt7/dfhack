@@ -308,8 +308,20 @@ static void run_handler(color_ostream& out, EventType::EventType eventType, cons
     auto &core = Core::getInstance();
     auto &counters = core.perf_counters;
     uint32_t start_ms = core.p->getTickCount();
-    const char * plugin_name = !handle.plugin ? "<null>" : handle.plugin->getName().c_str();
-    handle.eventHandler(out, arg);
+    Plugin *plugin = handle.plugin;
+    const char * plugin_name = !plugin ? "<null>" : plugin->getName().c_str();
+    try {
+        handle.eventHandler(out, arg);
+    } catch (...) {
+        if (plugin) {
+            plugin->report_exception(out, "event handler");
+            // the handler would fail again on the next event
+            EventManager::unregister(eventType, handle);
+            plugin->disable_after_exception(out);
+        } else {
+            out.printerr("Exception in core event handler\n");
+        }
+    }
     counters.incCounter(counters.event_manager_event_per_plugin_ms[eventType][plugin_name], start_ms);
 }
 
@@ -468,7 +480,8 @@ static void manageTickEvent(color_ostream& out) {
     while ( !tickQueue.empty() ) {
         if ( tick < (*tickQueue.begin()).first )
             break;
-        EventHandler &handle = (*tickQueue.begin()).second;
+        // a copy: erase() frees the node, and the handler is used after it
+        EventHandler handle = (*tickQueue.begin()).second;
         tickQueue.erase(tickQueue.begin());
         DEBUG(log,out).print("calling handler for tick event\n");
         run_handler(out, EventType::TICK, handle, (void*)intptr_t(tick));

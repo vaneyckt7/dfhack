@@ -395,14 +395,26 @@ void ServerConnection::threadFn()
 
                 reply = fn->out();
 
+                // an exception leaving this thread would end the game
+                auto execute = [&]() -> command_result {
+                    try {
+                        return fn->execute(stream);
+                    } catch (const std::exception &e) {
+                        stream.printerr("In call to {}: exception: {}\n", fn->name, e.what());
+                    } catch (...) {
+                        stream.printerr("In call to {}: exception\n", fn->name);
+                    }
+                    return CR_FAILURE;
+                };
+
                 if (fn->flags & SF_DONT_SUSPEND)
                 {
-                    res = fn->execute(stream);
+                    res = execute();
                 }
                 else
                 {
                     CoreSuspender suspend;
-                    res = fn->execute(stream);
+                    res = execute();
                 }
             }
         }

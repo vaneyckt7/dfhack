@@ -178,6 +178,14 @@ namespace DFHack
 
         RPCService *rpc_connect(color_ostream &out);
 
+        /// Report the exception being handled, which escaped a call into this
+        /// plugin (what): letting it propagate would unwind through DF's frames
+        /// and end the game. Call only from a catch block.
+        void report_exception(color_ostream &out, const std::string &what);
+        /// Disable this plugin after an exception escaped a call it did not ask
+        /// for, such as plugin_onupdate, so that the fault does not repeat.
+        void disable_after_exception(color_ostream &out);
+
         const PluginCommand& operator[] (std::size_t index) const
         {
             return commands[index];

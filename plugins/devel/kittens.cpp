@@ -12,6 +12,7 @@
 #include "PluginManager.h"
 #include "Signal.hpp"
 
+#include "modules/EventManager.h"
 #include "modules/Gui.h"
 #include "modules/Items.h"
 #include "modules/Maps.h"
@@ -51,6 +52,25 @@ int32_t last_mouse[2] = {-1, -1};
 df::ui_sidebar_mode last_menu = df::ui_sidebar_mode::Default;
 uint64_t timeLast = 0;
 
+// "throwtest <hook>" arms a hook to throw while kittens is enabled, to test
+// that DFHack reports the exception and disables the plugin
+static string throw_in;
+static int hook_throws = 0;
+
+static void throw_if_armed(const char *hook)
+{
+    if (throw_in == hook && (is_enabled || throw_in == "enable"))
+    {
+        ++hook_throws;
+        throw std::runtime_error(string("throwtest: test exception in ") + hook);
+    }
+}
+
+static void throwing_tick(color_ostream &out, void *)
+{
+    throw_if_armed("event");
+}
+
 command_result kittens (color_ostream &out, vector <string> & parameters);
 command_result ktimer (color_ostream &out, vector <string> & parameters);
 command_result throwtest (color_ostream &out, vector <string> & parameters);
@@ -69,7 +89,7 @@ DFhackCExport command_result plugin_init ( color_ostream &out, std::vector <Plug
     commands.push_back(PluginCommand("trackstate","Track world and map state (toggle).",trackstate));
     commands.push_back(PluginCommand("colormods","Dump colormod vectors.",colormods));
     commands.push_back(PluginCommand("sharedsignal","Test Signal with signal_shared_tag",sharedsignal));
-    commands.push_back(PluginCommand("throwtest","Throw an exception to test command error handling.",throwtest));
+    commands.push_back(PluginCommand("throwtest","Throw an exception to test error handling (throwtest [nonstd|onupdate|statechange|event|enable|status|reset]).",throwtest));
     return CR_OK;
 }
 
@@ -83,8 +103,17 @@ DFhackCExport command_result plugin_shutdown ( color_ostream &out )
     return CR_OK;
 }
 
+DFhackCExport command_result plugin_enable(color_ostream &out, bool enable)
+{
+    if (enable)
+        throw_if_armed("enable");
+    is_enabled = enable;
+    return CR_OK;
+}
+
 DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_change_event event)
 {
+    throw_if_armed("statechange");
     if(!statetrack)
         return CR_OK;
     switch (event) {
@@ -112,6 +141,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_chan
 
 DFhackCExport command_result plugin_onupdate ( color_ostream &out )
 {
+    throw_if_armed("onupdate");
     if(timering)
     {
         uint64_t time2 = GetTimeMs64();
@@ -381,8 +411,32 @@ command_result sharedsignal (color_ostream &out, vector <string> & parameters)
 
 command_result throwtest (color_ostream &out, vector <string> & parameters)
 {
-    if (!parameters.empty() && parameters[0] == "nonstd")
+    string what = parameters.empty() ? "" : parameters[0];
+    if (what == "nonstd")
         throw 42;
+    if (what == "onupdate" || what == "statechange" || what == "event" || what == "enable")
+    {
+        throw_in = what;
+        hook_throws = 0;
+        if (what != "enable")
+            is_enabled = true;
+        if (what == "event")
+            EventManager::registerTick(EventManager::EventHandler(plugin_self, throwing_tick, 0), 1);
+        return CR_OK;
+    }
+    if (what == "status")
+    {
+        out.print("throws {} enabled {}\n", hook_throws, is_enabled ? "true" : "false");
+        return CR_OK;
+    }
+    if (what == "reset")
+    {
+        throw_in.clear();
+        hook_throws = 0;
+        is_enabled = false;
+        EventManager::unregisterAll(plugin_self);
+        return CR_OK;
+    }
     throw std::runtime_error("throwtest: test exception");
 }
 
