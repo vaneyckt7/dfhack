@@ -71,6 +71,7 @@ namespace DFHack
         Private()
         {
             dfout_C = 0;
+            dfin_C = 0;
             rawmode = 0;
             console_in = 0;
             console_out = 0;
@@ -372,11 +373,13 @@ namespace DFHack
             if(count > Console::FAILURE)
                 output = raw_buffer;
             state = con_unclaimed;
-            print("\n");
+            if (!exiting) // shutdown() has already closed the console
+                print("\n");
             return count;
         }
 
         FILE * dfout_C;
+        FILE * dfin_C;
         int rawmode;
         HANDLE console_in;
         HANDLE console_out;
@@ -387,6 +390,9 @@ namespace DFHack
         bool console_owned;   // false if the console was inherited from a parent process
         UINT saved_cp;        // code pages to restore on shutdown if the console is borrowed
         UINT saved_output_cp;
+        HANDLE saved_std_in;  // std handles we replaced in init, restored on shutdown
+        HANDLE saved_std_out;
+        HANDLE saved_std_err;
         // current state
         enum console_state
         {
@@ -494,6 +500,9 @@ bool Console::init(bool)
             FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         // fix up the standard handles to match, so anything else that uses
         // them (e.g. system("cls") below) also reaches the real console
+        d->saved_std_in = GetStdHandle(STD_INPUT_HANDLE);
+        d->saved_std_out = GetStdHandle(STD_OUTPUT_HANDLE);
+        d->saved_std_err = GetStdHandle(STD_ERROR_HANDLE);
         SetStdHandle(STD_OUTPUT_HANDLE, d->console_out);
         SetStdHandle(STD_ERROR_HANDLE, d->console_out);
         SetStdHandle(STD_INPUT_HANDLE, d->console_in);
@@ -523,6 +532,7 @@ bool Console::init(bool)
     lStdHandle = (intptr_t)d->console_in;
     hConHandle = _open_osfhandle(lStdHandle, _O_TEXT);
     fp = _fdopen( hConHandle, "r" );
+    d->dfin_C = fp;
     *stdin = *fp;
     setvbuf( stdin, NULL, _IONBF, 0 );
     GetConsoleMode(d->console_in,&oldMode);
@@ -559,6 +569,16 @@ bool Console::shutdown(void)
     WriteConsoleInputA(d->console_in, &rec, 1, &written);
     if (d->console_owned)
     {
+        // FreeConsole closes the std handles AllocConsole made, so put those
+        // back first: it would otherwise close ours (console_out twice, as it
+        // is both stdout and stderr) and the CRT would close them again at
+        // exit. Ours we close here, while the console still exists.
+        SetStdHandle(STD_INPUT_HANDLE, d->saved_std_in);
+        SetStdHandle(STD_OUTPUT_HANDLE, d->saved_std_out);
+        SetStdHandle(STD_ERROR_HANDLE, d->saved_std_err);
+        fclose(d->dfout_C);
+        fclose(d->dfin_C);
+        d->dfout_C = d->dfin_C = NULL;
         FreeConsole();
     }
     else

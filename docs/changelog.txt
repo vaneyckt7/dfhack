@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 
 ## Fixes
+- Core: on exit, the Windows console no longer writes to or closes console handles that ``FreeConsole`` has already closed, which could close handles that DFHack does not own
 
 ## Misc Improvements
 
