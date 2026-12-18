@@ -240,8 +240,9 @@ from the ``#place`` blueprint.
 
 The cell is surrounded by double quotes, and the double quotes inside it are
 doubled, because that is how a .csv file stores a cell that contains double
-quotes or commas. The examples in this guide are written that way, so you can
-copy them into a .csv file. In a spreadsheet application, type the cell without
+quotes or commas. The example cells in this guide are written that way, so each
+cell can be copied into a .csv file as it is (with commas between the cells). In
+a spreadsheet application, type the cell without
 the extra quotes, as ``f{name="bedroom booze"}:=booze``, and the application
 will add them when it saves the file.
 

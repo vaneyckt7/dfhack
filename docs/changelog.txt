@@ -63,7 +63,7 @@ Template for new versions:
 ## Misc Improvements
 
 ## Documentation
-- `quickfort-user-guide`: blueprint examples are now quoted the way a .csv file stores them, so the examples with commas in a cell work when copied into a .csv file
+- `quickfort-user-guide`: blueprint example cells are now quoted the way a .csv file stores them, so cells with commas in them read right when copied into a .csv file
 
 ## API
 
