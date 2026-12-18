@@ -37,6 +37,7 @@ distribution.
 #include "Error.h"
 #include "Format.h"
 #include "LuaTools.h"
+#include "LuaVMethodHooks.h"
 #include "MemAccess.h"
 #include "MemoryPatcher.h"
 #include "MiscUtils.h"
@@ -1968,6 +1969,9 @@ int Core::Shutdown ( void )
         delete plug_mgr;
         plug_mgr = nullptr;
     }
+
+    // removing a vmethod hook patches vtables, which needs Core
+    vmethod_hooks::remove_all();
 
     // invalidate all modules
     Textures::cleanup();

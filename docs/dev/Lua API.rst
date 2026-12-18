@@ -3857,27 +3857,30 @@ Core context specific functions:
 * ``dfhack.hookVMethod(class,method,key,fn)``
 
   Sets ``fn`` as the handler named ``key`` of the virtual method ``method`` of
-  ``class`` and its subclasses, like a vmethod interpose in C++ (see
+  ``class`` and of its subclasses that do not override the method, like a
+  vmethod interpose in C++ (see
   ``VTableInterpose.h``). Passing *nil* as ``fn`` removes the handler. A call
   of the method runs ``fn(next,self,args...)`` instead, and its return value
   is the result of the call. ``next(args...)`` calls the rest of the chain and
   returns its result; the arguments may differ from the ones ``fn`` received.
   Arguments that C++ passes by reference arrive as pointers. For example::
 
-    dfhack.hookVMethod(df.general_ref, 'getID', 'myscript', function(next, self)
-        return next() + 1
+    dfhack.hookVMethod(df.item_rockst, 'getMeleeSkill', 'myscript', function(next, self)
+        if self.flags.artifact then return df.job_skill.HAMMER end
+        return next()
     end)
 
   The handler set last runs first. Handlers of a subclass run before those of
   its parent classes. If a handler raises an error, the error is printed and the
   call returns the result of ``next()``, calling it if the handler had not.
 
-  Handlers run only when the method is called from Lua or from C++ on the
-  thread that holds the core suspended. Calls on other threads, such as most
-  of the calls that DF makes, skip the handlers and run the rest of the chain.
-  Running a handler is slow compared to a C++ interpose, so do not hook
-  methods that are called many times per frame. Only methods whose return
-  type Lua can hold by value can be hooked.
+  Handlers run only when the method is called on the thread that holds the
+  core suspended, which includes calls from Lua and DF's own calls from its
+  simulation thread. Calls on other threads, such as DF's rendering thread,
+  skip the handlers and run the rest of the chain. Running a handler is slow
+  compared to a C++ interpose, so do not hook methods that DF calls many times
+  per frame, and a handler that raises an error prints it on every call. Only
+  methods whose return type Lua can hold by value can be hooked.
 
 
 Event type

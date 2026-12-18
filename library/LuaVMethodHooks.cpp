@@ -39,26 +39,28 @@ using namespace DFHack::vmethod_hooks;
 
 /*
  * One link per (class, vmethod) that has had a Lua handler. Links live until
- * the library unloads, so a call that is still running on another thread when
- * its handler is removed keeps a valid chain.
+ * the library unloads, so a call that read the vtable on another thread just
+ * before its handler was removed still finds its link and last chain.
  */
-struct DFHack::vmethod_hooks::link {
+struct DFHack::vmethod_hooks::hook_link {
     const vmethod_hook_desc *desc;
     const virtual_identity *host;
     std::string name;
     alignas(void*) char chain[METHOD_POINTER_SIZE] = {};
+    // the chain when the link was last removed: removing it clears chain
+    alignas(void*) char last_chain[METHOD_POINTER_SIZE] = {};
     VMethodInterposeLinkBase interpose;
     std::atomic<bool> has_handler{false};
 
-    link(const vmethod_hook_desc *desc, const virtual_identity *host, std::string name)
+    hook_link(const vmethod_hook_desc *desc, const virtual_identity *host, std::string name)
         : desc(desc), host(host), name(std::move(name)),
           interpose(host, desc->vmethod_idx, desc->hook_fn, chain, 0, this->name.c_str())
     {}
 };
 
 static std::shared_mutex links_mutex;
-// destroying a link removes its interpose, as for the static links of plugins
-static std::map<std::pair<const struct_identity*, const vmethod_hook_desc*>, std::unique_ptr<link>> links;
+// remove_all removes the interposes before Core goes away, so destroying the links patches nothing
+static std::map<std::pair<const struct_identity*, const vmethod_hook_desc*>, std::unique_ptr<hook_link>> links;
 
 /*
  * Every link of a vmethod has the same hook function, so a call that comes
@@ -67,9 +69,9 @@ static std::map<std::pair<const struct_identity*, const vmethod_hook_desc*>, std
  * next call then belongs to the nearest superclass with a link. Any other call
  * belongs to the nearest link from the object's own class up.
  */
-static thread_local struct { void *self; link *lk; } pending = {nullptr, nullptr};
+static thread_local struct { void *self; hook_link *lk; } pending = {nullptr, nullptr};
 
-link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self)
+hook_link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self, void *chain_out)
 {
     const struct_identity *id;
     if (pending.lk && pending.self == self && pending.lk->desc == desc) {
@@ -80,19 +82,23 @@ link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self)
 
     {
         std::shared_lock lock(links_mutex);
-        link *removed = nullptr;
+        hook_link *removed = nullptr;
         for (; id; id = id->getParent()) {
             auto it = links.find({id, desc});
             if (it == links.end())
                 continue;
-            if (it->second->interpose.is_applied())
+            if (it->second->interpose.is_applied()) {
+                memcpy(chain_out, it->second->chain, METHOD_POINTER_SIZE);
                 return it->second.get();
+            }
             if (!removed)
                 removed = it->second.get();
         }
-        // the call read the vtable before its link was removed; the link keeps its chain
-        if (removed)
+        // the call read the vtable before its link was removed
+        if (removed) {
+            memcpy(chain_out, removed->last_chain, METHOD_POINTER_SIZE);
             return removed;
+        }
     }
 
     // the hook function only gets into vtables through a link
@@ -101,12 +107,7 @@ link *vmethod_hooks::enter(const vmethod_hook_desc *desc, void *self)
     abort();
 }
 
-void *vmethod_hooks::chain_of(link *lk)
-{
-    return lk->chain;
-}
-
-next_guard::next_guard(link *lk, void *self)
+next_guard::next_guard(hook_link *lk, void *self)
     : saved_self(pending.self), saved_link(pending.lk)
 {
     pending = {self, lk};
@@ -130,9 +131,9 @@ static void push_hooks_table(lua_State *L)
     lua_rawsetp(L, LUA_REGISTRYINDEX, &hooks_token);
 }
 
-lua_result vmethod_hooks::call_lua(link *lk, lua_CFunction body, void *frame)
+lua_result vmethod_hooks::call_lua(hook_link *lk, lua_CFunction body, void *frame)
 {
-    // links stay applied after Core::Shutdown, while DF may still call the vmethod
+    // a call that started before remove_all may still be running
     if (!lk->has_handler || Core::noInstance())
         return lua_result::not_run;
     auto &core = Core::getInstance();
@@ -211,7 +212,7 @@ int vmethod_hooks::set_hook(lua_State *L)
 
     auto desc = find_method(L, id, name);
 
-    link *lk;
+    hook_link *lk;
     {
         std::unique_lock lock(links_mutex);
         auto it = links.find({id, desc});
@@ -219,7 +220,7 @@ int vmethod_hooks::set_hook(lua_State *L)
             if (!enable)
                 return 0;
             it = links.emplace(std::make_pair(id, desc),
-                std::make_unique<link>(desc, id, fmt::format("{}.{}", id->getName(), name))).first;
+                std::make_unique<hook_link>(desc, id, fmt::format("{}.{}", id->getName(), name))).first;
         }
         lk = it->second.get();
     }
@@ -233,6 +234,8 @@ int vmethod_hooks::set_hook(lua_State *L)
     {
         // patching takes the exclusive lock so no call looks up links meanwhile
         std::unique_lock lock(links_mutex);
+        if (!enable && lk->interpose.is_applied())
+            memcpy(lk->last_chain, lk->chain, METHOD_POINTER_SIZE);
         ok = lk->interpose.apply(enable);
     }
     if (!ok) {
@@ -242,4 +245,15 @@ int vmethod_hooks::set_hook(lua_State *L)
         luaL_error(L, "could not hook %s", lk->name.c_str());
     }
     return 0;
+}
+
+void vmethod_hooks::remove_all()
+{
+    std::unique_lock lock(links_mutex);
+    for (auto &[_, lk] : links) {
+        lk->has_handler = false;
+        if (lk->interpose.is_applied())
+            memcpy(lk->last_chain, lk->chain, METHOD_POINTER_SIZE);
+        lk->interpose.remove();
+    }
 }

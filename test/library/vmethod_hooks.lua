@@ -14,15 +14,34 @@ local function hook(cls, name, fn, key)
     dfhack.hookVMethod(cls, name, key or KEY, fn)
 end
 
+local function unhook_all()
+    for _,h in ipairs(hooked) do dfhack.hookVMethod(h[1], h[2], h[3], nil) end
+    hooked = {}
+end
+
 local function with_ref(fn)
     local ref = df.general_ref_unit_workerst:new()
     dfhack.with_finalize(function()
-        for _,h in ipairs(hooked) do dfhack.hookVMethod(h[1], h[2], h[3], nil) end
-        hooked = {}
+        unhook_all()
         ref:delete()
     end, function()
         ref:setID(5)
         fn(ref)
+    end)
+end
+
+-- general_ref_unit_workerst overrides most general_ref methods, and DF has no
+-- general_ref vtable on Linux, so tests of inherited methods use items:
+-- getMeleeSkill is defined in item, and item_actual, item_rockst and
+-- item_barst inherit it unchanged
+local function with_items(fn)
+    local rock, bar = df.item_rockst:new(), df.item_barst:new()
+    dfhack.with_finalize(function()
+        unhook_all()
+        rock:delete()
+        bar:delete()
+    end, function()
+        fn(rock, bar)
     end)
 end
 
@@ -85,45 +104,71 @@ function test.pointer_args()
 end
 
 function test.base_class()
-    with_ref(function(ref)
-        hook(df.general_ref, 'getID', function(next) return next() + 10 end)
-        expect.eq(15, ref:getID())
-        local item_ref = df.general_ref_item:new()
-        dfhack.with_temp_object(item_ref, function()
-            item_ref.item_id = 3
-            expect.eq(13, item_ref:getID())
-        end)
+    with_items(function(rock, bar)
+        local skill = rock:getMeleeSkill()
+        hook(df.item, 'getMeleeSkill', function(next) return next() + 1 end)
+        expect.eq(skill + 1, rock:getMeleeSkill())
+        expect.eq(skill + 1, bar:getMeleeSkill())
     end)
 end
 
 -- each order of setting the classes' handlers patches the vtables differently
 local orders = {
-    {df.general_ref, df.general_ref_unit, df.general_ref_unit_workerst},
-    {df.general_ref_unit_workerst, df.general_ref_unit, df.general_ref},
-    {df.general_ref_unit, df.general_ref_unit_workerst, df.general_ref},
+    {df.item, df.item_actual, df.item_rockst},
+    {df.item_rockst, df.item_actual, df.item},
+    {df.item_actual, df.item_rockst, df.item},
 }
-local adds = {[df.general_ref]=10, [df.general_ref_unit]=1000, [df.general_ref_unit_workerst]=100}
+local adds = {[df.item]=1, [df.item_actual]=2, [df.item_rockst]=4}
 
 function test.subclass_chains_to_base()
     for _,order in ipairs(orders) do
-        with_ref(function(ref)
+        with_items(function(rock)
+            local skill = rock:getMeleeSkill()
             local calls = {}
             for _,cls in ipairs(order) do
-                hook(cls, 'getID', function(next)
+                hook(cls, 'getMeleeSkill', function(next)
                     table.insert(calls, cls)
                     return next() + adds[cls]
                 end)
             end
-            expect.eq(1115, ref:getID())
-            expect.table_eq({df.general_ref_unit_workerst, df.general_ref_unit, df.general_ref}, calls)
-            dfhack.hookVMethod(df.general_ref_unit, 'getID', KEY, nil)
-            expect.eq(115, ref:getID())
-            dfhack.hookVMethod(df.general_ref_unit_workerst, 'getID', KEY, nil)
-            expect.eq(15, ref:getID())
-            dfhack.hookVMethod(df.general_ref, 'getID', KEY, nil)
-            expect.eq(5, ref:getID())
+            expect.eq(skill + 7, rock:getMeleeSkill())
+            expect.table_eq({df.item_rockst, df.item_actual, df.item}, calls)
+            dfhack.hookVMethod(df.item_actual, 'getMeleeSkill', KEY, nil)
+            expect.eq(skill + 5, rock:getMeleeSkill())
+            dfhack.hookVMethod(df.item_rockst, 'getMeleeSkill', KEY, nil)
+            expect.eq(skill + 1, rock:getMeleeSkill())
+            dfhack.hookVMethod(df.item, 'getMeleeSkill', KEY, nil)
+            expect.eq(skill, rock:getMeleeSkill())
         end)
     end
+end
+
+-- a handler may remove handlers, its own included, before it calls next
+function test.remove_during_call()
+    with_ref(function(ref)
+        hook(df.general_ref_unit_workerst, 'getID', function(next)
+            dfhack.hookVMethod(df.general_ref_unit_workerst, 'getID', KEY, nil)
+            return next() + 100
+        end)
+        expect.eq(105, ref:getID())
+        expect.eq(5, ref:getID())
+
+        hook(df.general_ref_unit_workerst, 'getID', function()
+            dfhack.hookVMethod(df.general_ref_unit_workerst, 'getID', KEY, nil)
+            error('after removing itself')
+        end)
+        expect.eq(5, ref:getID(), 'the original runs after the error')
+    end)
+    with_items(function(rock)
+        local skill = rock:getMeleeSkill()
+        hook(df.item, 'getMeleeSkill', function(next) return next() + 1 end)
+        hook(df.item_rockst, 'getMeleeSkill', function(next)
+            dfhack.hookVMethod(df.item, 'getMeleeSkill', KEY, nil)
+            return next() + 4
+        end)
+        expect.eq(skill + 4, rock:getMeleeSkill(), 'the removed base handler does not run')
+        expect.eq(skill + 4, rock:getMeleeSkill())
+    end)
 end
 
 function test.handlers_of_one_class()
@@ -144,7 +189,7 @@ function test.handler_errors()
         expect.eq(5, ref:getID(), 'the original runs when the handler fails before next')
 
         local calls = 0
-        hook(df.general_ref, 'getID', function(next) calls = calls + 1 return next() end)
+        hook(df.general_ref_unit_workerst, 'getID', function(next) calls = calls + 1 return next() end, 'count')
         hook(df.general_ref_unit_workerst, 'getID', function(next) next() error('after next') end)
         expect.eq(5, ref:getID(), 'the result of next is kept when the handler fails after it')
         expect.eq(1, calls, 'next is not called twice')

@@ -50,19 +50,19 @@ namespace DFHack {
     };
 
     namespace vmethod_hooks {
-        struct link;
+        struct hook_link;
 
-        // The hook that this call of desc's hook function on self belongs to
-        DFHACK_EXPORT link *enter(const vmethod_hook_desc *desc, void *self);
-        // Pointer-to-method storage of the next function in lk's chain
-        DFHACK_EXPORT void *chain_of(link *lk);
+        // The hook that this call of desc's hook function on self belongs to. Copies the
+        // pointer to method of the next function in its chain to chain_out, so the call
+        // keeps it if the hook is removed meanwhile.
+        DFHACK_EXPORT hook_link *enter(const vmethod_hook_desc *desc, void *self, void *chain_out);
 
         // While alive, a call of the same hook function on self continues lk's chain
         class DFHACK_EXPORT next_guard {
             void *saved_self;
-            link *saved_link;
+            hook_link *saved_link;
         public:
-            next_guard(link *lk, void *self);
+            next_guard(hook_link *lk, void *self);
             ~next_guard();
         };
 
@@ -70,7 +70,7 @@ namespace DFHack {
         // Runs body (a closure with method-wrapper upvalues, see LuaWrapper.h) with
         // lk's Lua handler as its argument, if this thread may run Lua and lk has a
         // handler. Errors are printed.
-        DFHACK_EXPORT lua_result call_lua(link *lk, lua_CFunction body, void *frame);
+        DFHACK_EXPORT lua_result call_lua(hook_link *lk, lua_CFunction body, void *frame);
         // In body or a closure it made: the frame, or a Lua error once call_lua returned
         DFHACK_EXPORT void *get_frame(lua_State *L);
         // In body: pushes a closure of fn with the same upvalues
@@ -78,6 +78,8 @@ namespace DFHack {
 
         // dfhack.internal.setVMethodHook(class, method name, function or nil)
         DFHACK_EXPORT int set_hook(lua_State *L);
+        // Removes every hook; called by Core::Shutdown while it can still patch vtables
+        DFHACK_EXPORT void remove_all();
     }
 
     template<typename T> struct vmethod_sig {
@@ -110,8 +112,8 @@ namespace DFHack {
 
         struct frame {
             CT *self;
-            T *chain;
-            vmethod_hooks::link *lk;
+            T chain;
+            vmethod_hooks::hook_link *lk;
             std::tuple<AT&...> args;
             std::optional<value_t> result, next_result;
         };
@@ -121,18 +123,20 @@ namespace DFHack {
         static RT call_next(frame &f, AT&... args) {
             vmethod_hooks::next_guard guard(f.lk, f.self);
             if constexpr (std::is_void_v<RT>) {
-                (f.self->*(*f.chain))(args...);
+                (f.self->*f.chain)(args...);
                 f.next_result = true;
             } else {
-                RT rv = (f.self->*(*f.chain))(args...);
+                RT rv = (f.self->*f.chain)(args...);
                 f.next_result = rv;
                 return rv;
             }
         }
 
         static RT run(CT *self, AT&... args) {
-            vmethod_hooks::link *lk = vmethod_hooks::enter(&desc, self);
-            frame f{self, static_cast<T*>(vmethod_hooks::chain_of(lk)), lk, {args...}};
+            T chain{};
+            static_assert(sizeof(T) == METHOD_POINTER_SIZE);
+            vmethod_hooks::hook_link *lk = vmethod_hooks::enter(&desc, self, &chain);
+            frame f{self, chain, lk, {args...}};
             auto res = vmethod_hooks::call_lua(lk, &body, &f);
             // after a Lua error, keep the result of the original if the handler got it
             if (res != vmethod_hooks::lua_result::ok && !f.next_result)
