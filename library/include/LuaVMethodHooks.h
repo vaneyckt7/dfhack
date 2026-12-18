@@ -54,8 +54,10 @@ namespace DFHack {
 
         // The hook that this call of desc's hook function on self belongs to. Copies the
         // pointer to method of the next function in its chain to chain_out, so the call
-        // keeps it if the hook is removed meanwhile.
-        DFHACK_EXPORT hook_link *enter(const vmethod_hook_desc *desc, void *self, void *chain_out);
+        // keeps it if the hook is removed meanwhile, and the hook's epoch to epoch_out.
+        DFHACK_EXPORT hook_link *enter(const vmethod_hook_desc *desc, void *self, void *chain_out, unsigned *epoch_out);
+        // Updates chain, which enter gave, to where lk's chain leads now, if lk has not moved since
+        DFHACK_EXPORT void next_chain(hook_link *lk, unsigned epoch, void *chain);
 
         // While alive, a call of the same hook function on self continues lk's chain
         class DFHACK_EXPORT next_guard {
@@ -114,6 +116,7 @@ namespace DFHack {
             CT *self;
             T chain;
             vmethod_hooks::hook_link *lk;
+            unsigned epoch;
             std::tuple<AT&...> args;
             std::optional<value_t> result, next_result;
         };
@@ -121,12 +124,14 @@ namespace DFHack {
         RT hook(AT... args) { return run(this, args...); }
 
         static RT call_next(frame &f, AT&... args) {
+            T chain = f.chain;
+            vmethod_hooks::next_chain(f.lk, f.epoch, &chain);
             vmethod_hooks::next_guard guard(f.lk, f.self);
             if constexpr (std::is_void_v<RT>) {
-                (f.self->*f.chain)(args...);
+                (f.self->*chain)(args...);
                 f.next_result = true;
             } else {
-                RT rv = (f.self->*f.chain)(args...);
+                RT rv = (f.self->*chain)(args...);
                 f.next_result = rv;
                 return rv;
             }
@@ -135,8 +140,9 @@ namespace DFHack {
         static RT run(CT *self, AT&... args) {
             T chain{};
             static_assert(sizeof(T) == METHOD_POINTER_SIZE);
-            vmethod_hooks::hook_link *lk = vmethod_hooks::enter(&desc, self, &chain);
-            frame f{self, chain, lk, {args...}};
+            unsigned epoch;
+            vmethod_hooks::hook_link *lk = vmethod_hooks::enter(&desc, self, &chain, &epoch);
+            frame f{self, chain, lk, epoch, {args...}};
             auto res = vmethod_hooks::call_lua(lk, &body, &f);
             // after a Lua error, keep the result of the original if the handler got it
             if (res != vmethod_hooks::lua_result::ok && !f.next_result)

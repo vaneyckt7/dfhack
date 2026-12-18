@@ -171,6 +171,90 @@ function test.remove_during_call()
     end)
 end
 
+-- a handler may also disable a C++ interpose that its chain leads to
+function test.remove_cpp_interpose_during_call()
+    local tweak = require('plugins.tweak')
+    local was_enabled = tweak.tweak_get_status()['fast-heat']
+    with_items(function(rock)
+        dfhack.with_finalize(function()
+            unhook_all()
+            dfhack.run_command_silent('tweak', 'fast-heat', was_enabled and 'enable' or 'disable')
+        end, function()
+            dfhack.run_command_silent('tweak', 'fast-heat', 'disable')
+            -- the original needs a world, so the base handler does not call it
+            local base_calls = 0
+            hook(df.item_actual, 'adjustTemperature', function()
+                base_calls = base_calls + 1
+                return true
+            end)
+            expect.true_(rock:adjustTemperature(10000, 1))
+            expect.eq(1, base_calls, 'item_rockst inherits adjustTemperature')
+            -- fast-heat interposes item_actual above the base handler
+            dfhack.run_command_silent('tweak', 'fast-heat')
+            expect.true_(tweak.tweak_get_status()['fast-heat'])
+            hook(df.item_rockst, 'adjustTemperature', function(next, self, temp, mult)
+                dfhack.run_command_silent('tweak', 'fast-heat', 'disable')
+                return next(temp, mult)
+            end)
+            expect.true_(rock:adjustTemperature(10000, 1))
+            expect.false_(tweak.tweak_get_status()['fast-heat'])
+            expect.eq(2, base_calls)
+        end)
+    end)
+end
+
+-- DF has no item_crafted vtable on Windows, so a handler for it cannot be set
+-- there, and a chain from item_gobletst passes it to reach item
+function test.unhookable_class_between()
+    local goblet = df.item_gobletst:new()
+    dfhack.with_finalize(function()
+        unhook_all()
+        goblet:delete()
+    end, function()
+        local skill = goblet:getMeleeSkill()
+        hook(df.item, 'getMeleeSkill', function(next) return next() + 1 end)
+        expect.eq(skill + 1, goblet:getMeleeSkill(), 'item_gobletst inherits getMeleeSkill')
+        table.insert(hooked, {df.item_crafted, 'getMeleeSkill', KEY})
+        pcall(dfhack.hookVMethod, df.item_crafted, 'getMeleeSkill', KEY, function(next) return next() end)
+        hook(df.item_gobletst, 'getMeleeSkill', function(next)
+            dfhack.hookVMethod(df.item_gobletst, 'getMeleeSkill', KEY, nil)
+            dfhack.hookVMethod(df.item, 'getMeleeSkill', KEY, nil)
+            return next() + 4
+        end)
+        expect.eq(skill + 4, goblet:getMeleeSkill())
+        expect.eq(skill, goblet:getMeleeSkill())
+    end)
+end
+
+-- DF's getItemDescription calls getType on the item, so a getType handler
+-- can call getItemDescription again while the first call's next() runs
+function test.same_object_call_during_next()
+    local boulder, str = df.item_boulderst:new(), df.new('string')
+    dfhack.with_finalize(function()
+        unhook_all()
+        str:delete()
+        boulder:delete()
+    end, function()
+        local desc_calls, armed = 0, true
+        hook(df.item_boulderst, 'getItemDescription', function(next, self, ...)
+            desc_calls = desc_calls + 1
+            return next(...)
+        end)
+        hook(df.item_boulderst, 'getType', function(next, self)
+            if armed then
+                armed = false
+                local inner = df.new('string')
+                self:getItemDescription(inner, 0)
+                inner:delete()
+            end
+            return next()
+        end)
+        boulder:getItemDescription(str, 0)
+        expect.false_(armed, 'getItemDescription calls getType on the item')
+        expect.eq(2, desc_calls)
+    end)
+end
+
 function test.handlers_of_one_class()
     with_ref(function(ref)
         hook(df.general_ref_unit_workerst, 'getID', function(next) return next() * 2 end, 'double')

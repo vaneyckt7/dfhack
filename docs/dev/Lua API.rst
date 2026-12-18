@@ -3871,8 +3871,12 @@ Core context specific functions:
     end)
 
   The handler set last runs first. Handlers of a subclass run before those of
-  its parent classes. If a handler raises an error, the error is printed and the
-  call returns the result of ``next()``, calling it if the handler had not.
+  its parent classes. If a class and one of its parent classes both have
+  handlers for a method, a call of the method on the same object made while the
+  subclass handler's ``next()`` runs, for example from a handler of another
+  method, is handled as if the object belonged to the parent class. If a handler
+  raises an error, the error is printed and the call returns the result of
+  ``next()``, calling it if the handler had not.
 
   Handlers run only when the method is called on the thread that holds the
   core suspended, which includes calls from Lua and DF's own calls from its
