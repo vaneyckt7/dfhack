@@ -191,8 +191,8 @@ namespace DFHack
         void setMaxfpsOverride(bool value);
         bool getMaxfpsOverride();
         /// When set, d_init.feature.flags.MULTITHREADING is forced off after
-        /// every game mainloop() call (see onUpdate), so DF's own low-FPS
-        /// logic cannot turn its worker threads back on.
+        /// every game mainloop() call (see onUpdate), so when DF's own low-FPS
+        /// logic turns it on, it stays on for at most the rest of that frame.
         void setBlockMultithreading(bool value);
         bool getBlockMultithreading();
         void setArmokTools(const std::vector<std::string> &tool_names);
