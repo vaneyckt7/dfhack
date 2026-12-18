@@ -44,6 +44,17 @@ function test.wstring_round_trip_all_bytes()
     end)
 end
 
+function test.wstring_line_breaks()
+    with_wide_buffer({0x61, 0x09, 0x62, 0x0D, 0x0A, 0x63}, function(p)
+        expect.eq(p.value, 'a\tb\r\nc')
+    end)
+end
+
+function test.wstring_no_arrays()
+    expect.error_match('Cannot allocate arrays of', function() df.new('wstring', 2) end)
+    expect.error_match('Cannot allocate arrays of', function() df.new('string', 2) end)
+end
+
 function test.wstring_write_rejects_non_string()
     dfhack.with_temp_object(df.new('wstring'), function(s)
         expect.error_match('string expected', function() s.value = {} end)

@@ -448,8 +448,10 @@ The ``df`` table itself contains the following functions and values:
   ``int32_t``, ``uint32_t``, ``int64_t``, ``uint64_t``, ``bool``,
   ``float``, ``double``. All of these except ``string`` and ``wstring`` can be
   used with the count argument to allocate an array. A ``wstring`` is a C++
-  ``std::wstring``; like wide C strings (``wchar_t*``), it reads and writes as
-  a string in the DF encoding (CP437), and characters CP437 lacks read as ``?``.
+  ``std::wstring``; it reads and writes as a string in the DF encoding (CP437),
+  except that tabs and line breaks stay tabs and line breaks, and characters
+  CP437 lacks read as ``?``. Wide C strings (``wchar_t*``) read the same way
+  but cannot be written.
 
 * ``df.reinterpret_cast(type,ptr)``
 

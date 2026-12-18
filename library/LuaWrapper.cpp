@@ -891,6 +891,9 @@ static int meta_new(lua_State *state)
             luaL_error(state, "Invalid array size in df.new()");
         if (id->type() != IDTYPE_PRIMITIVE)
             luaL_error(state, "Cannot allocate arrays of non-primitive types.");
+        // malloc does not run constructors, so strings would be invalid
+        if (id->isConstructed())
+            luaL_error(state, "Cannot allocate arrays of %s.", id->getFullName().c_str());
 
         size_t sz = id->byte_size() * cnt;
         ptr = malloc(sz);

@@ -665,6 +665,13 @@ std::string UTF2DF(const std::string &in)
         out.resize(pos);
     return out;
 }
+// wide strings are message box text, where tabs and line breaks are not
+// CP437 symbols
+static bool is_text_control(uint32_t c)
+{
+    return c == '\t' || c == '\n' || c == '\r';
+}
+
 std::string WIDE2DF(std::wstring_view in)
 {
     std::string out;
@@ -682,7 +689,7 @@ std::string WIDE2DF(std::wstring_view in)
                 i++;
             }
         }
-        out += codepoint_to_DF(c);
+        out += is_text_control(c) ? char(c) : codepoint_to_DF(c);
     }
     return out;
 }
@@ -693,7 +700,7 @@ std::wstring DF2WIDE(const std::string &in)
     out.reserve(in.size());
     // every CP437 character is in the Basic Multilingual Plane
     for (char c : in)
-        out += wchar_t(character_table[uint8_t(c)]);
+        out += is_text_control(uint8_t(c)) ? wchar_t(c) : wchar_t(character_table[uint8_t(c)]);
     return out;
 }
 
