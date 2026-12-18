@@ -147,6 +147,7 @@ jobs:
             -DDFHACK_RUN_URL='https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}' `
             -DBUILD_LIBRARY=${{ inputs.platform-files }} `
             -DBUILD_PLUGINS:BOOL=${{ inputs.platform-files && inputs.plugins }} `
+            -DBUILD_DEV_PLUGINS:BOOL=${{ inputs.platform-files && inputs.plugins }} `
             -DBUILD_STONESENSE:BOOL=${{ inputs.stonesense }} `
             -DBUILD_DOCS:BOOL=${{ inputs.docs }} `
             -DBUILD_DOCS_NO_HTML:BOOL=${{ !inputs.html }} `
