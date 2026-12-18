@@ -145,12 +145,19 @@ end
 
 -- a handler may remove handlers, its own included, before it calls next
 function test.remove_during_call()
+    -- the vtable comes back once the call returns
+    local vt, size = dfhack.internal.getVTable('general_ref_unit_workerst'), 4096
+    local unhooked = df.new('uint8_t', size)
     with_ref(function(ref)
+        dfhack.internal.memmove(unhooked, vt, size)
         hook(df.general_ref_unit_workerst, 'getID', function(next)
             dfhack.hookVMethod(df.general_ref_unit_workerst, 'getID', KEY, nil)
             return next() + 100
         end)
+        expect.ne(0, dfhack.internal.memcmp(unhooked, vt, size), 'the window holds the hooked slot')
         expect.eq(105, ref:getID())
+        expect.eq(0, dfhack.internal.memcmp(unhooked, vt, size), 'the link is removed')
+        df.delete(unhooked)
         expect.eq(5, ref:getID())
 
         hook(df.general_ref_unit_workerst, 'getID', function()
@@ -233,31 +240,23 @@ function test.remove_self_then_cpp_interpose()
                     return next(temp, mult)
                 end
             end
-            -- the vtable with no item_rockst handler, to see that the link is
-            -- removed once the call returns
-            local vt, size = dfhack.internal.getVTable('item_rockst'), 4096
-            local unhooked = df.new('uint8_t', size)
-            dfhack.with_finalize(function() df.delete(unhooked) end, function()
-                dfhack.internal.memmove(unhooked, vt, size)
-                for _,rehook in ipairs{false, true} do
-                    dfhack.run_command_silent('tweak', 'fast-heat')
-                    expect.true_(tweak.tweak_get_status()['fast-heat'])
-                    hook(df.item_rockst, 'adjustTemperature', rock_handler(rehook))
-                    base_calls, rehook_calls = 0, 0
-                    expect.true_(rock:adjustTemperature(10000, 1))
-                    expect.false_(tweak.tweak_get_status()['fast-heat'])
-                    expect.eq(1, base_calls, rehook and 'rehooked' or 'removed')
-                    expect.eq(rehook, dfhack.internal.memcmp(unhooked, vt, size) ~= 0, 'vtable')
-                    expect.true_(rock:adjustTemperature(10000, 1))
-                    expect.eq(2, base_calls)
-                    expect.eq(rehook and 1 or 0, rehook_calls)
-                    unhook_all()
-                    hook(df.item_actual, 'adjustTemperature', function()
-                        base_calls = base_calls + 1
-                        return true
-                    end)
-                end
-            end)
+            for _,rehook in ipairs{false, true} do
+                dfhack.run_command_silent('tweak', 'fast-heat')
+                expect.true_(tweak.tweak_get_status()['fast-heat'])
+                hook(df.item_rockst, 'adjustTemperature', rock_handler(rehook))
+                base_calls, rehook_calls = 0, 0
+                expect.true_(rock:adjustTemperature(10000, 1))
+                expect.false_(tweak.tweak_get_status()['fast-heat'])
+                expect.eq(1, base_calls, rehook and 'rehooked' or 'removed')
+                expect.true_(rock:adjustTemperature(10000, 1))
+                expect.eq(2, base_calls)
+                expect.eq(rehook and 1 or 0, rehook_calls, 'the handler added during the call stays')
+                unhook_all()
+                hook(df.item_actual, 'adjustTemperature', function()
+                    base_calls = base_calls + 1
+                    return true
+                end)
+            end
         end)
     end)
 end
