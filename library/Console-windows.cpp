@@ -373,7 +373,7 @@ namespace DFHack
             if(count > Console::FAILURE)
                 output = raw_buffer;
             state = con_unclaimed;
-            if (!exiting) // shutdown() has already closed the console
+            if (dfout_C) // NULL once shutdown() has closed our console
                 print("\n");
             return count;
         }
