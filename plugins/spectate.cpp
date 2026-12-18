@@ -403,7 +403,8 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
     // that is not the player taking back the camera
     if (plotinfo->follow_unit < 0 && plotinfo->follow_item < 0 && !is_squads_open()) {
         auto unit = df::unit::find(last_follow_unit);
-        if (!unit || Units::isDead(unit) || !Units::isActive(unit) || Units::isHidden(unit) || unit->flags1.bits.caged) {
+        // caged first: Units::isHidden never returns for a caged unit that has no cage item
+        if (!unit || Units::isDead(unit) || !Units::isActive(unit) || unit->flags1.bits.caged || Units::isHidden(unit)) {
             DEBUG(cycle,out).print("followed unit {} is gone; choosing another\n", last_follow_unit);
             follow_a_dwarf(out);
         }
