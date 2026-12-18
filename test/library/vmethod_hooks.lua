@@ -293,9 +293,9 @@ function test.same_object_call_during_next()
         str:delete()
         boulder:delete()
     end, function()
-        -- a parent class that had a handler once does not take the inner call
+        -- a call from another method's handler during next() is not from the
+        -- chain, so the parent class's handler does not take it
         hook(df.item_actual, 'getItemDescription', function(next, self, ...) return next(...) end)
-        dfhack.hookVMethod(df.item_actual, 'getItemDescription', KEY, nil)
         local desc_calls, armed = 0, true
         hook(df.item_boulderst, 'getItemDescription', function(next, self, ...)
             desc_calls = desc_calls + 1
@@ -332,6 +332,7 @@ function test.handler_errors()
     with_ref(function(ref)
         hook(df.general_ref_unit_workerst, 'getID', function() error('before next') end)
         expect.eq(5, ref:getID(), 'the original runs when the handler fails before next')
+        expect.eq(5, ref:getID(), 'and again, without printing the error again')
 
         local calls = 0
         hook(df.general_ref_unit_workerst, 'getID', function(next) calls = calls + 1 return next() end, 'count')

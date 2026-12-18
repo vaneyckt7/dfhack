@@ -3872,23 +3872,21 @@ Core context specific functions:
 
   The handler set last runs first. Handlers of a subclass run before those of
   its parent classes. If a class and one of its parent classes both have
-  handlers for a method, a call of the method on the same object made while the
-  subclass handler's ``next()`` runs, for example from a handler of another
-  method, is handled as if the object belonged to the parent class: the parent
-  class's handlers and its own version of the method run, and if the parent
-  class does not implement the method, DF ends. A handler may add or remove
+  handlers for a method, a call of the method on the same object that C++ code
+  makes while the subclass handler's ``next()`` runs is handled as if the
+  object belonged to the parent class. A handler may add or remove
   handlers, including itself. A call that is already running keeps the
   handlers of each class as they were when it reached that class, and runs
   the handlers of parent classes and C++ interposes as they are when
-  ``next()`` is called. If a handler raises an error, the error is printed and
-  the call returns the result of ``next()``, calling it if the handler had not.
+  ``next()`` is called. If a handler raises an error, the call returns the
+  result of ``next()``, calling it if the handler had not. The first error is
+  printed; later ones are not, until the method's handlers change.
 
   Handlers run only when the method is called on the thread that holds the
   core suspended, which includes calls from Lua and DF's own calls from its
   simulation thread. Calls on any other thread skip the handlers and run the
   rest of the chain. Running a handler is slow compared to a C++ interpose, so
-  do not hook methods that DF calls many times per frame, and a handler that
-  raises an error prints it on every call. Only methods whose return type Lua
+  do not hook methods that DF calls many times per frame. Only methods whose return type Lua
   can hold by value can be hooked.
 
 

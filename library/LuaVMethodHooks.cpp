@@ -58,6 +58,8 @@ struct DFHack::vmethod_hooks::hook_link {
     int core_calls = 0;
     VMethodInterposeLinkBase interpose;
     std::atomic<bool> has_handler{false};
+    // a handler's error is printed once, not on every call, until the handlers change
+    bool error_shown = false;
 
     hook_link(const vmethod_hook_desc *desc, const virtual_identity *host, std::string name)
         : desc(desc), host(host), name(std::move(name)),
@@ -219,7 +221,10 @@ lua_result vmethod_hooks::call_lua(hook_link *lk, lua_CFunction body, void *fram
     lua_rawgetp(L, -1, lk);
     lua_remove(L, -2);
 
-    bool ok = Lua::SafeCall(core.getConsole(), L, 1, 0);
+    // calls the handler makes are not from the chain of a next() that is running
+    next_guard no_pending(nullptr, nullptr);
+    bool ok = Lua::SafeCall(core.getConsole(), L, 1, 0, !lk->error_shown);
+    lk->error_shown |= !ok;
     *cell = nullptr;
     lua_settop(L, top);
     return ok ? lua_result::ok : lua_result::failed;
@@ -291,6 +296,7 @@ int vmethod_hooks::set_hook(lua_State *L)
     lua_pushvalue(L, 3);
     lua_rawsetp(L, -2, lk);
     lk->has_handler = enable;
+    lk->error_shown = false;
 
     bool ok = true;
     {
