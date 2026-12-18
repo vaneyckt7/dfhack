@@ -556,7 +556,7 @@ function read_global_table(global_table)
         if not entry.name or not entry.address then
             break
         end
-        out[read_c_string(entry.name)] = entry
+        out[entry.name] = entry
         i = i + 1
     end
     return out
