@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 
 ## Fixes
+- `xlsxreader`: update the bundled expat XML parser from 2.6.4 to 2.11.0, which fixes security issues that a crafted ``.xlsx`` file could trigger
 
 ## Misc Improvements
 
