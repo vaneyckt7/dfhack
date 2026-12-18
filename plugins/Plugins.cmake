@@ -116,6 +116,9 @@ macro(dfhack_plugin)
     endif()
 
     if(BUILD_LIBRARY AND BUILD_PLUGINS)
+        if(WIN32)
+            list(APPEND PLUGIN_SOURCES ${dfhack_BINARY_DIR}/library/dfhack.rc)
+        endif()
         add_library(${PLUGIN_NAME} MODULE ${PLUGIN_SOURCES})
         ide_folder(${PLUGIN_NAME} "Plugins")
 

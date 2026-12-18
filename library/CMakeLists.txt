@@ -402,7 +402,20 @@ COMMENT "Obtaining git commit information"
 DEPENDS ${GIT_DESCRIBE_DEPS}
 )
 
-add_library(dfhack SHARED ${PROJECT_SOURCES})
+if(WIN32)
+    # FILEVERSION takes four numbers: 53.18-r2rc1 becomes 53,18,2,0
+    string(REGEX MATCH "^([0-9]*)\\.?([0-9]*)-?[a-z]*([0-9]*)" DFHACK_RC_MATCH "${DFHACK_VERSION}")
+    set(DFHACK_RC_VERSION "")
+    foreach(part "${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" "${CMAKE_MATCH_3}")
+        math(EXPR part "0${part}") # 0 if empty, and no leading zeros
+        string(APPEND DFHACK_RC_VERSION "${part},")
+    endforeach()
+    string(APPEND DFHACK_RC_VERSION "0")
+    set(DFHACK_RC ${CMAKE_CURRENT_BINARY_DIR}/dfhack.rc)
+    configure_file(dfhack.rc.in ${DFHACK_RC} @ONLY)
+endif()
+
+add_library(dfhack SHARED ${PROJECT_SOURCES} ${DFHACK_RC})
 target_compile_definitions(dfhack PRIVATE BUILD_DFHACK_LIB)
 target_include_directories(dfhack PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/proto)
 
@@ -411,7 +424,7 @@ target_include_directories(dfhack PRIVATE ${xlsxio_INCLUDES} ${SDL2_INCLUDE_DIRS
 add_dependencies(dfhack generate_proto_core)
 add_dependencies(dfhack generate_headers)
 
-add_library(dfhack-client SHARED RemoteClient.cpp ColorText.cpp MiscUtils.cpp Error.cpp ${PROJECT_PROTO_SRCS} ${CONSOLE_SOURCES})
+add_library(dfhack-client SHARED RemoteClient.cpp ColorText.cpp MiscUtils.cpp Error.cpp ${PROJECT_PROTO_SRCS} ${CONSOLE_SOURCES} ${DFHACK_RC})
 target_compile_definitions(dfhack-client PRIVATE BUILD_DFHACK_LIB)
 target_include_directories(dfhack-client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/proto)
 add_dependencies(dfhack-client dfhack)
@@ -430,7 +443,7 @@ else()
     set_target_properties(dfhack-client PROPERTIES COMPILE_FLAGS "-include Export.h" )
 endif()
 
-add_library(dfhooks_dfhack SHARED Hooks.cpp)
+add_library(dfhooks_dfhack SHARED Hooks.cpp ${DFHACK_RC})
 target_link_libraries(dfhooks_dfhack PUBLIC dfhack lua ${FMTLIB})
 
 # effectively disables debug builds...

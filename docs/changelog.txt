@@ -61,6 +61,7 @@ Template for new versions:
 ## Fixes
 
 ## Misc Improvements
+- Windows: DFHack's DLLs now carry version information, shown on the Details tab of their file properties, so the installed version can be read even when DFHack does not start
 
 ## Documentation
 
