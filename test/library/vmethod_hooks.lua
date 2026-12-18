@@ -287,21 +287,25 @@ end
 -- DF's getItemDescription calls getType on the item, so a getType handler
 -- can call getItemDescription again while the first call's next() runs
 function test.same_object_call_during_next()
-    local boulder, str = df.item_boulderst:new(), df.new('string')
+    local cage, str = df.item_cagest:new(), df.new('string')
     dfhack.with_finalize(function()
         unhook_all()
         str:delete()
-        boulder:delete()
+        cage:delete()
     end, function()
-        -- a call from another method's handler during next() is not from the
-        -- chain, so the parent class's handler does not take it
-        hook(df.item_actual, 'getItemDescription', function(next, self, ...) return next(...) end)
-        local desc_calls, armed = 0, true
-        hook(df.item_boulderst, 'getItemDescription', function(next, self, ...)
+        -- a cage has its own getItemDescription, which calls getType. A call on
+        -- the cage from another method's handler during next() is not from the
+        -- chain, so it reaches the cage's handler, not item's.
+        local item_calls, desc_calls, armed = 0, 0, true
+        hook(df.item, 'getItemDescription', function(next, self, ...)
+            item_calls = item_calls + 1
+            return next(...)
+        end)
+        hook(df.item_cagest, 'getItemDescription', function(next, self, ...)
             desc_calls = desc_calls + 1
             return next(...)
         end)
-        hook(df.item_boulderst, 'getType', function(next, self)
+        hook(df.item_cagest, 'getType', function(next, self)
             if armed then
                 armed = false
                 local inner = df.new('string')
@@ -310,9 +314,10 @@ function test.same_object_call_during_next()
             end
             return next()
         end)
-        boulder:getItemDescription(str, 0)
-        expect.false_(armed, 'getItemDescription calls getType on the item')
+        cage:getItemDescription(str, 0)
+        expect.false_(armed, 'getItemDescription calls getType on the cage')
         expect.eq(2, desc_calls)
+        expect.eq(0, item_calls)
     end)
 end
 
