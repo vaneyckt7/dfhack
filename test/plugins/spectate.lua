@@ -49,3 +49,15 @@ function test.unknown_command_shows_usage()
                  or output:find('Usage', 1, true) ~= nil
                  or output:find('usage', 1, true) ~= nil)
 end
+
+function test.player_clearing_follow_turns_off()
+    local spectate = require('plugins.spectate')
+    dfhack.run_command_silent('spectate', 'set', 'auto-unpause', 'false')
+    dfhack.run_command_silent('enable', 'spectate')
+    expect.true_(spectate.isEnabled())
+    expect.ne(-1, df.global.plotinfo.follow_unit)
+    df.global.plotinfo.follow_unit = -1 -- what DF does when the player moves the map
+    delay()
+    expect.false_(spectate.isEnabled())
+    dfhack.run_command_silent('disable', 'spectate')
+end
