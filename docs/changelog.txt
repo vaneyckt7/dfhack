@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 
 ## Fixes
+- `spectate`: no longer turns itself off when the unit it is following dies or leaves the map; it follows another unit instead
 
 ## Misc Improvements
 

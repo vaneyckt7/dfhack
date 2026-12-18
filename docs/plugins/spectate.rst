@@ -15,7 +15,8 @@ target) immediately with the left/right arrow keys.
 
 `spectate` will automatically disengage and turn itself off when you move the
 map, just like the vanilla follow mechanic. It will also disengage immediately
-if you open the squads menu for military action.
+if you open the squads menu for military action. If the unit it is following
+dies or leaves the map, it picks another unit to follow.
 
 It can also annotate your dwarves on the map with their name, job, and other
 information, either as floating tooltips or in a panel that comes up when you

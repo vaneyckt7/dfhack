@@ -39,6 +39,7 @@ namespace DFHack {
 
 static std::default_random_engine rng;
 static uint32_t next_cycle_unpaused_ms = 0;  // threshold for the next cycle
+static int32_t last_follow_unit = -1;        // follow target as of the previous update
 
 static const size_t MAX_HISTORY = 200;
 
@@ -207,6 +208,7 @@ public:
         Gui::revealInDwarfmodeMap(Units::getPosition(unit), false, World::ReadPauseState());
         plotinfo->follow_item = -1;
         plotinfo->follow_unit = id;
+        last_follow_unit = id;
     }
 
     void scan_back(color_ostream &out) {
@@ -221,6 +223,7 @@ public:
             Gui::revealInDwarfmodeMap(Units::getPosition(unit), false, World::ReadPauseState());
         plotinfo->follow_item = -1;
         plotinfo->follow_unit = unit_id;
+        last_follow_unit = unit_id;
     }
 
     void scan_forward(color_ostream &out) {
@@ -237,6 +240,7 @@ public:
             Gui::revealInDwarfmodeMap(Units::getPosition(unit), false, World::ReadPauseState());
         plotinfo->follow_item = -1;
         plotinfo->follow_unit = unit_id;
+        last_follow_unit = unit_id;
     }
 
     int32_t get_cur_unit_id() {
@@ -292,6 +296,7 @@ static EventManager::EventHandler new_unit_handler(plugin_self, on_new_active_un
 
 static command_result do_command(color_ostream &out, vector<string> &parameters);
 static void follow_a_dwarf(color_ostream &out);
+static bool is_followable(df::unit *unit);
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector <PluginCommand> &commands) {
     DEBUG(control,out).print("initializing {}\n", plugin_name);
@@ -395,6 +400,16 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_chan
 DFhackCExport command_result plugin_onupdate(color_ostream &out) {
     announcement_settings.on_update(out);
 
+    // DF stops following a unit that dies or leaves the map; that is not the player taking back the camera
+    if (plotinfo->follow_unit < 0 && plotinfo->follow_item < 0 && !is_squads_open()) {
+        auto unit = df::unit::find(last_follow_unit);
+        if (!unit || !is_followable(unit)) {
+            DEBUG(cycle,out).print("followed unit {} is gone; choosing another\n", last_follow_unit);
+            follow_a_dwarf(out);
+        }
+    }
+    last_follow_unit = plotinfo->follow_unit;
+
     if (plotinfo->follow_unit < 0 || plotinfo->follow_item > -1 || is_squads_open()) {
         DEBUG(cycle,out).print("auto-disengage triggered\n");
         is_enabled = false;
@@ -436,6 +451,10 @@ static bool is_in_combat(df::unit *unit) {
     return false;
 }
 
+static bool is_followable(df::unit *unit) {
+    return !Units::isDead(unit) && Units::isActive(unit) && !unit->flags1.bits.caged && !unit->flags1.bits.chained && !Units::isHidden(unit);
+}
+
 static void get_dwarf_buckets(color_ostream &out,
     vector<df::unit*> &citizen_combat_units,
     vector<df::unit*> &other_combat_units,
@@ -444,7 +463,7 @@ static void get_dwarf_buckets(color_ostream &out,
     vector<df::unit*> &other_units)
 {
     for (auto unit : world->units.active) {
-        if (Units::isDead(unit) || !Units::isActive(unit) || unit->flags1.bits.caged || unit->flags1.bits.chained || Units::isHidden(unit))
+        if (!is_followable(unit))
             continue;
         if (!config.include_animals && Units::isAnimal(unit))
             continue;
