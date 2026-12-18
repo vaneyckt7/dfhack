@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- Core: new preference to keep DF's multithreading turned off, even when DF tries to enable it after a frame rate drop (``gui/control-panel`` preference "Keep DF multithreading off")
 
 ## Fixes
 

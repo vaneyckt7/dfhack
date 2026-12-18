@@ -3787,6 +3787,14 @@ and are only documented here for completeness:
   Gets and sets the flag for whether to suppress DF key events when a DFHack
   keybinding is matched and a command is launched.
 
+* ``dfhack.internal.getBlockMultithreading()``
+* ``dfhack.internal.setBlockMultithreading(value)``
+
+  Gets and sets whether DFHack forces DF's multithreading option
+  (``df.global.d_init.feature.flags.MULTITHREADING``) off after every frame.
+  DF can turn that option on by itself when the frame rate drops, and its
+  multithreaded line-of-sight code can corrupt data or crash the game.
+
 * ``dfhack.internal.setMortalMode(value)``
 * ``dfhack.internal.setArmokTools(tool_names)``
 
