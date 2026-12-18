@@ -649,6 +649,8 @@ Lua::ObjectClass Lua::IsDFObject(lua_State *state, int val_index)
 static const char *const primitive_types[] = {
     "string",
     "ptr-string",
+    "wstring",
+    "ptr-wstring",
     "char",
     "int8_t", "uint8_t", "int16_t", "uint16_t",
     "int32_t", "uint32_t", "int64_t", "uint64_t",
@@ -664,6 +666,8 @@ static const char *const primitive_types[] = {
 static const type_identity *const primitive_identities[] = {
     df::identity_traits<std::string>::get(),
     df::identity_traits<const char*>::get(),
+    df::identity_traits<std::wstring>::get(),
+    df::identity_traits<const wchar_t*>::get(),
     df::identity_traits<char>::get(),
     df::identity_traits<int8_t>::get(), df::identity_traits<uint8_t>::get(),
     df::identity_traits<int16_t>::get(), df::identity_traits<uint16_t>::get(),

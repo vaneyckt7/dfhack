@@ -31,6 +31,7 @@ distribution.
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <set>
 #include <type_traits>
 #include <unordered_map>
@@ -278,6 +279,10 @@ namespace DFHack
         template<typename T>
         concept c_string = std::is_same_v<T, char*> || std::is_same_v<T, const char*>;
 
+        // wide C strings are represented by wchar_t* and const wchar_t*
+        template<typename T>
+        concept wide_c_string = std::is_same_v<T, wchar_t*> || std::is_same_v<T, const wchar_t*>;
+
         /*
          * Container capability probes. These describe the behavioral axes
          * that the container identity implementation dispatches on, so any
@@ -370,6 +375,9 @@ namespace DFHack
 
         template<typename T>
         concept stl_string = std::is_same_v<T, std::string>;
+
+        template<typename T>
+        concept stl_wstring = std::is_same_v<T, std::wstring>;
 
         template<typename T>
         concept fs_path = std::is_same_v<T, std::filesystem::path>;
@@ -593,15 +601,13 @@ namespace DFHack
                 else
                     return base_tag<struct_identity>{};
             }
-            else if constexpr (c_string<T>)
+            else if constexpr (c_string<T> || wide_c_string<T>)
                 return base_tag<primitive_identity_base>{};
-            else if constexpr (std::is_same_v<T, wchar_t*>)
-                return base_tag<opaque_identity>{};
             else if constexpr (std::is_pointer_v<T>)
                 return base_tag<pointer_identity_base>{};
             else if constexpr (std::is_arithmetic_v<T>)
                 return base_tag<df::number_identity_base>{};
-            else if constexpr (stl_string<T> || fs_path<T>)
+            else if constexpr (stl_string<T> || stl_wstring<T> || fs_path<T>)
                 return base_tag<constructed_identity>{};
             else if constexpr (std::is_array_v<T> || is_std_array<T>::value)
                 return base_tag<df::buffer_container_identity>{};
@@ -619,6 +625,9 @@ namespace DFHack
 
     DFHACK_EXPORT void lua_read_path(lua_State *state, void *ptr);
     DFHACK_EXPORT void lua_write_path(lua_State *state, int fname_idx, void *ptr, int val_index);
+    // wide strings are converted to and from the DF encoding (CP437)
+    DFHACK_EXPORT void lua_push_wstring(lua_State *state, std::wstring_view str);
+    DFHACK_EXPORT void lua_write_wstring(lua_State *state, int fname_idx, std::wstring &out, int val_index);
 
     namespace detail {
         /*
@@ -629,7 +638,7 @@ namespace DFHack
          */
 
         // type() overrides
-        template<typename T> requires (stl_string<T> || fs_path<T>)
+        template<typename T> requires (stl_string<T> || stl_wstring<T> || fs_path<T>)
         constexpr identity_type type_override() { return IDTYPE_PRIMITIVE; }
         template<typename T> requires ptr_container<T>
         constexpr identity_type type_override() { return IDTYPE_STL_PTR_VECTOR; }
@@ -637,13 +646,17 @@ namespace DFHack
         // getFullName() overrides
         template<typename T> requires c_string<T>
         constexpr const char *name_override() { return "char*"; }
+        template<typename T> requires wide_c_string<T>
+        constexpr const char *name_override() { return "wchar_t*"; }
         template<typename T> requires stl_string<T>
         constexpr const char *name_override() { return "string"; }
+        template<typename T> requires stl_wstring<T>
+        constexpr const char *name_override() { return "wstring"; }
         template<typename T> requires fs_path<T>
         constexpr const char *name_override() { return "path"; }
 
         // isPrimitive() override
-        template<typename T> requires (stl_string<T> || fs_path<T>)
+        template<typename T> requires (stl_string<T> || stl_wstring<T> || fs_path<T>)
         constexpr bool primitive_override() { return true; }
 
         /*
@@ -680,9 +693,20 @@ namespace DFHack
             else
                 lua_pushnil(state);
         }
+        template<typename T> requires wide_c_string<T>
+        inline void lua_read_value(lua_State *state, const T &v) {
+            if (v)
+                lua_push_wstring(state, v);
+            else
+                lua_pushnil(state);
+        }
         template<typename T> requires stl_string<T>
         inline void lua_read_value(lua_State *state, const T &v) {
             lua_pushlstring(state, v.data(), v.size());
+        }
+        template<typename T> requires stl_wstring<T>
+        inline void lua_read_value(lua_State *state, const T &v) {
+            lua_push_wstring(state, v);
         }
         template<typename T> requires fs_path<T>
         inline void lua_read_value(lua_State *state, const T &v) {
@@ -718,9 +742,13 @@ namespace DFHack
             lua_write_value(state, fname_idx, tmp, val_index);
             out = T(tmp);
         }
-        template<typename T> requires c_string<T>
+        template<typename T> requires (c_string<T> || wide_c_string<T>)
         inline void lua_write_value(lua_State *state, int fname_idx, T &, int) {
             LuaWrapper::field_error(state, fname_idx, "raw pointer string", "write");
+        }
+        template<typename T> requires stl_wstring<T>
+        inline void lua_write_value(lua_State *state, int fname_idx, T &out, int val_index) {
+            lua_write_wstring(state, fname_idx, out, val_index);
         }
         template<typename T> requires stl_string<T>
         inline void lua_write_value(lua_State *state, int fname_idx, T &out, int val_index) {
@@ -758,14 +786,14 @@ namespace DFHack
             requires std::is_same_v<base, df::number_identity_base>
             : base(sizeof(T), name) {}
 
-        // C strings
+        // C strings, narrow and wide
         type_identity_for()
-            requires detail::c_string<T>
+            requires (detail::c_string<T> || detail::wide_c_string<T>)
             : base(sizeof(T)) {}
 
-        // std::string and std::filesystem::path
+        // std::string, std::wstring and std::filesystem::path
         type_identity_for()
-            requires (detail::stl_string<T> || detail::fs_path<T>)
+            requires (detail::stl_string<T> || detail::stl_wstring<T> || detail::fs_path<T>)
             : base(sizeof(T), &df::allocator_fn<T>) {}
 
         // pointers derive the target from identity_traits, or take an
@@ -879,7 +907,6 @@ namespace df
     NUMBER_IDENTITY_TRAITS(float);
     NUMBER_IDENTITY_TRAITS(double);
     NUMBER_IDENTITY_TRAITS(bool);
-    OPAQUE_IDENTITY_TRAITS(wchar_t*);
     OPAQUE_IDENTITY_TRAITS(std::condition_variable);
     OPAQUE_IDENTITY_TRAITS(std::fstream);
     OPAQUE_IDENTITY_TRAITS(std::mutex);
@@ -926,6 +953,24 @@ namespace df
         static const bool is_primitive = true;
         static const type_identity_for<const char*> identity;
         static const type_identity_for<const char*> *get() { return &identity; }
+    };
+
+    template<> struct DFHACK_EXPORT identity_traits<std::wstring> {
+        static const bool is_primitive = true;
+        static const type_identity_for<std::wstring> identity;
+        static const type_identity_for<std::wstring> *get() { return &identity; }
+    };
+
+    template<> struct DFHACK_EXPORT identity_traits<wchar_t*> {
+        static const bool is_primitive = true;
+        static const type_identity_for<wchar_t*> identity;
+        static const type_identity_for<wchar_t*> *get() { return &identity; }
+    };
+
+    template<> struct DFHACK_EXPORT identity_traits<const wchar_t*> {
+        static const bool is_primitive = true;
+        static const type_identity_for<const wchar_t*> identity;
+        static const type_identity_for<const wchar_t*> *get() { return &identity; }
     };
 
     template<> struct DFHACK_EXPORT identity_traits<void*> {

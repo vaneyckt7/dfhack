@@ -620,18 +620,25 @@ std::string DF2UTF(const std::string &in)
     return out;
 }
 
-std::string UTF2DF(const std::string &in)
+static char codepoint_to_DF(uint32_t codepoint)
 {
     // Unicode to normal lookup table
-    static std::map<uint32_t, char> ctable;
-
-    if (ctable.empty())
-    {
+    static const std::map<uint32_t, char> ctable = [] {
+        std::map<uint32_t, char> table;
         for (uint16_t i = 0; i < 256; i++)
             if (character_table[i] != i)
-                ctable[character_table[i]] = char(i);
-    }
+                table[character_table[i]] = char(i);
+        return table;
+    }();
 
+    if (codepoint < 256 && character_table[codepoint] == codepoint)
+        return char(codepoint);
+    auto it = ctable.find(codepoint);
+    return it != ctable.end() ? it->second : '?';
+}
+
+std::string UTF2DF(const std::string &in)
+{
     // Actual conversion loop
     size_t size = in.size();
     std::string out(size, char(0));
@@ -643,12 +650,7 @@ std::string UTF2DF(const std::string &in)
     for (unsigned i = 0; i < size; prev = state, i++) {
         switch (decode(&state, &codepoint, uint8_t(in[i]))) {
         case UTF8_ACCEPT:
-            if (codepoint < 256 && character_table[codepoint] == codepoint) {
-                out[pos++] = char(codepoint);
-            } else {
-                char v = ctable[codepoint];
-                out[pos++] = v ? v : '?';
-            }
+            out[pos++] = codepoint_to_DF(codepoint);
             break;
 
         case UTF8_REJECT:
@@ -663,6 +665,38 @@ std::string UTF2DF(const std::string &in)
         out.resize(pos);
     return out;
 }
+std::string WIDE2DF(std::wstring_view in)
+{
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); i++)
+    {
+        uint32_t c = uint32_t(in[i]);
+        // a UTF-16 surrogate pair is one character
+        if (sizeof(wchar_t) == 2 && c >= 0xD800 && c < 0xDC00 && i + 1 < in.size())
+        {
+            uint32_t low = uint32_t(in[i + 1]);
+            if (low >= 0xDC00 && low < 0xE000)
+            {
+                c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+                i++;
+            }
+        }
+        out += codepoint_to_DF(c);
+    }
+    return out;
+}
+
+std::wstring DF2WIDE(const std::string &in)
+{
+    std::wstring out;
+    out.reserve(in.size());
+    // every CP437 character is in the Basic Multilingual Plane
+    for (char c : in)
+        out += wchar_t(character_table[uint8_t(c)]);
+    return out;
+}
+
 static bool console_is_utf8()
 {
 #ifdef LINUX_BUILD

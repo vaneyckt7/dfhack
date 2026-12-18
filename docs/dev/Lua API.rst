@@ -444,10 +444,12 @@ The ``df`` table itself contains the following functions and values:
 
   Allocate a new instance, or an array of built-in types.
   The ``ptype`` argument is a string from the following list:
-  ``string``, ``int8_t``, ``uint8_t``, ``int16_t``, ``uint16_t``,
+  ``string``, ``wstring``, ``int8_t``, ``uint8_t``, ``int16_t``, ``uint16_t``,
   ``int32_t``, ``uint32_t``, ``int64_t``, ``uint64_t``, ``bool``,
-  ``float``, ``double``. All of these except ``string`` can be
-  used with the count argument to allocate an array.
+  ``float``, ``double``. All of these except ``string`` and ``wstring`` can be
+  used with the count argument to allocate an array. A ``wstring`` is a C++
+  ``std::wstring``; like wide C strings (``wchar_t*``), it reads and writes as
+  a string in the DF encoding (CP437), and characters CP437 lacks read as ``?``.
 
 * ``df.reinterpret_cast(type,ptr)``
 

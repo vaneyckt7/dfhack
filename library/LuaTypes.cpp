@@ -133,6 +133,21 @@ void DFHack::lua_write_path(lua_State* state, int fname_idx, void* ptr, int val_
     *(std::filesystem::path*)ptr = std::filesystem::path(str);
 }
 
+void DFHack::lua_push_wstring(lua_State *state, std::wstring_view str)
+{
+    auto bytes = WIDE2DF(str);
+    lua_pushlstring(state, bytes.data(), bytes.size());
+}
+
+void DFHack::lua_write_wstring(lua_State *state, int fname_idx, std::wstring &out, int val_index)
+{
+    size_t size;
+    const char *bytes = lua_tolstring(state, val_index, &size);
+    if (!bytes)
+        field_error(state, fname_idx, "string expected", "write");
+    out = DF2WIDE(std::string(bytes, size));
+}
+
 void df::pointer_identity_base::lua_read(lua_State *state, int fname_idx, void *ptr, const type_identity *target)
 {
     push_object_internal(state, target, *(void**)ptr);

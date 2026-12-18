@@ -65,8 +65,10 @@ Template for new versions:
 ## Documentation
 
 ## API
+- ``wchar_t*``, ``const wchar_t*`` and ``std::wstring`` now have data identities: Lua reads them as strings in the DF encoding (CP437), and can write ``std::wstring`` values
 
 ## Lua
+- ``df.new``: new ``wstring`` and ``ptr-wstring`` types for C++ wide strings
 
 ## Removed
 

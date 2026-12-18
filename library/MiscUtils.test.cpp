@@ -17,3 +17,24 @@ TEST(MiscUtils, wordwrap) {
     word_wrap(&result, "1234567", 3);
     ASSERT_EQ(result.size(), 3);
 }
+
+TEST(MiscUtils, wide_strings) {
+    ASSERT_EQ(WIDE2DF(L""), "");
+    ASSERT_EQ(WIDE2DF(L"caf\u00e9 \u263A"), "caf\x82 \x01");
+    ASSERT_EQ(WIDE2DF(L"\u4e2dA"), "?A");
+
+    // one character outside the BMP is one '?', whatever the size of wchar_t
+    std::wstring astral;
+    if constexpr (sizeof(wchar_t) == 2)
+        astral = {wchar_t(0xD83D), wchar_t(0xDE00), L'A'};
+    else
+        astral = {wchar_t(0x1F600), L'A'};
+    ASSERT_EQ(WIDE2DF(astral), "?A");
+
+    ASSERT_EQ(DF2WIDE("caf\x82 \x01"), L"caf\u00e9 \u263A");
+
+    std::string all;
+    for (int i = 0; i < 256; i++)
+        all += char(i);
+    ASSERT_EQ(WIDE2DF(DF2WIDE(all)), all);
+}

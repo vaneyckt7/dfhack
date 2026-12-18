@@ -46,6 +46,9 @@ namespace df {
     const type_identity_for<std::filesystem::path> identity_traits<std::filesystem::path>::identity;
     const type_identity_for<char*> identity_traits<char*>::identity;
     const type_identity_for<const char*> identity_traits<const char*>::identity;
+    const type_identity_for<std::wstring> identity_traits<std::wstring>::identity;
+    const type_identity_for<wchar_t*> identity_traits<wchar_t*>::identity;
+    const type_identity_for<const wchar_t*> identity_traits<const wchar_t*>::identity;
     const type_identity_for<void*> identity_traits<void*>::identity(nullptr);
     const type_identity_for<std::vector<void*> > identity_traits<std::vector<void*> >::identity;
     const type_identity_for<std::vector<bool> > identity_traits<std::vector<bool> >::identity;
@@ -63,7 +66,6 @@ namespace df {
     OPAQUE_IDENTITY_TRAITS(std::variant<std::string, std::function<void()> >);
     OPAQUE_IDENTITY_TRAITS(std::weak_ptr<df::widget_container>);
     OPAQUE_IDENTITY_TRAITS(std::filesystem::file_time_type);
-    OPAQUE_IDENTITY_TRAITS(wchar_t*);
 
     const buffer_container_identity buffer_container_identity::base_instance;
 
