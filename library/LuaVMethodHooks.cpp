@@ -136,6 +136,8 @@ void vmethod_hooks::next_chain(hook_link *lk, void *chain)
     // links removed or added below lk since the call started change lk's chain
     if (lk->interpose.is_applied())
         memcpy(chain, lk->chain, METHOD_POINTER_SIZE);
+    else if (lk->was_removed) // calls on other threads do not keep lk applied
+        memcpy(chain, lk->last_chain, METHOD_POINTER_SIZE);
 }
 
 // The caller holds links_mutex exclusively

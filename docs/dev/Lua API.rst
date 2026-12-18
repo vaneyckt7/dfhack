@@ -3877,7 +3877,9 @@ Core context specific functions:
   method, is handled as if the object belonged to the parent class: the parent
   class's handlers and its own version of the method run, and if the parent
   class does not implement the method, DF ends. A handler may add or remove
-  handlers, including itself, and ``next()`` calls the chain as it is when
+  handlers, including itself. A call that is already running keeps the
+  handlers of each class as they were when it reached that class, and runs
+  the handlers of parent classes and C++ interposes as they are when
   ``next()`` is called. If a handler raises an error, the error is printed and
   the call returns the result of ``next()``, calling it if the handler had not.
 
