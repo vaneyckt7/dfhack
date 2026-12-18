@@ -25,13 +25,6 @@ function test.wstring_starts_empty()
     end)
 end
 
-function test.wstring_round_trip()
-    dfhack.with_temp_object(df.new('wstring'), function(s)
-        s.value = 'caf\130 \1'
-        expect.eq(s.value, 'caf\130 \1')
-    end)
-end
-
 function test.wstring_round_trip_all_bytes()
     local bytes = {}
     for i = 0, 255 do
