@@ -32,8 +32,11 @@ end
 
 local function hook_status()
     local output = dfhack.run_command_silent('throwtest status')
-    local throws, enabled = output:match('throws (%d+) enabled (%a+)')
-    return tonumber(throws), enabled == 'true'
+    local throws, unwinds, calls, enabled =
+        output:match('throws (%d+) unwinds (%d+) calls (%d+) enabled (%a+)')
+    -- a local in the hook must be destroyed when the exception leaves it
+    expect.eq(throws, unwinds, 'unwinds')
+    return tonumber(throws), enabled == 'true', tonumber(calls)
 end
 
 -- arms the kittens hook to throw, runs fn, then disarms and re-pauses
@@ -73,12 +76,16 @@ end
 function test.event_handler_exception_disables_plugin()
     if not has_throwtest() then return end
     with_armed_hook('event', function()
-        -- tick events need the game to run
-        df.global.pause_state = false
-        delay_until(function() return hook_status() > 0 end)
-        delay(5)
-        local throws, enabled = hook_status()
-        expect.eq(1, throws, 'the throwing handler should be unregistered')
+        -- two reports in one pass: the second must not reach the handler that threw on the first
+        dfhack.gui.showAnnouncement('kittens test report 1')
+        dfhack.gui.showAnnouncement('kittens test report 2')
+        delay(3)
+        -- a later pass must not reach it either
+        dfhack.gui.showAnnouncement('kittens test report 3')
+        delay(3)
+        local throws, enabled, calls = hook_status()
+        expect.eq(1, throws)
+        expect.eq(1, calls, 'the throwing handler should be unregistered')
         expect.false_(enabled)
     end)
 end

@@ -1,5 +1,6 @@
 #include <array>
 #include <atomic>
+#include <exception>
 #include <vector>
 #include <random>
 #include <string>
@@ -56,6 +57,15 @@ uint64_t timeLast = 0;
 // that DFHack reports the exception and disables the plugin
 static string throw_in;
 static int hook_throws = 0;
+static int handler_calls = 0;
+static int hook_unwinds = 0;
+
+// counts the locals destroyed when an exception leaves a hook, to check that unwinding works
+// through the extern "C" hooks
+struct unwind_probe
+{
+    ~unwind_probe() { if (std::uncaught_exceptions()) ++hook_unwinds; }
+};
 
 static void throw_if_armed(const char *hook)
 {
@@ -66,8 +76,10 @@ static void throw_if_armed(const char *hook)
     }
 }
 
-static void throwing_tick(color_ostream &out, void *)
+static void throwing_handler(color_ostream &out, void *)
 {
+    unwind_probe probe;
+    ++handler_calls;
     throw_if_armed("event");
 }
 
@@ -105,6 +117,7 @@ DFhackCExport command_result plugin_shutdown ( color_ostream &out )
 
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable)
 {
+    unwind_probe probe;
     if (enable)
         throw_if_armed("enable");
     is_enabled = enable;
@@ -113,6 +126,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable)
 
 DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_change_event event)
 {
+    unwind_probe probe;
     throw_if_armed("statechange");
     if(!statetrack)
         return CR_OK;
@@ -141,6 +155,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_chan
 
 DFhackCExport command_result plugin_onupdate ( color_ostream &out )
 {
+    unwind_probe probe;
     throw_if_armed("onupdate");
     if(timering)
     {
@@ -418,21 +433,28 @@ command_result throwtest (color_ostream &out, vector <string> & parameters)
     {
         throw_in = what;
         hook_throws = 0;
+        handler_calls = 0;
+        hook_unwinds = 0;
         if (what != "enable")
             is_enabled = true;
         if (what == "event")
-            EventManager::registerTick(EventManager::EventHandler(plugin_self, throwing_tick, 0), 1);
+            // reports repeat, unlike tick events, so a handler that stays registered is called again
+            EventManager::registerListener(EventManager::EventType::REPORT,
+                EventManager::EventHandler(plugin_self, throwing_handler, 0));
         return CR_OK;
     }
     if (what == "status")
     {
-        out.print("throws {} enabled {}\n", hook_throws, is_enabled ? "true" : "false");
+        out.print("throws {} unwinds {} calls {} enabled {}\n", hook_throws, hook_unwinds, handler_calls,
+            is_enabled ? "true" : "false");
         return CR_OK;
     }
     if (what == "reset")
     {
         throw_in.clear();
         hook_throws = 0;
+        handler_calls = 0;
+        hook_unwinds = 0;
         is_enabled = false;
         EventManager::unregisterAll(plugin_self);
         return CR_OK;

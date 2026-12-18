@@ -722,7 +722,8 @@ command_result Plugin::set_enabled(color_ostream &out, bool enable)
             cr = plugin_enable(out, enable);
         } catch (...) {
             report_exception(out, "plugin_enable");
-            disable_after_exception(out);
+            // not disable_after_exception: calling plugin_enable(false) again could tear down twice
+            *plugin_is_enabled = false;
             cr = CR_FAILURE;
         }
 

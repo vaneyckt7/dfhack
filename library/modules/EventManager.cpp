@@ -304,7 +304,16 @@ struct hash_pair {
     }
 };
 
+static bool is_registered(EventType::EventType eventType, const EventHandler & handle) {
+    auto [first, last] = handlers[eventType].equal_range(handle.plugin);
+    return std::any_of(first, last, [&](auto &entry) { return entry.second == handle; });
+}
+
 static void run_handler(color_ostream& out, EventType::EventType eventType, const EventHandler & handle, void * arg) {
+    // the event loops call handlers from a copy, so a handler unregistered earlier in the same pass
+    // (for example, because it threw) would otherwise still be called
+    if (!is_registered(eventType, handle))
+        return;
     auto &core = Core::getInstance();
     auto &counters = core.perf_counters;
     uint32_t start_ms = core.p->getTickCount();
@@ -490,7 +499,7 @@ static void manageTickEvent(color_ostream& out) {
     if ( toRemove.empty() )
         return;
     for ( auto a = handlers[EventType::TICK].begin(); a != handlers[EventType::TICK].end(); ) {
-        EventHandler &handle = (*a).second;
+        EventHandler handle = (*a).second;
         if ( toRemove.find(handle) == toRemove.end() ) {
             a++;
             continue;
