@@ -1,5 +1,10 @@
 include(Plugins.cmake)
 
+if(MSVC)
+    # plugin hooks are extern "C" and may throw: /EHsc would skip the destructors of their locals
+    string(REPLACE "/EHsc" "/EHs" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+endif()
+
 option(BUILD_STONESENSE "Build stonesense (needs a checkout first)." OFF)
 if(BUILD_STONESENSE)
     add_subdirectory(stonesense)
