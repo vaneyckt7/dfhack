@@ -59,7 +59,7 @@ Template for new versions:
 ## New Features
 
 ## Fixes
-- Core: an exception thrown by a plugin's hooks (such as ``plugin_onupdate``, ``plugin_onstatechange``, ``plugin_enable``, its save and load hooks, or its ``EventManager`` handlers), by a hotkey guard, or by a remote (RPC) call is now reported in the console instead of crashing DF; a plugin whose automatic hook throws is disabled as if by ``disable``, so a plugin that saves its enabled state stays disabled until it is enabled again
+- Core: an exception thrown by a plugin's hooks (such as ``plugin_onupdate``, ``plugin_onstatechange``, ``plugin_enable``, its save and load hooks, or its ``EventManager`` handlers), by a hotkey guard, or by a remote (RPC) call is now reported instead of crashing DF (in the console, or to the remote client for an RPC call); a plugin whose automatic hook throws is disabled as if by ``disable``, so a plugin that saves its enabled state stays disabled until it is enabled again
 
 ## Misc Improvements
 

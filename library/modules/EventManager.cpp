@@ -306,7 +306,8 @@ struct hash_pair {
 
 static bool is_registered(EventType::EventType eventType, const EventHandler & handle) {
     auto [first, last] = handlers[eventType].equal_range(handle.plugin);
-    return std::any_of(first, last, [&](auto &entry) { return entry.second == handle; });
+    // not freq: eventful re-registers the same function with a new freq, mid-pass
+    return std::any_of(first, last, [&](auto &entry) { return entry.second.eventHandler == handle.eventHandler; });
 }
 
 static void run_handler(color_ostream& out, EventType::EventType eventType, const EventHandler & handle, void * arg) {
