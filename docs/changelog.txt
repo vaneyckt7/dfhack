@@ -221,6 +221,8 @@ Template for new versions:
 - `3dveins`: fix crash when a tile's biome cannot be resolved
 - `3dveins`: fix failure on embarks that cross midmap tiles
 - `aquifer`: make ``--help``/``-h`` actually print help instead of running a map-wide ``list``
+- Fix broken weather lookup in ``World::ReadCurrentWeather``
+- `timestream`: deal properly with units who have breathing difficulties
 - `aquifer`: make ``--skip-top`` and top-relative ``--levels`` take effect for the ``drain``, ``convert``, and ``add`` actions instead of being silently ignored
 - `autochop`: fix crash when a burrow-based command names a burrow that doesn't exist
 - `autodump`: ``destroy`` no longer leaves the contents of destroyed containers in limbo or crashes when destroying unit-held items
