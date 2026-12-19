@@ -73,6 +73,19 @@ jobs:
           tar xjf "${{ env.DF_FOLDER }}/test-${{ inputs.compiler }}.tar.bz2" -C "${{ env.DF_FOLDER }}"
           rm "${{ env.DF_FOLDER }}/test-${{ inputs.compiler }}.tar.bz2"
         fi
+    - name: Use a German locale (probe for the json decimal point fix)
+      shell: bash
+      run: |
+        if [ "${{ inputs.os }}" = ubuntu ]; then
+          locale -a > "${{ env.DF_FOLDER }}/probe-locales-before.log" 2>&1
+          (sudo apt-get install -y locales && sudo locale-gen de_DE.UTF-8) > "${{ env.DF_FOLDER }}/probe-locale-gen.log" 2>&1
+          locale -a > "${{ env.DF_FOLDER }}/probe-locales-after.log" 2>&1
+          echo "LANG=de_DE.UTF-8" >> $GITHUB_ENV
+          echo "LC_ALL=de_DE.UTF-8" >> $GITHUB_ENV
+        else
+          powershell -NoProfile -Command "(Get-Culture).Name; Set-Culture de-DE; (Get-Culture).Name; (Get-ItemProperty 'HKCU:\Control Panel\International').LocaleName" > "${{ env.DF_FOLDER }}/probe-culture.log" 2>&1
+          powershell -NoProfile -Command "(Get-Culture).Name" >> "${{ env.DF_FOLDER }}/probe-culture.log" 2>&1
+        fi
     - name: Start X server
       if: inputs.os == 'ubuntu'
       run: Xvfb :0 -screen 0 1600x1200x24 &
