@@ -73,6 +73,19 @@ jobs:
           tar xjf "${{ env.DF_FOLDER }}/test-${{ inputs.compiler }}.tar.bz2" -C "${{ env.DF_FOLDER }}"
           rm "${{ env.DF_FOLDER }}/test-${{ inputs.compiler }}.tar.bz2"
         fi
+    - name: Use a Persian locale and list every locale (probe for the json decimal point fix)
+      shell: bash
+      run: |
+        if [ "${{ inputs.os }}" = ubuntu ]; then
+          (sudo apt-get install -y locales-all) > "${{ env.DF_FOLDER }}/probe-locale-install.log" 2>&1
+          locale -a > "${{ env.DF_FOLDER }}/probe-names.txt"
+          wc -l "${{ env.DF_FOLDER }}/probe-names.txt" > "${{ env.DF_FOLDER }}/probe-names-count.log"
+          echo "LANG=fa_IR.UTF-8" >> $GITHUB_ENV
+          echo "LC_ALL=fa_IR.UTF-8" >> $GITHUB_ENV
+        else
+          powershell -NoProfile -Command "(Get-Culture).Name; Set-Culture fa-IR; (Get-ItemProperty 'HKCU:\Control Panel\International').LocaleName; [IO.File]::WriteAllLines('${{ env.DF_FOLDER }}\probe-names.txt', [string[]]([System.Globalization.CultureInfo]::GetCultures('AllCultures') | ForEach-Object { \$_.Name } | Where-Object { \$_ -ne '' }))" > "${{ env.DF_FOLDER }}/probe-culture.log" 2>&1
+          powershell -NoProfile -Command "(Get-Culture).Name; (Get-Content '${{ env.DF_FOLDER }}\probe-names.txt').Count" >> "${{ env.DF_FOLDER }}/probe-culture.log" 2>&1
+        fi
     - name: Start X server
       if: inputs.os == 'ubuntu'
       run: Xvfb :0 -screen 0 1600x1200x24 &
