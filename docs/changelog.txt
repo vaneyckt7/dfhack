@@ -60,6 +60,7 @@ Template for new versions:
 
 ## Fixes
 - Core: commands given on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``) run once with their own arguments again, instead of running over and over with the wrong arguments and hanging the game on startup
+- Core: an argument on the DF command line that contains a ``"``, such as Lua code with a string in it for ``+lua``, now reaches the command whole instead of being split or hanging the game on startup (one that contains ``" "``, or ends with a ``"`` and a space, is still split)
 
 ## Misc Improvements
 

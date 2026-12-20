@@ -1452,7 +1452,15 @@ bool Core::InitSimulationThread()
             if (raw[offset] == '"')
             {
                 offset++;
-                size_t next = raw.find('"', offset);
+                // DF quotes each argument without escaping the quotes inside it, so an argument ends only
+                // at the quote, space, quote before the next one, or at the last quote of the line
+                size_t next = raw.find("\" \"", offset);
+                if (next == std::string::npos)
+                {
+                    next = raw.rfind('"');
+                    if (next == std::string::npos || next < offset)
+                        next = raw.size();
+                }
                 args.push_back(raw.substr(offset, next - offset));
                 offset = next + 2;
             }
