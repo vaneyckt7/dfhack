@@ -115,8 +115,8 @@ try:
             os.environ['DFHACK_HEADLESS'] = '1'
             os.environ['DFHACK_DISABLE_CONSOLE'] = '1'
 
-        # on the command line, so the tests also cover +commands given there
-        process = subprocess.Popen([dfhack, '+devel/dump-rpc', 'dfhack-rpc.txt'],
+        # on the command line, inside a quoted Lua argument, so the tests also cover how +commands given there are read
+        process = subprocess.Popen([dfhack, '+lua', 'dfhack.run_command("devel/dump-rpc","dfhack-rpc.txt")'],
             stdin=subprocess.PIPE if args.headless else sys.stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE)
