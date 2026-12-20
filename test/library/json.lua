@@ -17,19 +17,28 @@ function test.decode_file_bom()
         end)
 end
 
-function test.encode_numbers_in_comma_locale()
+-- names: the locale's name on Windows, then on Linux, where it exists only if installed
+local function expect_round_trip_in_locale(names, decimal_point)
     local saved = os.setlocale(nil, 'numeric')
-    -- every Windows has the first name; Linux has the second only if that locale is installed
-    if not (os.setlocale('de-DE', 'numeric') or os.setlocale('de_DE.UTF-8', 'numeric')) then
-        expect.ne('windows', dfhack.getOSType(), 'no comma locale to test with')
+    if not (os.setlocale(names[1], 'numeric') or os.setlocale(names[2], 'numeric')) then
+        expect.ne('windows', dfhack.getOSType(), 'locale not found: ' .. names[1])
         return
     end
     dfhack.with_finalize(
         function() os.setlocale(saved, 'numeric') end,
         function()
-            expect.eq('0,5', tostring(0.5)) -- the comma locale is in effect
+            expect.eq('0' .. decimal_point .. '5', tostring(0.5)) -- the locale is in effect
             local text = json.encode({0.5, 10/2, -2, 1e300}, {pretty=false})
             expect.eq('[0.5,5.0,-2,1e+300]', text)
             expect.table_eq({0.5, 5, -2, 1e300}, json.decode(text))
         end)
+end
+
+function test.encode_numbers_in_comma_locale()
+    expect_round_trip_in_locale({'de-DE', 'de_DE.UTF-8'}, ',')
+end
+
+-- Persian's decimal point is two bytes, which Lua's own retry in tonumber cannot read
+function test.decode_numbers_in_persian_locale()
+    expect_round_trip_in_locale({'fa-IR.utf8', 'fa_IR.UTF-8'}, '\u{66B}')
 end

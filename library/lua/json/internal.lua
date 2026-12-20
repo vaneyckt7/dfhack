@@ -938,7 +938,10 @@ local function grok_number(self, text, start, options)
    end
 
 
+   -- tonumber also uses the locale. When '.' fails it retries with only the first byte of the locale's
+   -- decimal point, so a longer one (U+066B in Persian) needs the whole decimal point put in.
    local as_number = tonumber(full_number_text)
+                  or tonumber((full_number_text:gsub('%.', tostring(0.5):sub(2, -2))))
 
    if not as_number then
       self:onDecodeError("bad number", text, start, options.etc)
