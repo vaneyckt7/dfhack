@@ -97,7 +97,7 @@ std::array<bool, slots> fill_drawn{}; // viewports DF drew at that fill
 // smooth-movement redraws moving creatures' tiles at the unshifted origin, over the
 // gliding map, so the map does not glide while it is enabled.
 Plugin *smooth_movement = nullptr;
-bool other_draws = false;
+bool other_draws = false; // simulation thread only, so outside mtx
 // The shift of the frame being drawn, worked out once so every viewport gets the same.
 int32_t frame_key = -1;
 std::pair<int32_t, int32_t> frame_shift;
@@ -253,9 +253,8 @@ DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginComm
 
 DFhackCExport command_result plugin_onupdate(color_ostream &) {
     // Read under the core, which an unload of smooth-movement also takes from 53.18-r1 on.
-    const bool on = smooth_movement && smooth_movement->is_enabled();
-    std::lock_guard<std::mutex> lock(mtx);
-    other_draws = on;
+    // No mtx: DF runs this while the render thread may be drawing with mtx held.
+    other_draws = smooth_movement && smooth_movement->is_enabled();
     return CR_OK;
 }
 
