@@ -156,6 +156,24 @@ struct axis {
     }
 };
 
+// When to have DF redraw the minimap, for the box that shows the camera. One redraw takes about
+// 3 ms (measured under Wine), far more than the rest of the plugin, so not for every tile.
+struct minimap_redraw {
+    static constexpr uint32_t every_ms = 200;
+    bool due = false;
+    uint32_t last = 0;
+
+    // Call each frame. True if DF should redraw now: at times during a scroll, and at its end.
+    bool frame(bool moved, bool scrolling, uint32_t now) {
+        due |= moved;
+        if (!due || (scrolling && now - last < every_ms))
+            return false;
+        due = false;
+        last = now;
+        return true;
+    }
+};
+
 struct glide {
     axis x, y;
     uint32_t jump_ms = 0;                    // time of the last camera move no held key made

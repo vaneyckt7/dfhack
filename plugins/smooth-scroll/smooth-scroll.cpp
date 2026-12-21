@@ -112,6 +112,7 @@ struct ghost_viewport {
 // the mutex makes that certain for this state.
 std::mutex mtx;
 smooth_scroll::glide glide;
+smooth_scroll::minimap_redraw minimap;
 std::mutex key_mtx; // for held; apart from mtx so input never waits for a map draw
 smooth_scroll::held_keys held;
 float speed = smooth_scroll::default_speed; // tiles per second
@@ -186,19 +187,17 @@ void before_fill() {
         glide.x.settle(ms);
     if (!push_y)
         glide.y.settle(ms);
-    if (!scrolled)
-        return;
-    if (!same_level() || *window_x != fill_x || *window_y != fill_y)
-        glide.drop(); // something else moved the camera: go on from there
     const int32_t x = *window_x, y = *window_y;
+    if (scrolled && (!same_level() || x != fill_x || y != fill_y))
+        glide.drop(); // something else moved the camera: go on from there
     // DF's own limits for the camera: half a view past the edge of the map.
-    if (push_x)
+    if (scrolled && push_x)
         *window_x = glide.x.scroll(*window_x, v * float(push_x), ms, -(main->dim_x / 2),
                                    world->map.x_count - main->dim_x / 2 - 1);
-    if (push_y)
+    if (scrolled && push_y)
         *window_y = glide.y.scroll(*window_y, v * float(push_y), ms, -(main->dim_y / 2),
                                    world->map.y_count - main->dim_y / 2 - 1);
-    if (*window_x != x || *window_y != y) {
+    if (minimap.frame(*window_x != x || *window_y != y, scrolled, now)) {
         game->minimap.update = 1;
         game->minimap.mustmake = 1;
     }
@@ -286,6 +285,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
         const std::set<df::interface_key> keys = *input;
         const int32_t x = *window_x, y = *window_y;
+        const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
         INTERPOSE_NEXT(feed)(input);
         if (!is_enabled)
             return;
@@ -298,8 +298,13 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             const int32_t moved = along_x ? dx : dy;
             if (!moved)
                 held.keys[k.dir] = {};
-            else if (held.press(k.dir, k.fast) && std::abs(moved) <= key_step)
+            else if (held.press(k.dir, k.fast) && std::abs(moved) <= key_step) {
                 (along_x ? *window_x : *window_y) = along_x ? x : y;
+                if (*window_x == x && *window_y == y) { // nor does the minimap change
+                    game->minimap.update = update;
+                    game->minimap.mustmake = mustmake;
+                }
+            }
         }
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
