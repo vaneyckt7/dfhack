@@ -36,6 +36,19 @@ inline int32_t tile_px(int32_t zoom, int32_t n) {
     return int32_t(v >= 0 ? v / 128 : -((-v + 127) / 128));
 }
 
+// Calls copy(first, count) for each run of tiles that left DF's arrays when the camera moved by
+// (dx, dy): all a ghost is ever asked for. DF keeps tile (x, y) at x * dim_y + y.
+template <class Copy>
+void lost_tiles(int32_t dx, int32_t dy, int32_t dim_x, int32_t dim_y, Copy copy) {
+    const int32_t rows = std::abs(dy), first_row = dy < 0 ? dim_y - rows : 0;
+    for (int32_t x = 0; x < dim_x; ++x) {
+        if (x - dx < 0 || x - dx >= dim_x)
+            copy(size_t(x * dim_y), size_t(dim_y));
+        else if (rows)
+            copy(size_t(x * dim_y + first_row), size_t(rows));
+    }
+}
+
 enum direction { up, down, left, right };
 
 // Which physical key scrolls in each direction. DF only says that a camera key was pressed, so
@@ -227,6 +240,26 @@ struct glide {
             py + tile_px(zoom, 1) <= 0 || py >= tile_px(zoom, dim_y))
             return std::nullopt;
         return std::make_pair(px, py);
+    }
+
+    // Calls draw(gx, gy, px) for every tile of ghost i that ghost_tile_px puts on screen, looking
+    // only along the edges the shift uncovers.
+    template <class Draw>
+    void each_ghost_tile(int32_t zoom, int32_t dim_x, int32_t dim_y, int32_t sx, int32_t sy,
+                         size_t i, Draw draw) const {
+        const int32_t tile = std::max(tile_px(zoom, 1), 1);
+        const int32_t reach_x = std::abs(sx) / tile + 1, reach_y = std::abs(sy) / tile + 1;
+        const int32_t x_end = std::min(dim_x - off_x[i], dim_x + reach_x);
+        const int32_t y_end = std::min(dim_y - off_y[i], dim_y + reach_y);
+        for (int32_t x = std::max(-off_x[i], -reach_x); x < x_end; ++x)
+            for (int32_t y = std::max(-off_y[i], -reach_y); y < y_end; ++y) {
+                if (x >= 0 && x < dim_x && y >= 0 && y < dim_y)
+                    y = dim_y; // over the tiles DF's arrays hold
+                const int32_t gx = x + off_x[i], gy = y + off_y[i];
+                if (y < y_end)
+                    if (const auto px = ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, gx, gy))
+                        draw(gx, gy, *px);
+            }
     }
 };
 
