@@ -21,3 +21,7 @@ Usage
 ::
 
     enable smooth-scroll
+    smooth-scroll [time <ms>]
+
+``smooth-scroll`` shows how long one step glides; ``time`` sets it, from 0 (steps jump)
+to 5000. The default is 400 ms.

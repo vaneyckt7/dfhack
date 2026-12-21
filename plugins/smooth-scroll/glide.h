@@ -12,9 +12,8 @@
 
 namespace smooth_scroll {
 
-// A glide never takes longer than this. Steps that come faster (a held key) glide for the
-// time between steps, so the map moves at a steady speed.
-constexpr uint32_t max_glide_ms = 150;
+// How long one step glides unless `smooth-scroll time` says otherwise.
+constexpr uint32_t default_glide_ms = 400;
 
 // Copies kept of arrays DF filled before its latest steps. With one, a held key's step that
 // comes a frame early cuts the glide short; two carry the rest of it into the next glide.
@@ -28,6 +27,9 @@ inline int32_t tile_px(int32_t zoom, int32_t n) {
 }
 
 struct glide {
+    // A glide never takes longer than this. Steps that come faster (a held key) glide for the
+    // time between steps, so the map moves at a steady speed.
+    uint32_t max_ms = default_glide_ms;
     bool vertical = false; // the axis of the glide and the ghosts
     float lag = 0;         // camera move still to show at step_ms, in tiles along the axis
     uint32_t step_ms = 0, glide_ms = 0;
@@ -81,7 +83,7 @@ struct glide {
             hi = std::max(hi, off[i]);
         }
         lag = std::clamp(now_lag + float(d), float(lo), float(hi));
-        glide_ms = std::min(now - step_ms, max_glide_ms);
+        glide_ms = std::min(now - step_ms, max_ms);
         step_ms = now;
         return true;
     }

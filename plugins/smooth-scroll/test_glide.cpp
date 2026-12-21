@@ -48,14 +48,16 @@ int main() {
 
     // A first step glides for the longest time, starting a whole step back.
     {
-        glide g;
+        glide d;
+        assert(d.step(10, 0, 25, 17, 1000) && d.glide_ms == smooth_scroll::default_glide_ms);
+        glide g{.max_ms = 150};
         assert(g.step(10, 0, 25, 17, 1000));
-        assert(g.glide_ms == smooth_scroll::max_glide_ms && g.lag == 10 && !g.vertical);
+        assert(g.glide_ms == 150 && g.lag == 10 && !g.vertical);
         assert(g.shift_px(192, 1000) == std::make_pair(480, 0));
         assert(g.shift_px(192, 1075).first == 240);
         assert(g.shift_px(192, 1150).first == 0 && g.shift_px(192, 5000).first == 0);
         // At a zoom off DF's 4-step grid, the map starts within a pixel of where it was.
-        glide h;
+        glide h{.max_ms = 150};
         assert(h.step(10, 0, 25, 17, 1000));
         const int32_t s = h.shift_px(101, 1000).first;
         for (int32_t gx = 10; gx < 25; ++gx) // drawn at tile_px(gx) before the step
@@ -64,7 +66,7 @@ int main() {
 
     // Held key: a step that comes early carries the rest of the glide on instead of jumping.
     {
-        glide g;
+        glide g{.max_ms = 150};
         assert(g.step(10, 0, 25, 17, 1000));
         assert(g.step(10, 0, 25, 17, 1150) && g.lag == 10 && g.glide_ms == 150);
         const float left = g.lag_at(1290); // 140 ms into a 150 ms glide: 2/3 tile to go
@@ -78,7 +80,7 @@ int main() {
 
     // Reversing mid-glide keeps the map where it is drawn.
     {
-        glide g;
+        glide g{.max_ms = 150};
         assert(g.step(10, 0, 25, 17, 1000));
         assert(g.step(-10, 0, 25, 17, 1075)); // 5 tiles left to go, then 10 back
         assert(g.lag == -5.0f && g.shift_px(128, 1075).first == -160);
@@ -87,7 +89,7 @@ int main() {
 
     // The other axis lands at once; a diagonal or a step as wide as the view jumps.
     {
-        glide g;
+        glide g{.max_ms = 150};
         assert(g.step(10, 0, 25, 17, 1000));
         assert(g.step(0, -10, 25, 17, 1050));
         assert(g.vertical && g.lag == -10 && g.ghosts == 1 && g.off[0] == -10);
@@ -100,7 +102,7 @@ int main() {
 
     // Ghost tiles land exactly in the strip the shifted map uncovers.
     {
-        glide g;
+        glide g{.max_ms = 150};
         assert(g.step(10, 0, 25, 17, 1000)); // camera moved right: map drawn 480 px right
         int drawn = 0;
         for (int32_t gx = 0; gx < 25; ++gx)
@@ -113,13 +115,14 @@ int main() {
     }
 
     // Any run of steps, at any moment: no gap in the map.
-    for (int32_t zoom : {64, 128, 192, 256}) {
+    for (int32_t zoom : {64, 128, 192, 256})
+    for (uint32_t max_ms : {150u, smooth_scroll::default_glide_ms, 3000u}) {
         uint32_t seed = 12345, now = 1000;
         const auto rnd = [&](uint32_t n) {
             seed = seed * 1103515245u + 12345u;
             return (seed >> 8) % n;
         };
-        glide g;
+        glide g{.max_ms = max_ms};
         int jumps = 0;
         for (int i = 0; i < 20000; ++i) {
             const int32_t d = int32_t(1 + rnd(24)) * (rnd(5) ? 1 : -1);
