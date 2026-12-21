@@ -49,6 +49,13 @@ struct glide {
         return vertical ? std::make_pair(0, s) : std::make_pair(s, 0);
     }
 
+    // Whether a key's camera step at time now comes too soon after the last one. A held key
+    // repeats every repeat_ms; the repeat that waits is the one before the glide ends, so a held
+    // key moves the map at the glide's speed. Steps that jumped never wait.
+    bool too_soon(uint32_t now, uint32_t repeat_ms) const {
+        return ghosts > 0 && now - step_ms + repeat_ms < max_ms;
+    }
+
     void drop() {
         lag = 0;
         ghosts = 0;

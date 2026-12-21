@@ -7,8 +7,9 @@ smooth-scroll
 
 When you move the camera with the keyboard, the map glides to its new place
 over a fraction of a second instead of jumping ten tiles at once. Holding the
-key scrolls at a steady speed. It only changes rendering; the camera itself
-still moves in DF's own steps.
+key in fort mode scrolls at the same speed: a key repeat that comes before the
+glide is nearly done is ignored, and so is a second press that quick. The
+camera itself still moves in DF's own steps.
 
 The plugin requires graphics mode. Diagonal moves and moves that change the
 z-level or zoom still jump. During a glide, DFHack overlays and the mouse
