@@ -9,35 +9,54 @@
 
 #include "glide.h"
 
-using smooth_scroll::glide;
-using smooth_scroll::tile_px;
+using namespace smooth_scroll;
 
 namespace {
 
-// Every pixel along the glide axis is drawn once, by a tile of DF's arrays or of a ghost:
-// none left empty, none drawn over with older data.
-void check_covered(const glide &g, int32_t zoom, int32_t dim_x, int32_t dim_y, uint32_t now) {
-    const auto [sx, sy] = g.shift_px(zoom, now);
-    const int32_t dim = g.vertical ? dim_y : dim_x, s = g.vertical ? sy : sx;
-    const int32_t w = zoom * 32 / 128, view = tile_px(zoom, dim);
-    std::vector<int> drawn(size_t(view), 0);
-    const auto mark = [&](int32_t px) {
-        for (int32_t p = std::max(px, 0); p < std::min(px + w, view); ++p)
-            ++drawn[size_t(p)];
+constexpr int32_t dim_x = 25, dim_y = 17;
+
+// Counts the pixels nothing is drawn on, and checks that none is drawn twice and nothing is
+// drawn outside the viewport. A diagonal scroll may leave part of two corner tiles.
+int empty_px(const glide &g, int32_t zoom) {
+    const auto [sx, sy] = g.shift_px(zoom);
+    const int32_t t = tile_px(zoom, 1), w = tile_px(zoom, dim_x), h = tile_px(zoom, dim_y);
+    std::vector<uint8_t> drawn(size_t(w * h), 0);
+    const auto mark = [&](int32_t px, int32_t py) {
+        for (int32_t y = std::max(py, 0); y < std::min(py + t, h); ++y)
+            for (int32_t x = std::max(px, 0); x < std::min(px + t, w); ++x)
+                assert(!drawn[size_t(y * w + x)]++);
     };
-    for (int32_t n = 0; n < dim; ++n)
-        mark(s + tile_px(zoom, n));
-    for (size_t i = 0; i < g.ghosts; ++i)
-        for (int32_t n = 0; n < dim; ++n)
-            if (auto px = g.ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, g.vertical ? 0 : n,
-                                          g.vertical ? n : 0)) {
-                const int32_t p = g.vertical ? px->second : px->first;
-                assert(p + w > 0 && p < view); // never drawn outside the viewport
-                mark(p);
-            }
-    for (int32_t p = 0; p < view; ++p)
-        assert(drawn[size_t(p)] == 1);
+    for (int32_t x = 0; x < dim_x; ++x)
+        for (int32_t y = 0; y < dim_y; ++y) {
+            mark(sx + tile_px(zoom, x), sy + tile_px(zoom, y));
+            for (size_t i = 0; i < g.ghosts; ++i)
+                if (const auto px = g.ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, x, y)) {
+                    assert(px->first > -t && px->first < w && px->second > -t && px->second < h);
+                    mark(px->first, px->second);
+                }
+        }
+    int empty = 0;
+    for (const auto d : drawn)
+        empty += !d;
+    return empty;
 }
+
+// The camera and the map as the plugin moves them, one call per frame.
+struct view {
+    glide g;
+    int32_t x = 100, y = 100;
+    float map_x() const { return float(x) - g.x.lag; }
+    float map_y() const { return float(y) - g.y.lag; }
+    void frame(float vx, float vy, uint32_t ms) {
+        const int32_t px = x, py = y;
+        if (vx != 0) x = g.x.scroll(x, vx, ms, -12, 179); else g.x.settle(ms);
+        if (vy != 0) y = g.y.scroll(y, vy, ms, -8, 183); else g.y.settle(ms);
+        if (x != px || y != py)
+            assert(g.keep(x - px, y - py, dim_x, dim_y));
+    }
+};
+
+bool near(float a, float b) { return std::fabs(a - b) < 2e-3f; }
 
 } // namespace
 
@@ -46,160 +65,127 @@ int main() {
     assert(tile_px(128, 1) == 32 && tile_px(192, 1) == 48 && tile_px(192, 25) == 1200);
     assert(tile_px(100, 1) == 25 && tile_px(100, -1) == -25 && tile_px(101, -1) == -26);
 
-    // A first step glides for the longest time, starting a whole step back.
-    {
-        glide d;
-        assert(d.step(10, 0, 25, 17, 1000) && d.glide_ms == smooth_scroll::default_glide_ms);
-        glide g{.max_ms = 150};
-        assert(g.step(10, 0, 25, 17, 1000));
-        assert(g.glide_ms == 150 && g.lag == 10 && !g.vertical);
-        assert(g.shift_px(192, 1000) == std::make_pair(480, 0));
-        assert(g.shift_px(192, 1075).first == 240);
-        assert(g.shift_px(192, 1150).first == 0 && g.shift_px(192, 5000).first == 0);
-        // At a zoom off DF's 4-step grid, the map starts within a pixel of where it was.
-        glide h{.max_ms = 150};
-        assert(h.step(10, 0, 25, 17, 1000));
-        const int32_t s = h.shift_px(101, 1000).first;
-        for (int32_t gx = 10; gx < 25; ++gx) // drawn at tile_px(gx) before the step
-            assert(std::abs(s + tile_px(101, gx - 10) - tile_px(101, gx)) <= 1);
-    }
-
-    // Held key: a step that comes early carries the rest of the glide on instead of jumping.
-    {
-        glide g{.max_ms = 150};
-        assert(g.step(10, 0, 25, 17, 1000));
-        assert(g.step(10, 0, 25, 17, 1150) && g.lag == 10 && g.glide_ms == 150);
-        const float left = g.lag_at(1290); // 140 ms into a 150 ms glide: 2/3 tile to go
-        assert(g.step(10, 0, 25, 17, 1290));
-        assert(std::fabs(g.lag - (left + 10)) < 1e-4f && g.glide_ms == 140);
-        assert(g.ghosts == 3 && g.off[0] == 10 && g.off[1] == 20 && g.off[2] == 30);
-        // Beyond what the ghosts hold, the map jumps to the oldest one.
-        g.new_press(1291, 10);
-        assert(g.step(10, 0, 25, 17, 1291) && g.step(10, 0, 25, 17, 1292));
-        assert(g.lag == 30 && g.off[0] == 10 && g.off[2] == 30);
-    }
-
-    // Reversing mid-glide keeps the map where it is drawn.
-    {
-        glide g{.max_ms = 150};
-        assert(g.step(10, 0, 25, 17, 1000));
-        assert(g.step(-10, 0, 25, 17, 1075)); // 5 tiles left to go, then 10 back
-        assert(g.lag == -5.0f && g.shift_px(128, 1075).first == -160);
-        check_covered(g, 128, 25, 17, 1075);
-    }
-
-    // The other axis lands at once; a diagonal or a step as wide as the view jumps.
-    {
-        glide g{.max_ms = 150};
-        assert(g.step(10, 0, 25, 17, 1000));
-        assert(g.step(0, -10, 25, 17, 1050));
-        assert(g.vertical && g.lag == -10 && g.ghosts == 1 && g.off[0] == -10);
-        assert(g.shift_px(192, 1050) == std::make_pair(0, -480));
-        assert(!g.step(10, 10, 25, 17, 1060) && g.ghosts == 0);
-        assert(g.shift_px(192, 1060) == std::make_pair(0, 0));
-        assert(!g.step(25, 0, 25, 17, 1070) && !g.step(0, -17, 25, 17, 1080));
-        assert(g.step(24, 0, 25, 17, 1090));
-    }
-
-    // Ghost tiles land exactly in the strip the shifted map uncovers.
-    {
-        glide g{.max_ms = 150};
-        assert(g.step(10, 0, 25, 17, 1000)); // camera moved right: map drawn 480 px right
-        int drawn = 0;
-        for (int32_t gx = 0; gx < 25; ++gx)
-            for (int32_t gy = 0; gy < 17; ++gy)
-                if (auto px = g.ghost_tile_px(192, 25, 17, 480, 0, 0, gx, gy)) {
-                    assert(gx < 10 && px->first == gx * 48 && px->second == gy * 48);
-                    ++drawn;
+    // Held: the map moves at the set speed from the first frame, the camera under a tile ahead.
+    // Let go: it goes on at that speed to the next whole tile and no further.
+    for (const float v : {0.008f, -0.008f, 0.025f, -0.025f, 0.1f})
+        for (const uint32_t ms : {7u, 20u, 50u})
+            for (int frames = 1; frames < 15; ++frames) {
+                view s;
+                for (int i = 1; i <= frames; ++i) {
+                    s.frame(v, 0, ms);
+                    assert(near(s.map_x(), 100 + v * float(ms) * float(i)));
+                    assert(s.g.x.lag * (v > 0 ? 1 : -1) > -2e-3f && std::fabs(s.g.x.lag) < 1);
+                    assert(empty_px(s.g, 32) == 0);
                 }
-        assert(drawn == 10 * 17);
-    }
-
-    // A held key (a repeat every 150 ms) steps once per glide, at the last repeat before its end.
-    {
-        glide k{.max_ms = 1200};
-        assert(k.key_step(1000, 150) && k.step(10, 0, 25, 17, 1005));
-        assert(!k.key_step(1150, 150) && !k.key_step(2049, 150));
-        assert(k.key_step(2050, 150));
-        assert(!k.key_step(2060, 150)); // a second repeat before that step's frame
-        assert(k.step(10, 0, 25, 17, 2065));
-        k.drop(); // a jump: the next key goes at once
-        assert(k.key_step(2100, 150));
-        glide f{.max_ms = 1200}; // the camera followed a unit: a key goes at once
-        assert(f.step(1, 0, 25, 17, 5000) && f.key_step(5010, 150));
-        glide q{.max_ms = 100}; // a glide shorter than the repeat never holds a key back
-        assert(q.key_step(1000, 150) && q.step(10, 0, 25, 17, 1000) && q.key_step(1001, 150));
-    }
-
-    // Letting go stops the map at the next whole tile, at the same speed, wherever it is.
-    for (int32_t dir : {1, -1})
-        for (uint32_t steps : {1u, 2u})
-            for (uint32_t t = 1; t < 1200; ++t) {
-                glide g{.max_ms = 1200};
-                assert(g.step(10 * dir, 0, 25, 17, 5000));
-                if (steps == 2)
-                    assert(g.step(10 * dir, 0, 25, 17, 6100)); // a little of the first is left
-                const uint32_t now = g.step_ms + t;
-                const float was = g.lag_at(now), speed = std::fabs(g.lag) / float(g.glide_ms);
-                const int32_t d = g.stop_move(now);
-                assert(std::fabs(was + float(d)) < 1 && d * dir <= 0);
-                if (!d)
-                    continue;
-                assert(g.step(d, 0, 25, 17, now));
-                assert(std::fabs(g.lag_at(now) - (was + float(d))) < 1e-2f); // no jump
-                assert(std::fabs(float(g.glide_ms) - std::fabs(g.lag) / speed) <= 0.51f);
-                check_covered(g, 128, 25, 17, now);
-                assert(g.stop_move(now) == 0);
-                // The next step is an ordinary one again.
-                assert(g.step(10 * dir, 0, 25, 17, now + 5000) && g.glide_ms == 1200);
+                const int32_t end = s.x;
+                const float from = s.map_x();
+                s.frame(0, 0, 1);
+                assert(near(std::fabs(s.map_x() - from),
+                            std::min(std::fabs(v), std::fabs(float(end) - from))));
+                s.frame(0, 0, 1000);
+                assert(s.x == end && s.g.x.lag == 0 && s.y == 100);
             }
 
-    // A new press soon after another step keeps the speed: let go and press again, or turn back.
+    // Turning back starts from where the map is drawn.
     {
-        glide g{.max_ms = 1200};
-        assert(g.step(10, 0, 25, 17, 5000));
-        g.new_press(5120, 10);
-        assert(g.step(-10, 0, 25, 17, 5120)); // 9 tiles to go, then 10 back
-        assert(std::fabs(g.lag + 1) < 1e-4f && g.glide_ms == 120);
-        g.new_press(5250, 10);
-        assert(g.step(10, 0, 25, 17, 5250) && g.lag == 10 && g.glide_ms == 1200);
-        assert(!g.key_step(5400, 150)); // and holds its own repeats back
+        view s;
+        for (int i = 0; i < 5; ++i)
+            s.frame(0.025f, 0, 20);
+        s.frame(0.025f, 0, 8); // 2.7 tiles
+        s.frame(-0.025f, 0, 8);
+        assert(near(s.map_x(), 102.5f) && s.x == 102 && near(s.g.x.lag, -0.5f));
+        assert(empty_px(s.g, 128) == 0);
     }
 
-    // A press is new while its key was not down before; any of the keys going up is a release.
+    // The camera stops at DF's limit, and a camera already beyond it is not pulled back.
     {
-        smooth_scroll::held_keys h;
-        std::array<uint8_t, 512> k{};
-        assert(!h.press(k.data()) && !h.released(k.data())); // a script's key: none is down
-        k[26] = 1;
-        assert(h.press(k.data()) && !h.press(k.data()) && !h.released(k.data()));
-        k[7] = 1;
-        assert(!h.released(k.data()) && h.press(k.data()));
-        k[26] = 0;
-        assert(h.released(k.data()));
+        view s;
+        for (int i = 0; i < 400; ++i)
+            s.frame(0.025f, -0.025f, 20);
+        assert(s.x == 179 && s.y == -8 && s.g.x.lag == 0 && s.g.y.lag == 0);
+        s.x = 185;
+        s.frame(0.025f, 0, 20);
+        assert(s.x == 185 && s.g.x.lag == 0);
+        s.frame(-0.025f, 0, 20);
+        assert(s.x == 184 && near(s.map_x(), 184.5f));
+        s = {};
+        s.x = -20;
+        s.frame(-0.025f, 0, 20);
+        assert(s.x == -20 && s.g.x.lag == 0);
     }
 
-    // Any run of steps, at any moment: no gap in the map.
-    for (int32_t zoom : {64, 128, 192, 256})
-    for (uint32_t max_ms : {150u, smooth_scroll::default_glide_ms, 3000u}) {
-        uint32_t seed = 12345, now = 1000;
+    // Any keys at any time, straight or diagonal: at most part of the corner tiles stays empty.
+    {
+        uint32_t seed = 12345;
         const auto rnd = [&](uint32_t n) {
             seed = seed * 1103515245u + 12345u;
             return (seed >> 8) % n;
         };
-        glide g{.max_ms = max_ms};
-        int jumps = 0;
+        view s;
+        int vx = 0, vy = 0;
         for (int i = 0; i < 20000; ++i) {
-            const int32_t d = int32_t(1 + rnd(24)) * (rnd(5) ? 1 : -1);
-            const bool vertical = rnd(8) == 0;
-            const uint32_t gap = 1 + rnd(200);
-            check_covered(g, zoom, 25, 25, now + rnd(gap));
-            now += gap;
-            if (!g.step(vertical ? 0 : d, vertical ? d : 0, 25, 25, now))
-                ++jumps;
-            check_covered(g, zoom, 25, 25, now);
+            if (rnd(10) == 0) {
+                vx = int(rnd(3)) - 1;
+                vy = int(rnd(3)) - 1;
+            }
+            s.frame(0.025f * float(vx), 0.025f * float(vy), 5 + rnd(35));
+            const auto [sx, sy] = s.g.shift_px(32);
+            assert(empty_px(s.g, 32) <= tile_px(32, 1) * (std::abs(sx) + std::abs(sy)));
         }
-        assert(jumps == 0);
+    }
+
+    // A move no key made glides within step_ms, or within the time since the last one.
+    {
+        view s;
+        assert(s.g.keep(10, 0, dim_x, dim_y));
+        s.g.follow(10, 0, 5000);
+        assert(s.g.x.lag == 10 && s.g.shift_px(192) == std::make_pair(480, 0));
+        assert(empty_px(s.g, 128) == 0);
+        s.g.x.settle(100);
+        assert(near(s.g.x.lag, 7.5f));
+        assert(s.g.keep(10, 0, dim_x, dim_y));
+        s.g.follow(10, 0, 5100);
+        assert(near(s.g.x.lag, 17.5f) && near(s.g.x.rate, 0.175f) && empty_px(s.g, 128) == 0);
+        assert(s.g.keep(10, 0, dim_x, dim_y));
+        s.g.follow(10, 0, 5101);
+        assert(near(s.g.x.lag, 27.5f) && s.g.keep(10, 0, dim_x, dim_y));
+        s.g.follow(10, 0, 5102); // no further back than the copies reach
+        assert(s.g.x.lag == 30 && empty_px(s.g, 128) == 0);
+        assert(s.g.keep(0, -5, dim_x, dim_y));
+        s.g.follow(0, -5, 5200); // the other axis lands at once
+        assert(s.g.x.lag == 0 && s.g.y.lag == -5 && empty_px(s.g, 128) == 0);
+        assert(s.g.keep(3, 3, dim_x, dim_y));
+        s.g.follow(3, 3, 5300);
+        assert(s.g.shift_px(128) == std::make_pair(0, 0));
+        assert(!s.g.keep(dim_x, 0, dim_x, dim_y) && s.g.ghosts == 0);
+    }
+
+    // Keys: each direction takes the key that went down last, until that key is up.
+    {
+        constexpr size_t w = 26, d = 7, v = 25, shift = 225;
+        std::array<uint8_t, 512> k{};
+        held_keys h;
+        const auto set = [&](size_t code, bool down) {
+            k[code] = down;
+            h.update(k.data());
+        };
+        h.update(k.data());
+        assert(!h.press(up, false) && h.push(up, down) == 0); // a script's key
+        set(v, true); // some other key is held all along
+        set(w, true);
+        assert(h.press(up, false) && h.press(up, false) && h.push(up, down) == -1);
+        set(d, true);
+        assert(h.press(right, false) && h.push(left, right) == 1 && h.push(up, down) == -1);
+        set(w, false);
+        assert(h.push(up, down) == 0 && h.push(left, right) == 1);
+        set(shift, true);
+        assert(h.press(right, true) && h.push(left, right) == 2);
+        set(v, false);
+        assert(h.push(left, right) == 2);
+        assert(!h.press(up, false)); // the one key down already scrolls right
+        set(d, false);
+        assert(h.push(left, right) == 0);
+        assert(!h.press(left, true)); // only Shift is down
     }
     return 0;
 }
