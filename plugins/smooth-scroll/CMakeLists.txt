@@ -1,3 +1,5 @@
 dfhack_plugin(smooth-scroll smooth-scroll.cpp)
-target_include_directories(smooth-scroll PRIVATE ${SDL2_INCLUDE_DIRS})
+if(BUILD_PLUGINS)
+    target_include_directories(smooth-scroll PRIVATE ${SDL2_INCLUDE_DIRS})
+endif()
 dfhack_test(smooth-scroll-test test_glide.cpp)

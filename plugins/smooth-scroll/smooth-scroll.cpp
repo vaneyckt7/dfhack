@@ -17,6 +17,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 #include <set>
 #include <string>
@@ -267,6 +268,10 @@ int SDLCALL on_sdl_event(void *, SDL_Event *ev) {
     return 0;
 }
 
+// DF's camera keys move at most this far; a longer move in the same feed is a click that zoomed
+// the camera somewhere.
+constexpr int32_t key_step = 20;
+
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
     // Undoes DF's own move for a held camera key; before_fill moves the map instead. When DF
@@ -277,15 +282,16 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         INTERPOSE_NEXT(feed)(input);
         if (!is_enabled)
             return;
-        const bool moved_x = *window_x != x, moved_y = *window_y != y;
+        const int32_t dx = *window_x - x, dy = *window_y - y;
         std::lock_guard<std::mutex> lock(key_mtx);
         for (const auto &k : camera_keys) {
             if (!keys.count(k.key))
                 continue;
             const bool along_x = k.dir == smooth_scroll::left || k.dir == smooth_scroll::right;
-            if (!(along_x ? moved_x : moved_y))
+            const int32_t moved = along_x ? dx : dy;
+            if (!moved)
                 held.keys[k.dir] = {};
-            else if (held.press(k.dir, k.fast))
+            else if (held.press(k.dir, k.fast) && std::abs(moved) <= key_step)
                 (along_x ? *window_x : *window_y) = along_x ? x : y;
         }
     }

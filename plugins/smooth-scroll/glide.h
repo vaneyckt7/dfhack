@@ -37,7 +37,7 @@ inline int32_t tile_px(int32_t zoom, int32_t n) {
 enum direction { up, down, left, right };
 
 // Which physical key scrolls in each direction. DF only says that a camera key was pressed, so
-// the key is taken to be the one that went down last.
+// the key is taken to be the one known for that direction, else the one that went down last.
 struct held_keys {
     // DF may handle a tap only after the key is up; it still counts for this many frames.
     static constexpr int tap_frames = 4;
@@ -53,6 +53,8 @@ struct held_keys {
     };
     std::array<physical, 512> board{};
     std::array<key, 4> keys{};
+    // The scancode seen for each direction. Until one is, DF's default: W, S, A, D.
+    std::array<size_t, 4> known{26, 22, 4, 7};
     uint32_t presses = 0;
 
     // SDL saw a key go down (or repeat) or up.
@@ -83,13 +85,23 @@ struct held_keys {
     bool press(direction dir, bool fast) {
         if (!keys[dir].code) {
             size_t last = 0;
+            int candidates = 0;
             for (size_t i = 1; i < board.size(); ++i) {
                 const bool modifier = i >= 224 && i <= 231;
                 const bool taken = std::any_of(keys.begin(), keys.end(),
                                                [i](const key &k) { return k.code == i; });
-                if (!modifier && !taken && board[i].since > board[last].since)
+                if (modifier || taken || !board[i].since)
+                    continue;
+                ++candidates;
+                if (i == known[dir]) {
+                    last = i;
+                    break;
+                }
+                if (board[i].since > board[last].since)
                     last = i;
             }
+            if (candidates == 1)
+                known[dir] = last;
             keys[dir].code = last;
         }
         keys[dir].fast = fast;
