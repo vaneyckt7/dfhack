@@ -210,6 +210,39 @@ int main() {
             assert(h.push(left, right) == 0);
         }
         h.event(4000, true); // no such key
+
+        // A script's key while two others are down tells nothing about the key for up.
+        h = {};
+        h.event(d, true);
+        h.event(v, true);
+        h.press(up, false);
+        h.keys = {};
+        h.event(w, true);
+        assert(h.press(up, false) && h.keys[up].code == w);
+
+        // Two keys down before DF handles either: each direction still gets its own key.
+        for (const bool up_first : {false, true})
+            for (const bool rebound : {false, true}) {
+                const size_t key_up = rebound ? 82 : w, key_right = rebound ? 79 : d;
+                h = {};
+                if (rebound)
+                    for (const auto &[code, dir] : {std::pair{key_up, up}, {key_right, right}}) {
+                        set(code, true); // pressed alone once, which tells the key
+                        assert(h.press(dir, false));
+                        h.frame();
+                        set(code, false);
+                        for (int i = 0; i < held_keys::tap_frames; ++i)
+                            h.frame();
+                    }
+                h.event(up_first ? key_up : key_right, true);
+                h.event(up_first ? key_right : key_up, true);
+                assert(h.press(up_first ? up : right, false));
+                assert(h.press(up_first ? right : up, false));
+                h.frame();
+                assert(h.push(left, right) == 1 && h.push(up, down) == -1);
+                set(key_up, false);
+                assert(h.push(left, right) == 1 && h.push(up, down) == 0);
+            }
     }
     return 0;
 }
