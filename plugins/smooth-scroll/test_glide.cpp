@@ -117,14 +117,17 @@ int main() {
     // A held key (a repeat every 150 ms) steps once per glide, at the last repeat before its end.
     {
         glide k{.max_ms = 1200};
-        assert(!k.too_soon(1000, 150)); // nothing glided yet
-        assert(k.step(10, 0, 25, 17, 1000));
-        assert(k.too_soon(1150, 150) && k.too_soon(2049, 150));
-        assert(!k.too_soon(2050, 150) && !k.too_soon(2200, 150));
-        k.drop(); // a jump: the next step goes at once
-        assert(!k.too_soon(1150, 150));
+        assert(k.key_step(1000, 150) && k.step(10, 0, 25, 17, 1005));
+        assert(!k.key_step(1150, 150) && !k.key_step(2049, 150));
+        assert(k.key_step(2050, 150));
+        assert(!k.key_step(2060, 150)); // a second repeat before that step's frame
+        assert(k.step(10, 0, 25, 17, 2065));
+        k.drop(); // a jump: the next key goes at once
+        assert(k.key_step(2100, 150));
+        glide f{.max_ms = 1200}; // the camera followed a unit: a key goes at once
+        assert(f.step(1, 0, 25, 17, 5000) && f.key_step(5010, 150));
         glide q{.max_ms = 100}; // a glide shorter than the repeat never holds a key back
-        assert(q.step(10, 0, 25, 17, 1000) && !q.too_soon(1001, 150));
+        assert(q.key_step(1000, 150) && q.step(10, 0, 25, 17, 1000) && q.key_step(1001, 150));
     }
 
     // Any run of steps, at any moment: no gap in the map.

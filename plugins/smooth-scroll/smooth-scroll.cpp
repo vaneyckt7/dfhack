@@ -196,14 +196,14 @@ bool camera_key(const std::set<df::interface_key> &input) {
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
     // A key repeat would move the camera long before the glide ends: put the camera back.
+    // No mtx, so DF's input never waits for a map draw: glide is only written on this thread
+    // (after_fill) or by commands, which run while this thread waits in Core::Update.
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
         const bool cam = is_enabled && camera_key(*input);
         const int32_t x = *window_x, y = *window_y;
         INTERPOSE_NEXT(feed)(input);
-        if (!cam || (*window_x == x && *window_y == y))
-            return;
-        std::lock_guard<std::mutex> lock(mtx);
-        if (glide.too_soon(now_ms(), uint32_t(std::max(init->input.repeat_time, 0)))) {
+        if (cam && (*window_x != x || *window_y != y) &&
+            !glide.key_step(now_ms(), uint32_t(std::max(init->input.repeat_time, 0)))) {
             *window_x = x;
             *window_y = y;
         }
