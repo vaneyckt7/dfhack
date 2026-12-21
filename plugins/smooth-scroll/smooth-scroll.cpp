@@ -93,6 +93,11 @@ int32_t fill_x = 0, fill_y = 0, fill_z = 0; // camera corner of the latest fill
 int32_t fill_zoom = 0, fill_dim_x = 0, fill_dim_y = 0;
 uint32_t fill_ms = 0;
 const void *fill_buf = nullptr; // the main viewport's array that fill went into
+std::array<bool, slots> fill_drawn{}; // viewports DF drew at that fill
+// smooth-movement redraws moving creatures' tiles at the unshifted origin, over the
+// gliding map, so the map does not glide while it is enabled.
+Plugin *smooth_movement = nullptr;
+bool other_draws = false;
 // The shift of the frame being drawn, worked out once so every viewport gets the same.
 int32_t frame_key = -1;
 std::pair<int32_t, int32_t> frame_shift;
@@ -102,6 +107,13 @@ std::pair<int32_t, int32_t> frame_shift;
 uint32_t now_ms() {
     return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+// The viewport in slot s if DF draws it the size of the main one, else null.
+const df::graphic_viewportst *drawn_vp(size_t s) {
+    const df::graphic_viewportst *main = gps->main_viewport, *vp = s ? gps->lower_viewport[s - 1] : main;
+    return vp && (!s || (vp->flag.bits.active && vp->dim_x == main->dim_x &&
+                         vp->dim_y == main->dim_y)) ? vp : nullptr;
 }
 
 int slot_of(const df::graphic_viewportst *vp) {
@@ -126,7 +138,8 @@ void after_fill() {
     // The _old arrays hold the previous fill only if DF swapped once since then.
     const bool same_view = have_fill && z == fill_z && r->viewport_zoom_factor == fill_zoom &&
                            main->dim_x == fill_dim_x && main->dim_y == fill_dim_y &&
-                           main->screentexpos_old == fill_buf && now - fill_ms < stale_ms;
+                           main->screentexpos_old == fill_buf && now - fill_ms < stale_ms &&
+                           !other_draws;
     if (!same_view) {
         glide.drop();
     } else if ((x != fill_x || y != fill_y) &&
@@ -134,14 +147,16 @@ void after_fill() {
         for (size_t s = 0; s < slots; ++s) {
             auto &g = ghosts[s];
             std::rotate(g.rbegin(), g.rbegin() + 1, g.rend()); // reuse the oldest for the new one
-            const df::graphic_viewportst *vp = s ? gps->lower_viewport[s - 1] : main;
-            if (vp && (!s || (vp->flag.bits.active && vp->dim_x == main->dim_x &&
-                              vp->dim_y == main->dim_y)))
+            const df::graphic_viewportst *vp = drawn_vp(s);
+            // _old of a viewport DF did not draw last time holds some other view.
+            if (vp && fill_drawn[s])
                 g[0].copy_shown(vp);
             else
                 g[0].valid = false;
         }
     }
+    for (size_t s = 0; s < slots; ++s)
+        fill_drawn[s] = drawn_vp(s) != nullptr;
     have_fill = true;
     fill_x = x;
     fill_y = y;
@@ -184,7 +199,12 @@ struct renderer_hook : df::renderer_2d_base {
         std::lock_guard<std::mutex> lock(mtx);
         if (frame_key != gps->refresh_buffer_val) {
             frame_key = gps->refresh_buffer_val;
-            frame_shift = glide.shift_px(viewport_zoom_factor, now_ms());
+            // DF applies a zoom or resize here, after the fill: until the next fill, draw as is.
+            const auto *main = gps->main_viewport;
+            frame_shift = viewport_zoom_factor == fill_zoom && main->dim_x == fill_dim_x &&
+                                  main->dim_y == fill_dim_y
+                              ? glide.shift_px(viewport_zoom_factor, now_ms())
+                              : std::make_pair(0, 0);
         }
         const auto [sx, sy] = frame_shift;
         if (sx == 0 && sy == 0)
@@ -226,6 +246,16 @@ void remove_hooks() {
 } // namespace
 
 DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &) {
+    // A Plugin lives until DFHack exits, loaded or not.
+    smooth_movement = Core::getInstance().getPluginManager()->getPluginByName("smooth-movement");
+    return CR_OK;
+}
+
+DFhackCExport command_result plugin_onupdate(color_ostream &) {
+    // Read under the core, which an unload of smooth-movement also takes from 53.18-r1 on.
+    const bool on = smooth_movement && smooth_movement->is_enabled();
+    std::lock_guard<std::mutex> lock(mtx);
+    other_draws = on;
     return CR_OK;
 }
 
@@ -250,6 +280,8 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         glide.drop();
     }
     is_enabled = enable;
+    if (enable && smooth_movement && smooth_movement->is_enabled())
+        out.print("smooth-scroll: the map will not glide while smooth-movement is enabled\n");
     return CR_OK;
 }
 
