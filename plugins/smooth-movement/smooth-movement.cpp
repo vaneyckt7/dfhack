@@ -86,8 +86,8 @@ constexpr int32_t native_viewport_zoom = 128;
 void update_visual_context(const df::renderer_2d_base *renderer, const df::graphic_viewportst *vp) {
     // window_x/window_y are deliberately excluded: a horizontal/vertical scroll
     // is followed, not reset. window_z (z-level) stays, since a z change is not
-    // followable. The renderer origin is left out too: every draw places tiles from it anew,
-    // and smooth-scroll moves it each frame while the map glides.
+    // followable. The renderer origin is left out too: it says where the map is on screen
+    // right now and may change every frame, so every draw reads it anew.
     const visual_context context = {
         .z_level = window_z ? *window_z : 0,
         .viewport_dimensions = df::coord2d(vp->dim_x, vp->dim_y),

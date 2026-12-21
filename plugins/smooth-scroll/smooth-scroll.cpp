@@ -8,9 +8,11 @@
 // DF fills the per-tile arrays of each viewport for exactly the tiles on screen, so a shifted map
 // leaves a strip with no data. DF keeps the arrays it showed last as the _old twins of the ones
 // it fills; when a fill follows a camera move, this plugin copies the _old arrays (a ghost), and
-// the strip is drawn from the ghosts by DF's own tile draw. The shifted origin is kept from the
-// main viewport's draw until DF draws the interface, so smooth-movement's creatures, drawn in
-// between, move along.
+// the strip is drawn from the ghosts by DF's own tile draw.
+//
+// The renderer's origin is all this plugin shares with others that draw on the map: it stays
+// shifted from the main viewport's draw until DF draws the interface, so whatever is placed
+// from it in between moves along with the map.
 
 #include <algorithm>
 #include <array>
@@ -380,7 +382,8 @@ struct renderer_hook : df::renderer_2d_base {
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_full_viewport);
-// Below smooth-movement's hook (priority 0), so its draws still see the shifted origin.
+// This hook puts the origin back, so it must run after those of plugins that draw on the map
+// (priority 0, the default): they need the shifted one.
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(renderer_hook, update_all, -100);
 
 using watch_call = void (*)(SDL_EventFilter, void *);
