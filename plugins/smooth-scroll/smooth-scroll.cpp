@@ -24,6 +24,7 @@
 #include "df/enabler.h"
 #include "df/global_objects.h"
 #include "df/graphic.h"
+#include "df/graphic_map_portst.h"
 #include "df/graphic_viewportst.h"
 #include "df/renderer_2d_base.h"
 #include "df/viewport_spatter_flag.h"
