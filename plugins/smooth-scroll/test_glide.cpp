@@ -72,10 +72,11 @@ int main() {
         const float left = g.lag_at(1290); // 140 ms into a 150 ms glide: 2/3 tile to go
         assert(g.step(10, 0, 25, 17, 1290));
         assert(std::fabs(g.lag - (left + 10)) < 1e-4f && g.glide_ms == 140);
-        assert(g.ghosts == 2 && g.off[0] == 10 && g.off[1] == 20);
-        // Beyond what two ghosts hold, the map jumps to the oldest one.
-        assert(g.step(10, 0, 25, 17, 1291));
-        assert(g.lag == 20 && g.off[0] == 10 && g.off[1] == 20);
+        assert(g.ghosts == 3 && g.off[0] == 10 && g.off[1] == 20 && g.off[2] == 30);
+        // Beyond what the ghosts hold, the map jumps to the oldest one.
+        g.new_press(1291, 10);
+        assert(g.step(10, 0, 25, 17, 1291) && g.step(10, 0, 25, 17, 1292));
+        assert(g.lag == 30 && g.off[0] == 10 && g.off[2] == 30);
     }
 
     // Reversing mid-glide keeps the map where it is drawn.
@@ -128,6 +129,54 @@ int main() {
         assert(f.step(1, 0, 25, 17, 5000) && f.key_step(5010, 150));
         glide q{.max_ms = 100}; // a glide shorter than the repeat never holds a key back
         assert(q.key_step(1000, 150) && q.step(10, 0, 25, 17, 1000) && q.key_step(1001, 150));
+    }
+
+    // Letting go stops the map at the next whole tile, at the same speed, wherever it is.
+    for (int32_t dir : {1, -1})
+        for (uint32_t steps : {1u, 2u})
+            for (uint32_t t = 1; t < 1200; ++t) {
+                glide g{.max_ms = 1200};
+                assert(g.step(10 * dir, 0, 25, 17, 5000));
+                if (steps == 2)
+                    assert(g.step(10 * dir, 0, 25, 17, 6100)); // a little of the first is left
+                const uint32_t now = g.step_ms + t;
+                const float was = g.lag_at(now), speed = std::fabs(g.lag) / float(g.glide_ms);
+                const int32_t d = g.stop_move(now);
+                assert(std::fabs(was + float(d)) < 1 && d * dir <= 0);
+                if (!d)
+                    continue;
+                assert(g.step(d, 0, 25, 17, now));
+                assert(std::fabs(g.lag_at(now) - (was + float(d))) < 1e-2f); // no jump
+                assert(std::fabs(float(g.glide_ms) - std::fabs(g.lag) / speed) <= 0.51f);
+                check_covered(g, 128, 25, 17, now);
+                assert(g.stop_move(now) == 0);
+                // The next step is an ordinary one again.
+                assert(g.step(10 * dir, 0, 25, 17, now + 5000) && g.glide_ms == 1200);
+            }
+
+    // A new press soon after another step keeps the speed: let go and press again, or turn back.
+    {
+        glide g{.max_ms = 1200};
+        assert(g.step(10, 0, 25, 17, 5000));
+        g.new_press(5120, 10);
+        assert(g.step(-10, 0, 25, 17, 5120)); // 9 tiles to go, then 10 back
+        assert(std::fabs(g.lag + 1) < 1e-4f && g.glide_ms == 120);
+        g.new_press(5250, 10);
+        assert(g.step(10, 0, 25, 17, 5250) && g.lag == 10 && g.glide_ms == 1200);
+        assert(!g.key_step(5400, 150)); // and holds its own repeats back
+    }
+
+    // A press is new while its key was not down before; any of the keys going up is a release.
+    {
+        smooth_scroll::held_keys h;
+        std::array<uint8_t, 512> k{};
+        assert(!h.press(k.data()) && !h.released(k.data())); // a script's key: none is down
+        k[26] = 1;
+        assert(h.press(k.data()) && !h.press(k.data()) && !h.released(k.data()));
+        k[7] = 1;
+        assert(!h.released(k.data()) && h.press(k.data()));
+        k[26] = 0;
+        assert(h.released(k.data()));
     }
 
     // Any run of steps, at any moment: no gap in the map.

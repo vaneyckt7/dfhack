@@ -6,10 +6,10 @@ smooth-scroll
     :tags: fort adventure interface
 
 When you move the camera with the keyboard, the map glides to its new place
-over a fraction of a second instead of jumping ten tiles at once. Holding the
-key in fort mode scrolls at the same speed: a key repeat that comes before the
-glide is nearly done is ignored, and so is a second press that quick. The
-camera itself still moves in DF's own steps.
+over a fraction of a second instead of jumping ten tiles at once. In fort mode
+the map moves for as long as you hold the key, always at the same speed, and
+stops at the next tile when you let go, so a short tap moves it only a few
+tiles.
 
 The plugin requires graphics mode. Diagonal moves and moves that change the
 z-level or zoom still jump. During a glide, DFHack overlays and the mouse
