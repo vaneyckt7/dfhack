@@ -13,7 +13,7 @@ namespace smooth_scroll {
 
 // A glide never takes longer than this. Steps that come faster (a held key) glide for the
 // time between steps, so the map moves at a steady speed.
-constexpr uint32_t max_glide_ms = 150;
+constexpr uint32_t max_glide_ms = 3000; // TEST BUILD ONLY: slow glide for screenshots
 
 // Left edge of tile n, in pixels from the viewport origin, as DF's update_viewport_tile
 // places it; floored for n < 0 so the tiles off the arrays' edge keep the same spacing.
