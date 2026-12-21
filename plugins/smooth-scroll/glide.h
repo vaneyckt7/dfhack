@@ -25,6 +25,8 @@ constexpr uint32_t max_frame_ms = 100;
 // Copies kept of arrays DF filled before the camera's latest moves. A diagonal scroll needs two,
 // as its moves along x and y take turns and each uncovers another edge; turning back in the
 // middle of it needs one more.
+// shortcut: on a diagonal, part of the tile in two opposite corners stays empty. DF never filled
+// those tiles, so more copies do not help; filling them needs another source than its arrays.
 constexpr size_t max_ghosts = 3;
 
 // Left edge of tile n, in pixels from the viewport origin, as DF's update_viewport_tile
