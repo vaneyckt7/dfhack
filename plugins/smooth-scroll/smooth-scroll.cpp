@@ -1,12 +1,15 @@
 // Glide the map to its new place when the camera moves, instead of jumping there.
 //
 // DF fills the per-tile arrays of each viewport for exactly the tiles on screen, so a map
-// drawn part of a step away from its place leaves a strip with no data. Just before DF
-// refills the arrays after a camera step, this plugin copies them (the ghost). While the
-// glide lasts, the map is drawn shifted by the part of the step still to go, and the strip
-// that uncovers is drawn from the ghost by DF's own tile draw.
+// drawn part of a step away from its place leaves a strip with no data. DF keeps the arrays
+// it showed last as the _old twins of the ones it fills; when a fill follows a camera step,
+// this plugin copies the _old arrays (a ghost). While the glide lasts, the map is drawn
+// shifted by the part of the step still to go, and the strip that uncovers is drawn from
+// the ghosts by DF's own tile draw.
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <type_traits>
@@ -42,7 +45,7 @@ REQUIRE_GLOBAL(window_z);
 
 namespace {
 
-// If the map was not drawn for this long, the next camera move jumps (a new map, a
+// If the map was not filled for this long, the next camera move jumps (a new map, a
 // screen that hid the map).
 constexpr uint32_t stale_ms = 500;
 constexpr size_t slots = 1 + std::tuple_size<decltype(df::graphic::lower_viewport)>::value;
@@ -67,12 +70,13 @@ struct ghost_viewport {
     TILE_ARRAYS(DECLARE)
 #undef DECLARE
 
-    void copy_from(const df::graphic_viewportst *src) {
+    // Copies the arrays DF showed before its latest fill.
+    void copy_shown(const df::graphic_viewportst *src) {
         const size_t n = size_t(src->dim_x) * size_t(src->dim_y);
         vp.flag = src->flag;
         vp.dim_x = src->dim_x;
         vp.dim_y = src->dim_y;
-#define COPY(name) name.assign(src->name, src->name + n); vp.name = name.data();
+#define COPY(name) name.assign(src->name##_old, src->name##_old + n); vp.name = name.data();
         TILE_ARRAYS(COPY)
 #undef COPY
         valid = true;
@@ -83,19 +87,21 @@ struct ghost_viewport {
 // the mutex makes that certain for this state.
 std::mutex mtx;
 smooth_scroll::glide glide;
-std::array<ghost_viewport, slots> ghosts;
+std::array<std::array<ghost_viewport, smooth_scroll::max_ghosts>, slots> ghosts; // newest first
 bool have_fill = false;
-int32_t fill_x = 0, fill_y = 0, fill_z = 0; // camera corner of the arrays DF holds
+int32_t fill_x = 0, fill_y = 0, fill_z = 0; // camera corner of the latest fill
 int32_t fill_zoom = 0, fill_dim_x = 0, fill_dim_y = 0;
 uint32_t fill_ms = 0;
+const void *fill_buf = nullptr; // the main viewport's array that fill went into
 // The shift of the frame being drawn, worked out once so every viewport gets the same.
 int32_t frame_key = -1;
 std::pair<int32_t, int32_t> frame_shift;
 
-void drop_glide() {
-    glide.drop();
-    for (auto &g : ghosts)
-        g.valid = false;
+// GetTickCount, behind Core's getTickCount on Windows, moves in 15.6 ms steps: too coarse
+// for a glide of a few frames.
+uint32_t now_ms() {
+    return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 int slot_of(const df::graphic_viewportst *vp) {
@@ -107,34 +113,33 @@ int slot_of(const df::graphic_viewportst *vp) {
     return -1;
 }
 
-// Runs on the simulation thread just before a map screen refills the viewport arrays.
-void before_fill() {
+// Runs on the simulation thread just after a map screen filled the viewport arrays.
+void after_fill() {
     auto *r = virtual_cast<df::renderer_2d_base>(enabler->renderer);
     df::graphic_viewportst *main = gps->main_viewport;
     if (!r || !main)
         return;
 
     std::lock_guard<std::mutex> lock(mtx);
-    const uint32_t now = Core::getInstance().p->getTickCount();
+    const uint32_t now = now_ms();
     const int32_t x = *window_x, y = *window_y, z = *window_z;
+    // The _old arrays hold the previous fill only if DF swapped once since then.
     const bool same_view = have_fill && z == fill_z && r->viewport_zoom_factor == fill_zoom &&
                            main->dim_x == fill_dim_x && main->dim_y == fill_dim_y &&
-                           now - fill_ms < stale_ms;
+                           main->screentexpos_old == fill_buf && now - fill_ms < stale_ms;
     if (!same_view) {
-        drop_glide();
-    } else if (x != fill_x || y != fill_y) {
-        if (!glide.step(x - fill_x, y - fill_y, main->dim_x, main->dim_y, now)) {
-            drop_glide();
-        } else {
-            ghosts[0].copy_from(main);
-            for (size_t i = 0; i + 1 < slots; ++i) {
-                const df::graphic_viewportst *lower = gps->lower_viewport[i];
-                if (lower && lower->flag.bits.active && lower->dim_x == main->dim_x &&
-                    lower->dim_y == main->dim_y)
-                    ghosts[i + 1].copy_from(lower);
-                else
-                    ghosts[i + 1].valid = false;
-            }
+        glide.drop();
+    } else if ((x != fill_x || y != fill_y) &&
+               glide.step(x - fill_x, y - fill_y, main->dim_x, main->dim_y, now)) {
+        for (size_t s = 0; s < slots; ++s) {
+            auto &g = ghosts[s];
+            std::rotate(g.rbegin(), g.rbegin() + 1, g.rend()); // reuse the oldest for the new one
+            const df::graphic_viewportst *vp = s ? gps->lower_viewport[s - 1] : main;
+            if (vp && (!s || (vp->flag.bits.active && vp->dim_x == main->dim_x &&
+                              vp->dim_y == main->dim_y)))
+                g[0].copy_shown(vp);
+            else
+                g[0].valid = false;
         }
     }
     have_fill = true;
@@ -145,14 +150,15 @@ void before_fill() {
     fill_dim_x = main->dim_x;
     fill_dim_y = main->dim_y;
     fill_ms = now;
+    fill_buf = main->screentexpos;
 }
 
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
-        if (is_enabled)
-            before_fill();
         INTERPOSE_NEXT(render)(curtick);
+        if (is_enabled)
+            after_fill();
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, render);
@@ -160,9 +166,9 @@ IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, render);
 struct dungeonmode_hook : df::viewscreen_dungeonmodest {
     typedef df::viewscreen_dungeonmodest interpose_base;
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
-        if (is_enabled)
-            before_fill();
         INTERPOSE_NEXT(render)(curtick);
+        if (is_enabled)
+            after_fill();
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(dungeonmode_hook, render);
@@ -178,7 +184,7 @@ struct renderer_hook : df::renderer_2d_base {
         std::lock_guard<std::mutex> lock(mtx);
         if (frame_key != gps->refresh_buffer_val) {
             frame_key = gps->refresh_buffer_val;
-            frame_shift = glide.shift_px(viewport_zoom_factor, Core::getInstance().p->getTickCount());
+            frame_shift = glide.shift_px(viewport_zoom_factor, now_ms());
         }
         const auto [sx, sy] = frame_shift;
         if (sx == 0 && sy == 0)
@@ -188,12 +194,14 @@ struct renderer_hook : df::renderer_2d_base {
         origin_x = base_x + sx;
         origin_y = base_y + sy;
         INTERPOSE_NEXT(update_full_viewport)(vp);
-        ghost_viewport &g = ghosts[slot];
-        if (g.valid && g.vp.dim_x == vp->dim_x && g.vp.dim_y == vp->dim_y) {
-            const int32_t zoom = viewport_zoom_factor;
+        const int32_t zoom = viewport_zoom_factor;
+        for (size_t i = 0; i < glide.ghosts; ++i) {
+            ghost_viewport &g = ghosts[slot][i];
+            if (!g.valid || g.vp.dim_x != vp->dim_x || g.vp.dim_y != vp->dim_y)
+                continue;
             for (int32_t gx = 0; gx < g.vp.dim_x; ++gx)
                 for (int32_t gy = 0; gy < g.vp.dim_y; ++gy)
-                    if (auto px = glide.ghost_tile_px(zoom, vp->dim_x, vp->dim_y, sx, sy, gx, gy)) {
+                    if (auto px = glide.ghost_tile_px(zoom, vp->dim_x, vp->dim_y, sx, sy, i, gx, gy)) {
                         // update_viewport_tile draws tile n at origin + tile_px(n).
                         origin_x = base_x + px->first - tile_px(zoom, gx);
                         origin_y = base_y + px->second - tile_px(zoom, gy);
@@ -239,7 +247,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
     {
         std::lock_guard<std::mutex> lock(mtx);
         have_fill = false;
-        drop_glide();
+        glide.drop();
     }
     is_enabled = enable;
     return CR_OK;

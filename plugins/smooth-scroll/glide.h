@@ -3,6 +3,7 @@
 // The camera glide of smooth-scroll, apart from DF so it can be tested.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -15,6 +16,10 @@ namespace smooth_scroll {
 // time between steps, so the map moves at a steady speed.
 constexpr uint32_t max_glide_ms = 150;
 
+// Copies kept of arrays DF filled before its latest steps. With one, a held key's step that
+// comes a frame early cuts the glide short; two carry the rest of it into the next glide.
+constexpr size_t max_ghosts = 2;
+
 // Left edge of tile n, in pixels from the viewport origin, as DF's update_viewport_tile
 // places it; floored for n < 0 so the tiles off the arrays' edge keep the same spacing.
 inline int32_t tile_px(int32_t zoom, int32_t n) {
@@ -23,11 +28,13 @@ inline int32_t tile_px(int32_t zoom, int32_t n) {
 }
 
 struct glide {
-    int32_t dx = 0, dy = 0;     // corner of DF's arrays minus the ghost's corner, in tiles
-    float lag_x = 0, lag_y = 0; // part of the step still to go at step_ms, in tiles
+    bool vertical = false; // the axis of the glide and the ghosts
+    float lag = 0;         // camera move still to show at step_ms, in tiles along the axis
     uint32_t step_ms = 0, glide_ms = 0;
+    size_t ghosts = 0;                     // kept copies, newest first
+    std::array<int32_t, max_ghosts> off{}; // corner of DF's arrays minus ghost i's corner, in tiles
 
-    float lag_at(float lag, uint32_t now) const {
+    float lag_at(uint32_t now) const {
         const uint32_t t = now - step_ms;
         if (glide_ms == 0 || t >= glide_ms)
             return 0;
@@ -36,47 +43,64 @@ struct glide {
 
     // How far the map is drawn from its place at time now, in pixels.
     std::pair<int32_t, int32_t> shift_px(int32_t zoom, uint32_t now) const {
-        const float w = float(tile_px(zoom, 1));
-        return {int32_t(std::lround(lag_at(lag_x, now) * w)),
-                int32_t(std::lround(lag_at(lag_y, now) * w))};
+        const auto s = int32_t(std::lround(lag_at(now) * float(zoom) / 4)); // DF's zoom*32/128
+        return vertical ? std::make_pair(0, s) : std::make_pair(s, 0);
     }
 
-    void drop() { lag_x = lag_y = 0; }
+    void drop() {
+        lag = 0;
+        ghosts = 0;
+    }
 
-    // The camera moved by (step_x, step_y) tiles and the arrays are about to be refilled;
-    // the caller keeps a copy of the old ones (the ghost). Returns false when the map has
-    // to jump instead, and then the ghost is not needed.
+    // The camera moved by (step_x, step_y) tiles and DF has refilled its arrays there. The
+    // caller keeps the arrays shown before as the new ghost 0 and moves the others down one,
+    // dropping the last. Returns false when the map has to jump instead; no ghost is kept.
     bool step(int32_t step_x, int32_t step_y, int32_t dim_x, int32_t dim_y, uint32_t now) {
+        const bool v = step_y != 0;
+        const int32_t d = v ? step_y : step_x;
         // shortcut: a diagonal step jumps, since the corners it uncovers were never filled
-        // and neither copy holds them; worth a second ghost if diagonal moves turn out common.
-        if ((step_x && step_y) || std::abs(step_x) >= dim_x || std::abs(step_y) >= dim_y) {
+        // and no copy holds them; worth a ghost per axis if diagonal moves turn out common.
+        if ((step_x && step_y) || std::abs(d) >= (v ? dim_y : dim_x)) {
             drop();
             return false;
         }
-        // Keep gliding from where the map is now on the axis that moves; the other axis
-        // lands at once, since the new ghost does not hold what that axis still shows.
-        const auto next = [](float lag, int32_t d) {
-            return d ? std::clamp(lag + float(d), float(std::min(0, d)), float(std::max(0, d))) : 0.0f;
-        };
-        lag_x = next(lag_at(lag_x, now), step_x);
-        lag_y = next(lag_at(lag_y, now), step_y);
+        float now_lag = lag_at(now);
+        if (v != vertical) { // the ghosts lie along the other axis: that axis lands at once
+            ghosts = 0;
+            now_lag = 0;
+            vertical = v;
+        }
+        ghosts = std::min(ghosts + 1, max_ghosts);
+        for (size_t i = ghosts - 1; i > 0; --i)
+            off[i] = off[i - 1] + d;
+        off[0] = d;
+        // Go on from where the map is drawn, as far as the kept arrays reach.
+        int32_t lo = 0, hi = 0;
+        for (size_t i = 0; i < ghosts; ++i) {
+            lo = std::min(lo, off[i]);
+            hi = std::max(hi, off[i]);
+        }
+        lag = std::clamp(now_lag + float(d), float(lo), float(hi));
         glide_ms = std::min(now - step_ms, max_glide_ms);
         step_ms = now;
-        dx = step_x;
-        dy = step_y;
         return true;
     }
 
-    // Where ghost tile (gx, gy) goes on screen, in pixels from the unshifted origin, for a
-    // map drawn shifted by (sx, sy) pixels over arrays of dim_x by dim_y tiles. Empty when
-    // DF's arrays hold that map tile or it is off the viewport.
+    // Where tile (gx, gy) of ghost i goes on screen, in pixels from the unshifted origin, for
+    // a map drawn shifted by (sx, sy) pixels over arrays of dim_x by dim_y tiles. Empty when
+    // DF's arrays or a newer ghost hold that map tile, or it is off the viewport.
     std::optional<std::pair<int32_t, int32_t>> ghost_tile_px(int32_t zoom, int32_t dim_x,
                                                              int32_t dim_y, int32_t sx, int32_t sy,
-                                                             int32_t gx, int32_t gy) const {
-        const int32_t ix = gx - dx, iy = gy - dy; // the same map tile in DF's arrays
-        if (ix >= 0 && ix < dim_x && iy >= 0 && iy < dim_y)
+                                                             size_t i, int32_t gx, int32_t gy) const {
+        const int32_t dim = vertical ? dim_y : dim_x;
+        const int32_t n = (vertical ? gy : gx) - off[i]; // the same map tile in DF's arrays
+        if (n >= 0 && n < dim)
             return std::nullopt;
-        const int32_t px = sx + tile_px(zoom, ix), py = sy + tile_px(zoom, iy);
+        for (size_t j = 0; j < i; ++j)
+            if (n + off[j] >= 0 && n + off[j] < dim)
+                return std::nullopt;
+        const int32_t px = sx + tile_px(zoom, vertical ? gx : n);
+        const int32_t py = sy + tile_px(zoom, vertical ? n : gy);
         if (px + tile_px(zoom, 1) <= 0 || px >= tile_px(zoom, dim_x) ||
             py + tile_px(zoom, 1) <= 0 || py >= tile_px(zoom, dim_y))
             return std::nullopt;
