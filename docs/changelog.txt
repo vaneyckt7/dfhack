@@ -55,7 +55,7 @@ Template for new versions:
 # Future
 
 ## New Tools
-- `smooth-scroll`: glide the map to its new place when the camera moves, instead of jumping there
+- `smooth-scroll`: scroll the map smoothly while a camera key is held, instead of jumping ten tiles at a time
 
 ## New Features
 

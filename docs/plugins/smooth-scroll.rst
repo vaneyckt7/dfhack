@@ -2,19 +2,20 @@ smooth-scroll
 =============
 
 .. dfhack-tool::
-    :summary: Glide the map when the camera moves instead of jumping.
+    :summary: Scroll the map smoothly instead of jumping.
     :tags: fort adventure interface
 
-When you move the camera with the keyboard, the map glides to its new place
-over a fraction of a second instead of jumping ten tiles at once. In fort mode
-the map moves for as long as you hold the key, always at the same speed, and
-stops at the next tile when you let go, so a short tap moves it only a few
-tiles.
+While you hold a camera key in fort mode, the map moves in that direction at a
+steady speed instead of jumping ten tiles at a time. It stops at the next tile
+when you let go. Hold two keys to scroll diagonally; hold :kbd:`Shift` for twice
+the speed.
 
-The plugin requires graphics mode. Diagonal moves and moves that change the
-z-level or zoom still jump. During a glide, DFHack overlays and the mouse
-cursor follow the camera's real position, not the gliding map. Creatures that
-`smooth-movement` animates glide with the map.
+Other camera moves, such as following a unit or walking in adventure mode, glide
+to their new place in under half a second.
+
+The plugin requires graphics mode. Changes of z-level or zoom, moves of a whole
+screen or more, and diagonal moves that no held key made still jump. Creatures
+that `smooth-movement` animates move along with the map.
 
 Usage
 -----
@@ -22,7 +23,7 @@ Usage
 ::
 
     enable smooth-scroll
-    smooth-scroll [time <ms>]
+    smooth-scroll [speed <tiles>]
 
-``smooth-scroll`` shows how long one step glides; ``time`` sets it, from 0 (steps jump)
-to 5000. The default is 400 ms.
+``smooth-scroll`` shows how fast a held key moves the map; ``speed`` sets it, from 1
+to 200 tiles per second. The default is 25.
