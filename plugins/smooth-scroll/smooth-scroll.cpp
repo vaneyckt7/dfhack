@@ -23,6 +23,7 @@
 #include "MemAccess.h"
 #include "PluginManager.h"
 #include "VTableInterpose.h"
+#include "modules/DFSDL.h"
 
 #include "df/enabler.h"
 #include "df/global_objects.h"
@@ -95,6 +96,9 @@ struct ghost_viewport {
 // the mutex makes that certain for this state.
 std::mutex mtx;
 smooth_scroll::glide glide;
+smooth_scroll::held_keys held;
+// SDL's live key states by scancode, or null if this SDL has no such call.
+const uint8_t *key_state = nullptr;
 std::array<std::array<ghost_viewport, smooth_scroll::max_ghosts>, slots> ghosts; // newest first
 bool have_fill = false;
 int32_t fill_x = 0, fill_y = 0, fill_z = 0; // camera corner of the latest fill
@@ -193,22 +197,42 @@ bool camera_key(const std::set<df::interface_key> &input) {
     return false;
 }
 
+// When a camera key is let go, ends the glide at the next whole tile. Runs just before the
+// fill, so the frame that sees the release already has the new camera.
+// shortcut: a tap let go before DF even handles it (under a frame) looks like a script's key
+// and goes the whole step; an SDL event watch would tell them apart.
+void stop_on_release() {
+    if (!key_state || !held.released(key_state))
+        return;
+    if (*window_x != fill_x || *window_y != fill_y || *window_z != fill_z)
+        return; // the step is not filled yet: stop it at the next frame
+    held = {};
+    (glide.vertical ? *window_y : *window_x) += glide.stop_move(now_ms());
+}
+
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
-    // A key repeat would move the camera long before the glide ends: put the camera back.
+    // A key repeat would move the camera long before the glide ends: put the camera back. A
+    // new press always goes through.
     // No mtx, so DF's input never waits for a map draw: glide is only written on this thread
     // (after_fill) or by commands, which run while this thread waits in Core::Update.
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
         const bool cam = is_enabled && camera_key(*input);
         const int32_t x = *window_x, y = *window_y;
         INTERPOSE_NEXT(feed)(input);
-        if (cam && (*window_x != x || *window_y != y) &&
-            !glide.key_step(now_ms(), uint32_t(std::max(init->input.repeat_time, 0)))) {
+        if (!cam || (*window_x == x && *window_y == y))
+            return;
+        const uint32_t now = now_ms();
+        if (key_state && held.press(key_state))
+            glide.new_press(now, *window_x != x ? *window_x - x : *window_y - y);
+        else if (!glide.key_step(now, uint32_t(std::max(init->input.repeat_time, 0)))) {
             *window_x = x;
             *window_y = y;
         }
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
+        if (is_enabled)
+            stop_on_release();
         INTERPOSE_NEXT(render)(curtick);
         if (is_enabled)
             after_fill();
@@ -326,6 +350,9 @@ command_result smooth_scroll_command(color_ostream &out, std::vector<std::string
 } // namespace
 
 DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &commands) {
+    if (auto get = reinterpret_cast<const uint8_t *(*)(int *)>(
+            LookupPlugin(DFSDL::obtain_library_handle(), "SDL_GetKeyboardState")))
+        key_state = get(nullptr);
     commands.emplace_back("smooth-scroll", "Glide the map when the camera moves instead of jumping.",
                           smooth_scroll_command);
     return CR_OK;
@@ -351,6 +378,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
     {
         std::lock_guard<std::mutex> lock(mtx);
         have_fill = false;
+        held = {};
         glide.drop();
     }
     is_enabled = enable;
