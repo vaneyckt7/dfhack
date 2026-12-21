@@ -163,29 +163,53 @@ int main() {
     // Keys: each direction takes the key that went down last, until that key is up.
     {
         constexpr size_t w = 26, d = 7, v = 25, shift = 225;
-        std::array<uint8_t, 512> k{};
         held_keys h;
         const auto set = [&](size_t code, bool down) {
-            k[code] = down;
-            h.update(k.data());
+            h.event(code, down);
+            h.frame();
         };
-        h.update(k.data());
+        h.frame();
         assert(!h.press(up, false) && h.push(up, down) == 0); // a script's key
         set(v, true); // some other key is held all along
         set(w, true);
         assert(h.press(up, false) && h.press(up, false) && h.push(up, down) == -1);
         set(d, true);
+        set(v, true); // SDL repeats the other key: it did not go down again
         assert(h.press(right, false) && h.push(left, right) == 1 && h.push(up, down) == -1);
+        h.frame();
         set(w, false);
         assert(h.push(up, down) == 0 && h.push(left, right) == 1);
         set(shift, true);
         assert(h.press(right, true) && h.push(left, right) == 2);
         set(v, false);
+        for (int i = 0; i < held_keys::tap_frames; ++i)
+            h.frame();
         assert(h.push(left, right) == 2);
         assert(!h.press(up, false)); // the one key down already scrolls right
         set(d, false);
         assert(h.push(left, right) == 0);
+        for (int i = 0; i < held_keys::tap_frames; ++i)
+            h.frame();
         assert(!h.press(left, true)); // only Shift is down
+
+        // A tap moves the map for one frame, also if it is over before DF handles it or
+        // before the next frame.
+        for (const bool late : {false, true}) {
+            h = {};
+            h.event(d, true);
+            if (!late)
+                assert(h.press(right, false));
+            h.event(d, false);
+            if (late) {
+                h.frame();
+                assert(h.press(right, false));
+            }
+            h.frame();
+            assert(h.push(left, right) == 1);
+            h.frame();
+            assert(h.push(left, right) == 0);
+        }
+        h.event(4000, true); // no such key
     }
     return 0;
 }
