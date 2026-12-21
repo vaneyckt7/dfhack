@@ -1,0 +1,252 @@
+// Glide the map to its new place when the camera moves, instead of jumping there.
+//
+// DF fills the per-tile arrays of each viewport for exactly the tiles on screen, so a map
+// drawn part of a step away from its place leaves a strip with no data. Just before DF
+// refills the arrays after a camera step, this plugin copies them (the ghost). While the
+// glide lasts, the map is drawn shifted by the part of the step still to go, and the strip
+// that uncovers is drawn from the ghost by DF's own tile draw.
+
+#include <array>
+#include <cstdint>
+#include <mutex>
+#include <type_traits>
+#include <vector>
+
+#include "Core.h"
+#include "MemAccess.h"
+#include "PluginManager.h"
+#include "VTableInterpose.h"
+
+#include "df/enabler.h"
+#include "df/global_objects.h"
+#include "df/graphic.h"
+#include "df/graphic_viewportst.h"
+#include "df/renderer_2d_base.h"
+#include "df/viewport_spatter_flag.h"
+#include "df/viewscreen_dungeonmodest.h"
+#include "df/viewscreen_dwarfmodest.h"
+
+#include "glide.h"
+
+using namespace DFHack;
+using smooth_scroll::tile_px;
+
+DFHACK_PLUGIN("smooth-scroll");
+DFHACK_PLUGIN_IS_ENABLED(is_enabled);
+
+REQUIRE_GLOBAL(enabler);
+REQUIRE_GLOBAL(gps);
+REQUIRE_GLOBAL(window_x);
+REQUIRE_GLOBAL(window_y);
+REQUIRE_GLOBAL(window_z);
+
+namespace {
+
+// If the map was not drawn for this long, the next camera move jumps (a new map, a
+// screen that hid the map).
+constexpr uint32_t stale_ms = 500;
+constexpr size_t slots = 1 + std::tuple_size<decltype(df::graphic::lower_viewport)>::value;
+
+// The per-tile arrays renderer_2d_base::update_viewport_tile reads.
+#define TILE_ARRAYS(X)                                                                         \
+    X(screentexpos) X(screentexpos_background) X(screentexpos_background_two)                  \
+    X(screentexpos_floor_flag) X(screentexpos_spatter_flag) X(screentexpos_spatter)            \
+    X(screentexpos_liquid_flag) X(screentexpos_ramp_flag) X(screentexpos_shadow_flag)          \
+    X(screentexpos_building_one) X(screentexpos_building_two) X(screentexpos_top_shadow)       \
+    X(screentexpos_item) X(screentexpos_vehicle) X(screentexpos_projectile)                    \
+    X(screentexpos_high_flow) X(screentexpos_vermin) X(screentexpos_signpost)                  \
+    X(screentexpos_left_creature) X(screentexpos_right_creature)                               \
+    X(screentexpos_upleft_creature) X(screentexpos_up_creature)                                \
+    X(screentexpos_upright_creature) X(screentexpos_designation) X(screentexpos_interface)
+
+// A copy of one viewport's arrays.
+struct ghost_viewport {
+    df::graphic_viewportst vp;
+    bool valid = false;
+#define DECLARE(name) std::vector<std::remove_pointer_t<decltype(df::graphic_viewportst::name)>> name;
+    TILE_ARRAYS(DECLARE)
+#undef DECLARE
+
+    void copy_from(const df::graphic_viewportst *src) {
+        const size_t n = size_t(src->dim_x) * size_t(src->dim_y);
+        vp.flag = src->flag;
+        vp.dim_x = src->dim_x;
+        vp.dim_y = src->dim_y;
+#define COPY(name) name.assign(src->name, src->name + n); vp.name = name.data();
+        TILE_ARRAYS(COPY)
+#undef COPY
+        valid = true;
+    }
+};
+
+// DF already keeps the array fill (simulation thread) and the draw (render thread) apart;
+// the mutex makes that certain for this state.
+std::mutex mtx;
+smooth_scroll::glide glide;
+std::array<ghost_viewport, slots> ghosts;
+bool have_fill = false;
+int32_t fill_x = 0, fill_y = 0, fill_z = 0; // camera corner of the arrays DF holds
+int32_t fill_zoom = 0, fill_dim_x = 0, fill_dim_y = 0;
+uint32_t fill_ms = 0;
+// The shift of the frame being drawn, worked out once so every viewport gets the same.
+int32_t frame_key = -1;
+std::pair<int32_t, int32_t> frame_shift;
+
+void drop_glide() {
+    glide.drop();
+    for (auto &g : ghosts)
+        g.valid = false;
+}
+
+int slot_of(const df::graphic_viewportst *vp) {
+    if (vp == gps->main_viewport)
+        return 0;
+    for (size_t i = 0; i + 1 < slots; ++i)
+        if (vp == gps->lower_viewport[i])
+            return int(i + 1);
+    return -1;
+}
+
+// Runs on the simulation thread just before a map screen refills the viewport arrays.
+void before_fill() {
+    auto *r = virtual_cast<df::renderer_2d_base>(enabler->renderer);
+    df::graphic_viewportst *main = gps->main_viewport;
+    if (!r || !main)
+        return;
+
+    std::lock_guard<std::mutex> lock(mtx);
+    const uint32_t now = Core::getInstance().p->getTickCount();
+    const int32_t x = *window_x, y = *window_y, z = *window_z;
+    const bool same_view = have_fill && z == fill_z && r->viewport_zoom_factor == fill_zoom &&
+                           main->dim_x == fill_dim_x && main->dim_y == fill_dim_y &&
+                           now - fill_ms < stale_ms;
+    if (!same_view) {
+        drop_glide();
+    } else if (x != fill_x || y != fill_y) {
+        if (!glide.step(x - fill_x, y - fill_y, main->dim_x, main->dim_y, now)) {
+            drop_glide();
+        } else {
+            ghosts[0].copy_from(main);
+            for (size_t i = 0; i + 1 < slots; ++i) {
+                const df::graphic_viewportst *lower = gps->lower_viewport[i];
+                if (lower && lower->flag.bits.active && lower->dim_x == main->dim_x &&
+                    lower->dim_y == main->dim_y)
+                    ghosts[i + 1].copy_from(lower);
+                else
+                    ghosts[i + 1].valid = false;
+            }
+        }
+    }
+    have_fill = true;
+    fill_x = x;
+    fill_y = y;
+    fill_z = z;
+    fill_zoom = r->viewport_zoom_factor;
+    fill_dim_x = main->dim_x;
+    fill_dim_y = main->dim_y;
+    fill_ms = now;
+}
+
+struct dwarfmode_hook : df::viewscreen_dwarfmodest {
+    typedef df::viewscreen_dwarfmodest interpose_base;
+    DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
+        if (is_enabled)
+            before_fill();
+        INTERPOSE_NEXT(render)(curtick);
+    }
+};
+IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, render);
+
+struct dungeonmode_hook : df::viewscreen_dungeonmodest {
+    typedef df::viewscreen_dungeonmodest interpose_base;
+    DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
+        if (is_enabled)
+            before_fill();
+        INTERPOSE_NEXT(render)(curtick);
+    }
+};
+IMPLEMENT_VMETHOD_INTERPOSE(dungeonmode_hook, render);
+
+struct renderer_hook : df::renderer_2d_base {
+    typedef df::renderer_2d_base interpose_base;
+
+    DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst * vp)) {
+        const int slot = is_enabled ? slot_of(vp) : -1;
+        if (slot < 0)
+            return INTERPOSE_NEXT(update_full_viewport)(vp);
+
+        std::lock_guard<std::mutex> lock(mtx);
+        if (frame_key != gps->refresh_buffer_val) {
+            frame_key = gps->refresh_buffer_val;
+            frame_shift = glide.shift_px(viewport_zoom_factor, Core::getInstance().p->getTickCount());
+        }
+        const auto [sx, sy] = frame_shift;
+        if (sx == 0 && sy == 0)
+            return INTERPOSE_NEXT(update_full_viewport)(vp);
+
+        const int32_t base_x = origin_x, base_y = origin_y;
+        origin_x = base_x + sx;
+        origin_y = base_y + sy;
+        INTERPOSE_NEXT(update_full_viewport)(vp);
+        ghost_viewport &g = ghosts[slot];
+        if (g.valid && g.vp.dim_x == vp->dim_x && g.vp.dim_y == vp->dim_y) {
+            const int32_t zoom = viewport_zoom_factor;
+            for (int32_t gx = 0; gx < g.vp.dim_x; ++gx)
+                for (int32_t gy = 0; gy < g.vp.dim_y; ++gy)
+                    if (auto px = glide.ghost_tile_px(zoom, vp->dim_x, vp->dim_y, sx, sy, gx, gy)) {
+                        // update_viewport_tile draws tile n at origin + tile_px(n).
+                        origin_x = base_x + px->first - tile_px(zoom, gx);
+                        origin_y = base_y + px->second - tile_px(zoom, gy);
+                        update_viewport_tile(&g.vp, gx, gy);
+                    }
+        }
+        origin_x = base_x;
+        origin_y = base_y;
+    }
+};
+IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_full_viewport);
+
+bool hooks_applied = false;
+
+void remove_hooks() {
+    INTERPOSE_HOOK(dwarfmode_hook, render).remove();
+    INTERPOSE_HOOK(dungeonmode_hook, render).remove();
+    INTERPOSE_HOOK(renderer_hook, update_full_viewport).remove();
+    hooks_applied = false;
+}
+
+} // namespace
+
+DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &) {
+    return CR_OK;
+}
+
+DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
+    if (is_enabled == enable)
+        return CR_OK;
+    if (enable && !hooks_applied) {
+        // The hooks stay in place while disabled and only pass through, so turning the
+        // plugin off never patches a vtable the render thread may be running.
+        if (!INTERPOSE_HOOK(dwarfmode_hook, render).apply() ||
+            !INTERPOSE_HOOK(dungeonmode_hook, render).apply() ||
+            !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply()) {
+            out.printerr("smooth-scroll: could not hook the map screens and the 2D renderer\n");
+            remove_hooks();
+            return CR_FAILURE;
+        }
+        hooks_applied = true;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        have_fill = false;
+        drop_glide();
+    }
+    is_enabled = enable;
+    return CR_OK;
+}
+
+DFhackCExport command_result plugin_shutdown(color_ostream &) {
+    is_enabled = false;
+    remove_hooks();
+    return CR_OK;
+}

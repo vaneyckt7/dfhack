@@ -55,6 +55,7 @@ Template for new versions:
 # Future
 
 ## New Tools
+- `smooth-scroll`: glide the map to its new place when the camera moves, instead of jumping there
 
 ## New Features
 
