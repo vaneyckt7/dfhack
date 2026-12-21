@@ -33,6 +33,7 @@ struct glide {
     bool vertical = false; // the axis of the glide and the ghosts
     float lag = 0;         // camera move still to show at step_ms, in tiles along the axis
     uint32_t step_ms = 0, glide_ms = 0;
+    uint32_t key_ms = 0; // when a camera key's move last went through
     size_t ghosts = 0;                     // kept copies, newest first
     std::array<int32_t, max_ghosts> off{}; // corner of DF's arrays minus ghost i's corner, in tiles
 
@@ -49,11 +50,16 @@ struct glide {
         return vertical ? std::make_pair(0, s) : std::make_pair(s, 0);
     }
 
-    // Whether a key's camera step at time now comes too soon after the last one. A held key
-    // repeats every repeat_ms; the repeat that waits is the one before the glide ends, so a held
-    // key moves the map at the glide's speed. Steps that jumped never wait.
-    bool too_soon(uint32_t now, uint32_t repeat_ms) const {
-        return ghosts > 0 && now - step_ms + repeat_ms < max_ms;
+    // A camera key moved the camera at time now; false means the move must be undone. A held
+    // key repeats every repeat_ms and the repeat let through is the one before the glide ends,
+    // so a held key moves the map at the glide's speed. Timed from the key, not the step's
+    // fill, so two repeats before one frame can't both pass and camera moves no key made (a
+    // followed unit) never hold a key back. After a step that jumped, keys never wait.
+    bool key_step(uint32_t now, uint32_t repeat_ms) {
+        if (ghosts > 0 && now - key_ms + repeat_ms < max_ms)
+            return false;
+        key_ms = now;
+        return true;
     }
 
     void drop() {
