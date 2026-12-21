@@ -5,7 +5,8 @@
 // it showed last as the _old twins of the ones it fills; when a fill follows a camera step,
 // this plugin copies the _old arrays (a ghost). While the glide lasts, the map is drawn
 // shifted by the part of the step still to go, and the strip that uncovers is drawn from
-// the ghosts by DF's own tile draw.
+// the ghosts by DF's own tile draw. The shifted origin is kept from the main viewport's draw
+// until DF draws the interface, so smooth-movement's creatures, drawn in between, glide too.
 
 #include <algorithm>
 #include <array>
@@ -94,10 +95,9 @@ int32_t fill_zoom = 0, fill_dim_x = 0, fill_dim_y = 0;
 uint32_t fill_ms = 0;
 const void *fill_buf = nullptr; // the main viewport's array that fill went into
 std::array<bool, slots> fill_drawn{}; // viewports DF drew at that fill
-// smooth-movement redraws moving creatures' tiles at the unshifted origin, over the
-// gliding map, so the map does not glide while it is enabled.
-Plugin *smooth_movement = nullptr;
-bool other_draws = false; // simulation thread only, so outside mtx
+// The origin as DF set it, while the shifted one is kept for update_all's draws over the map.
+bool origin_kept = false;
+int32_t kept_x = 0, kept_y = 0;
 // The shift of the frame being drawn, worked out once so every viewport gets the same.
 int32_t frame_key = -1;
 std::pair<int32_t, int32_t> frame_shift;
@@ -114,6 +114,15 @@ const df::graphic_viewportst *drawn_vp(size_t s) {
     const df::graphic_viewportst *main = gps->main_viewport, *vp = s ? gps->lower_viewport[s - 1] : main;
     return vp && (!s || (vp->flag.bits.active && vp->dim_x == main->dim_x &&
                          vp->dim_y == main->dim_y)) ? vp : nullptr;
+}
+
+// Call with mtx held.
+void restore_origin(df::renderer_2d_base *r) {
+    if (!origin_kept)
+        return;
+    r->origin_x = kept_x;
+    r->origin_y = kept_y;
+    origin_kept = false;
 }
 
 int slot_of(const df::graphic_viewportst *vp) {
@@ -138,8 +147,7 @@ void after_fill() {
     // The _old arrays hold the previous fill only if DF swapped once since then.
     const bool same_view = have_fill && z == fill_z && r->viewport_zoom_factor == fill_zoom &&
                            main->dim_x == fill_dim_x && main->dim_y == fill_dim_y &&
-                           main->screentexpos_old == fill_buf && now - fill_ms < stale_ms &&
-                           !other_draws;
+                           main->screentexpos_old == fill_buf && now - fill_ms < stale_ms;
     if (!same_view) {
         glide.drop();
     } else if ((x != fill_x || y != fill_y) &&
@@ -192,11 +200,14 @@ struct renderer_hook : df::renderer_2d_base {
     typedef df::renderer_2d_base interpose_base;
 
     DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst * vp)) {
+        std::unique_lock<std::mutex> lock(mtx);
+        restore_origin(this); // only if update_all did not run since the last map draw
         const int slot = is_enabled ? slot_of(vp) : -1;
-        if (slot < 0)
+        if (slot < 0) {
+            lock.unlock();
             return INTERPOSE_NEXT(update_full_viewport)(vp);
+        }
 
-        std::lock_guard<std::mutex> lock(mtx);
         if (frame_key != gps->refresh_buffer_val) {
             frame_key = gps->refresh_buffer_val;
             // DF applies a zoom or resize here, after the fill: until the next fill, draw as is.
@@ -228,11 +239,31 @@ struct renderer_hook : df::renderer_2d_base {
                         update_viewport_tile(&g.vp, gx, gy);
                     }
         }
-        origin_x = base_x;
-        origin_y = base_y;
+        origin_x = base_x + sx;
+        origin_y = base_y + sy;
+        // DF draws the main viewport after the lower ones, then the world map if shown.
+        const auto *map_port = gps->main_map_port;
+        if (slot == 0 && !(map_port && map_port->flag.bits.active)) {
+            origin_kept = true;
+            kept_x = base_x;
+            kept_y = base_y;
+        } else {
+            origin_x = base_x;
+            origin_y = base_y;
+        }
+    }
+
+    DEFINE_VMETHOD_INTERPOSE(void, update_all, ()) {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            restore_origin(this);
+        }
+        INTERPOSE_NEXT(update_all)();
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_full_viewport);
+// Below smooth-movement's hook (priority 0), so its draws still see the shifted origin.
+IMPLEMENT_VMETHOD_INTERPOSE_PRIO(renderer_hook, update_all, -100);
 
 bool hooks_applied = false;
 
@@ -240,21 +271,13 @@ void remove_hooks() {
     INTERPOSE_HOOK(dwarfmode_hook, render).remove();
     INTERPOSE_HOOK(dungeonmode_hook, render).remove();
     INTERPOSE_HOOK(renderer_hook, update_full_viewport).remove();
+    INTERPOSE_HOOK(renderer_hook, update_all).remove();
     hooks_applied = false;
 }
 
 } // namespace
 
 DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &) {
-    // A Plugin lives until DFHack exits, loaded or not.
-    smooth_movement = Core::getInstance().getPluginManager()->getPluginByName("smooth-movement");
-    return CR_OK;
-}
-
-DFhackCExport command_result plugin_onupdate(color_ostream &) {
-    // Read under the core, which an unload of smooth-movement also takes from 53.18-r1 on.
-    // No mtx: DF runs this while the render thread may be drawing with mtx held.
-    other_draws = smooth_movement && smooth_movement->is_enabled();
     return CR_OK;
 }
 
@@ -266,7 +289,8 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         // plugin off never patches a vtable the render thread may be running.
         if (!INTERPOSE_HOOK(dwarfmode_hook, render).apply() ||
             !INTERPOSE_HOOK(dungeonmode_hook, render).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply()) {
+            !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply() ||
+            !INTERPOSE_HOOK(renderer_hook, update_all).apply()) {
             out.printerr("smooth-scroll: could not hook the map screens and the 2D renderer\n");
             remove_hooks();
             return CR_FAILURE;
@@ -279,13 +303,15 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         glide.drop();
     }
     is_enabled = enable;
-    if (enable && smooth_movement && smooth_movement->is_enabled())
-        out.print("smooth-scroll: the map will not glide while smooth-movement is enabled\n");
     return CR_OK;
 }
 
 DFhackCExport command_result plugin_shutdown(color_ostream &) {
     is_enabled = false;
     remove_hooks();
+    // A frame between the map's draw and update_all would leave the shifted origin for good.
+    std::lock_guard<std::mutex> lock(mtx);
+    if (auto *r = virtual_cast<df::renderer_2d_base>(enabler->renderer))
+        restore_origin(r);
     return CR_OK;
 }

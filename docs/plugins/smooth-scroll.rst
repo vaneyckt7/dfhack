@@ -12,9 +12,8 @@ still moves in DF's own steps.
 
 The plugin requires graphics mode. Diagonal moves and moves that change the
 z-level or zoom still jump. During a glide, DFHack overlays and the mouse
-cursor follow the camera's real position, not the gliding map. The map does
-not glide while `smooth-movement` is enabled, since that plugin redraws moving
-creatures where the map would be without the glide.
+cursor follow the camera's real position, not the gliding map. Creatures that
+`smooth-movement` animates glide with the map.
 
 Usage
 -----
