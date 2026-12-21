@@ -10,9 +10,11 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -276,9 +278,27 @@ void remove_hooks() {
     hooks_applied = false;
 }
 
+command_result smooth_scroll_command(color_ostream &out, std::vector<std::string> &params) {
+    std::lock_guard<std::mutex> lock(mtx);
+    if (params.size() == 2 && params[0] == "time") {
+        const std::string &s = params[1];
+        uint32_t ms = 0;
+        const auto [end, err] = std::from_chars(s.data(), s.data() + s.size(), ms);
+        if (err != std::errc() || end != s.data() + s.size() || ms > 5000)
+            return CR_WRONG_USAGE;
+        glide.max_ms = ms;
+    } else if (!params.empty()) {
+        return CR_WRONG_USAGE;
+    }
+    out.print("smooth-scroll: a step glides for {} ms\n", glide.max_ms);
+    return CR_OK;
+}
+
 } // namespace
 
-DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &) {
+DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &commands) {
+    commands.emplace_back("smooth-scroll", "Glide the map when the camera moves instead of jumping.",
+                          smooth_scroll_command);
     return CR_OK;
 }
 
