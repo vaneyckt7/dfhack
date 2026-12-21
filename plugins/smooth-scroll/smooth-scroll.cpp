@@ -82,7 +82,7 @@ constexpr size_t slots = 1 + std::tuple_size<decltype(df::graphic::lower_viewpor
     X(screentexpos_upleft_creature) X(screentexpos_up_creature)                                \
     X(screentexpos_upright_creature) X(screentexpos_designation) X(screentexpos_interface)
 
-// A copy of one viewport's arrays.
+// A copy of one viewport's arrays, of the tiles that left them.
 struct ghost_viewport {
     df::graphic_viewportst vp;
     bool valid = false;
@@ -90,13 +90,18 @@ struct ghost_viewport {
     TILE_ARRAYS(DECLARE)
 #undef DECLARE
 
-    // Copies the arrays DF showed before its latest fill.
-    void copy_shown(const df::graphic_viewportst *src) {
+    // Copies from the arrays DF showed before its latest fill, which moved by (dx, dy).
+    void copy_shown(const df::graphic_viewportst *src, int32_t dx, int32_t dy) {
         const size_t n = size_t(src->dim_x) * size_t(src->dim_y);
         vp.flag = src->flag;
         vp.dim_x = src->dim_x;
         vp.dim_y = src->dim_y;
-#define COPY(name) name.assign(src->name##_old, src->name##_old + n); vp.name = name.data();
+#define COPY(name)                                                                             \
+    name.resize(n);                                                                            \
+    vp.name = name.data();                                                                     \
+    smooth_scroll::lost_tiles(dx, dy, src->dim_x, src->dim_y, [&](size_t first, size_t count) { \
+        std::copy_n(src->name##_old + first, count, vp.name + first);                          \
+    });
         TILE_ARRAYS(COPY)
 #undef COPY
         valid = true;
@@ -223,7 +228,7 @@ void after_fill() {
             const df::graphic_viewportst *vp = drawn_vp(s);
             // _old of a viewport DF did not draw last time holds some other view.
             if (vp && fill_drawn[s])
-                g[0].copy_shown(vp);
+                g[0].copy_shown(vp, dx, dy);
             else
                 g[0].valid = false;
         }
@@ -350,14 +355,13 @@ struct renderer_hook : df::renderer_2d_base {
             ghost_viewport &g = ghosts[slot][i];
             if (!g.valid || g.vp.dim_x != vp->dim_x || g.vp.dim_y != vp->dim_y)
                 continue;
-            for (int32_t gx = 0; gx < g.vp.dim_x; ++gx)
-                for (int32_t gy = 0; gy < g.vp.dim_y; ++gy)
-                    if (auto px = glide.ghost_tile_px(zoom, vp->dim_x, vp->dim_y, sx, sy, i, gx, gy)) {
-                        // update_viewport_tile draws tile n at origin + tile_px(n).
-                        origin_x = base_x + px->first - tile_px(zoom, gx);
-                        origin_y = base_y + px->second - tile_px(zoom, gy);
-                        update_viewport_tile(&g.vp, gx, gy);
-                    }
+            glide.each_ghost_tile(zoom, vp->dim_x, vp->dim_y, sx, sy, i,
+                                  [&](int32_t gx, int32_t gy, std::pair<int32_t, int32_t> px) {
+                // update_viewport_tile draws tile n at origin + tile_px(n).
+                origin_x = base_x + px.first - tile_px(zoom, gx);
+                origin_y = base_y + px.second - tile_px(zoom, gy);
+                update_viewport_tile(&g.vp, gx, gy);
+            });
         }
         origin_x = base_x + sx;
         origin_y = base_y + sy;

@@ -2,6 +2,8 @@
 #undef NDEBUG
 #endif
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -55,6 +57,35 @@ struct view {
             assert(g.keep(x - px, y - py, dim_x, dim_y));
     }
 };
+
+// Copies as the plugin makes them; 1 marks a tile a ghost holds.
+using copies = std::array<std::vector<uint8_t>, max_ghosts>;
+void copy_lost(copies &c, int32_t dx, int32_t dy) {
+    std::rotate(c.rbegin(), c.rbegin() + 1, c.rend());
+    c[0].assign(size_t(dim_x * dim_y), 0);
+    lost_tiles(dx, dy, dim_x, dim_y, [&](size_t first, size_t count) {
+        assert(count > 0 && first + count <= c[0].size());
+        std::fill_n(c[0].begin() + int(first), count, uint8_t(1));
+    });
+}
+
+// The walk along the edges finds the tiles a look at every tile does, and all were copied.
+void check_walk(const glide &g, const copies &c, int32_t zoom) {
+    const auto [sx, sy] = g.shift_px(zoom);
+    for (size_t i = 0; i < g.ghosts; ++i) {
+        std::vector<uint8_t> want(size_t(dim_x * dim_y), 0), got = want;
+        for (int32_t x = 0; x < dim_x; ++x)
+            for (int32_t y = 0; y < dim_y; ++y)
+                want[size_t(x * dim_y + y)] =
+                    g.ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, x, y).has_value();
+        g.each_ghost_tile(zoom, dim_x, dim_y, sx, sy, i, [&](int32_t x, int32_t y, auto px) {
+            assert(px == g.ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, x, y));
+            assert(c[i][size_t(x * dim_y + y)]);
+            ++got[size_t(x * dim_y + y)];
+        });
+        assert(want == got);
+    }
+}
 
 bool near(float a, float b) { return std::fabs(a - b) < 2e-3f; }
 
@@ -122,13 +153,18 @@ int main() {
             return (seed >> 8) % n;
         };
         view s;
+        copies c;
         int vx = 0, vy = 0;
         for (int i = 0; i < 20000; ++i) {
             if (rnd(10) == 0) {
                 vx = int(rnd(3)) - 1;
                 vy = int(rnd(3)) - 1;
             }
+            const int32_t px = s.x, py = s.y;
             s.frame(0.025f * float(vx), 0.025f * float(vy), 5 + rnd(35));
+            if (s.x != px || s.y != py)
+                copy_lost(c, s.x - px, s.y - py);
+            check_walk(s.g, c, 32 + int32_t(rnd(200)));
             const auto [sx, sy] = s.g.shift_px(32);
             assert(empty_px(s.g, 32) <= tile_px(32, 1) * (std::abs(sx) + std::abs(sy)));
         }
@@ -158,6 +194,30 @@ int main() {
         s.g.follow(3, 3, 5300);
         assert(s.g.shift_px(128) == std::make_pair(0, 0));
         assert(!s.g.keep(dim_x, 0, dim_x, dim_y) && s.g.ghosts == 0);
+    }
+
+    // The same for moves of any size no key made.
+    {
+        uint32_t seed = 1;
+        const auto rnd = [&](uint32_t n) {
+            seed = seed * 1103515245u + 12345u;
+            return int32_t((seed >> 8) % n);
+        };
+        glide g;
+        copies c;
+        for (uint32_t i = 0; i < 20000; ++i) {
+            const int32_t dx = rnd(2) ? rnd(2 * dim_x - 1) - dim_x + 1 : 0;
+            const int32_t dy = !dx || !rnd(4) ? rnd(2 * dim_y - 1) - dim_y + 1 : 0;
+            if (!dx && !dy)
+                continue;
+            assert(g.keep(dx, dy, dim_x, dim_y));
+            copy_lost(c, dx, dy);
+            g.follow(dx, dy, i * 100);
+            check_walk(g, c, 32 + rnd(200));
+            g.x.settle(uint32_t(rnd(100)));
+            g.y.settle(uint32_t(rnd(100)));
+            check_walk(g, c, 32 + rnd(200));
+        }
     }
 
     // Keys: each direction takes the key that went down last, until that key is up.
