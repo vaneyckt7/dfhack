@@ -17,6 +17,9 @@ The plugin requires graphics mode. Changes of z-level or zoom, moves of a whole
 screen or more, and diagonal moves that no held key made still jump. Creatures
 that `smooth-movement` animates move along with the map.
 
+While the map moves, it is drawn slightly behind the camera, so the tile picked with
+the mouse can be off. Click once the map has stopped.
+
 Usage
 -----
 
@@ -26,4 +29,5 @@ Usage
     smooth-scroll [speed <tiles>]
 
 ``smooth-scroll`` shows how fast a held key moves the map; ``speed`` sets it, from 1
-to 200 tiles per second. The default is 25.
+to 200 tiles per second. The default is 25. The speed is not saved; to keep it, add
+the command to your ``dfhack-config/init/dfhack.init`` file.
