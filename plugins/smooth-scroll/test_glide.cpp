@@ -220,6 +220,16 @@ int main() {
         }
     }
 
+    // The minimap is redrawn at the first move, now and then during a scroll, and once at its end.
+    {
+        minimap_redraw m;
+        int n = 0;
+        for (uint32_t now = 1000; now < 1960; now += 20)
+            n += m.frame(true, true, now);
+        assert(n == 5 && m.frame(false, false, 1960) && !m.frame(false, false, 2400));
+        assert(m.frame(true, true, 3000) && !m.frame(false, true, 3300));
+    }
+
     // Keys: each direction takes the key that went down last, until that key is up.
     {
         constexpr size_t w = 26, d = 7, v = 25, shift = 225;
