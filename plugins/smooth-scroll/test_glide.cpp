@@ -114,6 +114,19 @@ int main() {
         assert(drawn == 10 * 17);
     }
 
+    // A held key (a repeat every 150 ms) steps once per glide, at the last repeat before its end.
+    {
+        glide k{.max_ms = 1200};
+        assert(!k.too_soon(1000, 150)); // nothing glided yet
+        assert(k.step(10, 0, 25, 17, 1000));
+        assert(k.too_soon(1150, 150) && k.too_soon(2049, 150));
+        assert(!k.too_soon(2050, 150) && !k.too_soon(2200, 150));
+        k.drop(); // a jump: the next step goes at once
+        assert(!k.too_soon(1150, 150));
+        glide q{.max_ms = 100}; // a glide shorter than the repeat never holds a key back
+        assert(q.step(10, 0, 25, 17, 1000) && !q.too_soon(1001, 150));
+    }
+
     // Any run of steps, at any moment: no gap in the map.
     for (int32_t zoom : {64, 128, 192, 256})
     for (uint32_t max_ms : {150u, smooth_scroll::default_glide_ms, 3000u}) {

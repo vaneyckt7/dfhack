@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstdint>
 #include <mutex>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -28,6 +29,8 @@
 #include "df/graphic.h"
 #include "df/graphic_map_portst.h"
 #include "df/graphic_viewportst.h"
+#include "df/init.h"
+#include "df/interface_key.h"
 #include "df/renderer_2d_base.h"
 #include "df/viewport_spatter_flag.h"
 #include "df/viewscreen_dungeonmodest.h"
@@ -43,6 +46,7 @@ DFHACK_PLUGIN_IS_ENABLED(is_enabled);
 
 REQUIRE_GLOBAL(enabler);
 REQUIRE_GLOBAL(gps);
+REQUIRE_GLOBAL(init);
 REQUIRE_GLOBAL(window_x);
 REQUIRE_GLOBAL(window_y);
 REQUIRE_GLOBAL(window_z);
@@ -179,8 +183,31 @@ void after_fill() {
     fill_buf = main->screentexpos;
 }
 
+// The keys that move fort mode's camera along one axis (the keyboard cursor has its own).
+bool camera_key(const std::set<df::interface_key> &input) {
+    using namespace df::enums::interface_key;
+    for (auto k : {CURSOR_UP, CURSOR_DOWN, CURSOR_LEFT, CURSOR_RIGHT, CURSOR_UP_FAST,
+                   CURSOR_DOWN_FAST, CURSOR_LEFT_FAST, CURSOR_RIGHT_FAST})
+        if (input.count(k))
+            return true;
+    return false;
+}
+
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
+    // A key repeat would move the camera long before the glide ends: put the camera back.
+    DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
+        const bool cam = is_enabled && camera_key(*input);
+        const int32_t x = *window_x, y = *window_y;
+        INTERPOSE_NEXT(feed)(input);
+        if (!cam || (*window_x == x && *window_y == y))
+            return;
+        std::lock_guard<std::mutex> lock(mtx);
+        if (glide.too_soon(now_ms(), uint32_t(std::max(init->input.repeat_time, 0)))) {
+            *window_x = x;
+            *window_y = y;
+        }
+    }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
         INTERPOSE_NEXT(render)(curtick);
         if (is_enabled)
@@ -188,6 +215,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, render);
+IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, feed);
 
 struct dungeonmode_hook : df::viewscreen_dungeonmodest {
     typedef df::viewscreen_dungeonmodest interpose_base;
@@ -272,6 +300,7 @@ bool hooks_applied = false;
 
 void remove_hooks() {
     INTERPOSE_HOOK(dwarfmode_hook, render).remove();
+    INTERPOSE_HOOK(dwarfmode_hook, feed).remove();
     INTERPOSE_HOOK(dungeonmode_hook, render).remove();
     INTERPOSE_HOOK(renderer_hook, update_full_viewport).remove();
     INTERPOSE_HOOK(renderer_hook, update_all).remove();
@@ -309,6 +338,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         // The hooks stay in place while disabled and only pass through, so turning the
         // plugin off never patches a vtable the render thread may be running.
         if (!INTERPOSE_HOOK(dwarfmode_hook, render).apply() ||
+            !INTERPOSE_HOOK(dwarfmode_hook, feed).apply() ||
             !INTERPOSE_HOOK(dungeonmode_hook, render).apply() ||
             !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply() ||
             !INTERPOSE_HOOK(renderer_hook, update_all).apply()) {
