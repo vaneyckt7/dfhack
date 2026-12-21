@@ -39,33 +39,55 @@ enum direction { up, down, left, right };
 // Which physical key scrolls in each direction. DF only says that a camera key was pressed, so
 // the key is taken to be the one that went down last.
 struct held_keys {
+    // DF may handle a tap only after the key is up; it still counts for this many frames.
+    static constexpr int tap_frames = 4;
+    struct physical {
+        bool down = false;
+        uint32_t since = 0; // when it went down, 0 once it no longer counts
+        int up_frames = 0;
+    };
     struct key {
         size_t code = 0; // SDL scancode, 0 for none
         bool fast = false;
+        bool moved = false; // has moved the map for at least a frame
     };
+    std::array<physical, 512> board{};
     std::array<key, 4> keys{};
-    std::array<uint32_t, 512> since{}; // for each key that is down, when it went down
     uint32_t presses = 0;
 
-    // Takes SDL's key states. Call every frame, so that a release stops the map at once.
-    void update(const uint8_t *state) {
-        for (size_t i = 1; i < since.size(); ++i)
-            since[i] = !state[i] ? 0 : since[i] ? since[i] : ++presses;
-        for (auto &k : keys)
-            if (!since[k.code])
-                k = {};
+    // SDL saw a key go down (or repeat) or up.
+    void event(size_t code, bool down) {
+        if (code >= board.size())
+            return;
+        auto &p = board[code];
+        if (down && !p.down)
+            p.since = ++presses;
+        p.down = down;
+        p.up_frames = 0;
     }
 
-    // DF handled a camera key, right after update. False if no key is down that could be it (a
-    // script sent it, or it is already up again).
+    // Call before each frame's push: a key that is up stops, after at least one frame.
+    void frame() {
+        for (auto &p : board)
+            if (!p.down && p.since && ++p.up_frames > tap_frames)
+                p.since = 0;
+        for (auto &k : keys) {
+            if (k.moved && !board[k.code].down)
+                k = {};
+            k.moved = k.code != 0;
+        }
+    }
+
+    // DF moved the camera for a camera key. False if no key is down that could be it (a script
+    // sent it).
     bool press(direction dir, bool fast) {
         if (!keys[dir].code) {
             size_t last = 0;
-            for (size_t i = 1; i < since.size(); ++i) {
+            for (size_t i = 1; i < board.size(); ++i) {
                 const bool modifier = i >= 224 && i <= 231;
                 const bool taken = std::any_of(keys.begin(), keys.end(),
                                                [i](const key &k) { return k.code == i; });
-                if (!modifier && !taken && since[i] > since[last])
+                if (!modifier && !taken && board[i].since > board[last].since)
                     last = i;
             }
             keys[dir].code = last;

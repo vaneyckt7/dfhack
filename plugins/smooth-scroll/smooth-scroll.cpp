@@ -29,6 +29,8 @@
 #include "VTableInterpose.h"
 #include "modules/DFSDL.h"
 
+#include <SDL_events.h>
+
 #include "df/enabler.h"
 #include "df/gamest.h"
 #include "df/global_objects.h"
@@ -102,11 +104,10 @@ struct ghost_viewport {
 // the mutex makes that certain for this state.
 std::mutex mtx;
 smooth_scroll::glide glide;
+std::mutex key_mtx; // for held; apart from mtx so input never waits for a map draw
 smooth_scroll::held_keys held;
 float speed = smooth_scroll::default_speed; // tiles per second
 uint32_t frame_ms = 0; // when the map last moved on
-// SDL's live key states by scancode, or null if this SDL has no such call.
-const uint8_t *key_state = nullptr;
 std::array<std::array<ghost_viewport, smooth_scroll::max_ghosts>, slots> ghosts; // newest first
 bool have_fill = false;
 bool scrolled = false; // a held key moved the map for the fill under way
@@ -163,11 +164,14 @@ void before_fill() {
     const uint32_t now = now_ms();
     const uint32_t ms = std::min(now - frame_ms, smooth_scroll::max_frame_ms);
     frame_ms = now;
-    if (key_state)
-        held.update(key_state);
     const float v = speed / 1000;
-    const int push_x = held.push(smooth_scroll::left, smooth_scroll::right);
-    const int push_y = held.push(smooth_scroll::up, smooth_scroll::down);
+    int push_x, push_y;
+    {
+        std::lock_guard<std::mutex> keys(key_mtx);
+        held.frame();
+        push_x = held.push(smooth_scroll::left, smooth_scroll::right);
+        push_y = held.push(smooth_scroll::up, smooth_scroll::down);
+    }
     const df::graphic_viewportst *main = gps->main_viewport;
     scrolled = main && (push_x || push_y);
     if (!push_x)
@@ -253,27 +257,36 @@ constexpr camera_key camera_keys[] = {
     {df::interface_key::CURSOR_RIGHT_FAST, smooth_scroll::right, true},
 };
 
+// Called by SDL on the main thread for every event. DF's own key queue does not say which
+// physical key it came from or when that key is let go.
+int SDLCALL on_sdl_event(void *, SDL_Event *ev) {
+    if (ev->type == SDL_KEYDOWN || ev->type == SDL_KEYUP) {
+        std::lock_guard<std::mutex> lock(key_mtx);
+        held.event(size_t(ev->key.keysym.scancode), ev->type == SDL_KEYDOWN);
+    }
+    return 0;
+}
+
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
-    // Undoes DF's own move for a held camera key; before_fill moves the map instead. No mtx, so
-    // DF's input never waits for a map draw: held is only used on this thread, or by commands,
-    // which run while this thread waits in Core::Update.
-    // shortcut: a tap that is over before DF handles it (within a frame) looks like a script's
-    // key and glides DF's whole ten tiles; an SDL event watch could tell them apart.
+    // Undoes DF's own move for a held camera key; before_fill moves the map instead. When DF
+    // ignores the key (a menu took it), the map stops too.
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
         const std::set<df::interface_key> keys = *input;
         const int32_t x = *window_x, y = *window_y;
         INTERPOSE_NEXT(feed)(input);
-        if (!is_enabled || !key_state || (*window_x == x && *window_y == y))
+        if (!is_enabled)
             return;
+        const bool moved_x = *window_x != x, moved_y = *window_y != y;
+        std::lock_guard<std::mutex> lock(key_mtx);
         for (const auto &k : camera_keys) {
             if (!keys.count(k.key))
                 continue;
-            held.update(key_state);
-            if (held.press(k.dir, k.fast)) {
-                *window_x = x;
-                *window_y = y;
-            }
+            const bool along_x = k.dir == smooth_scroll::left || k.dir == smooth_scroll::right;
+            if (!(along_x ? moved_x : moved_y))
+                held.keys[k.dir] = {};
+            else if (held.press(k.dir, k.fast))
+                (along_x ? *window_x : *window_y) = along_x ? x : y;
         }
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
@@ -364,6 +377,11 @@ IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_full_viewport);
 // Below smooth-movement's hook (priority 0), so its draws still see the shifted origin.
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(renderer_hook, update_all, -100);
 
+using watch_call = void (*)(SDL_EventFilter, void *);
+watch_call sdl_watch_call(const char *name) {
+    return reinterpret_cast<watch_call>(LookupPlugin(DFSDL::obtain_library_handle(), name));
+}
+
 bool hooks_applied = false;
 
 void remove_hooks() {
@@ -394,9 +412,9 @@ command_result smooth_scroll_command(color_ostream &out, std::vector<std::string
 } // namespace
 
 DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &commands) {
-    if (auto get = reinterpret_cast<const uint8_t *(*)(int *)>(
-            LookupPlugin(DFSDL::obtain_library_handle(), "SDL_GetKeyboardState")))
-        key_state = get(nullptr);
+    // Without the watch no key counts as held, and every camera move just glides.
+    if (auto add = sdl_watch_call("SDL_AddEventWatch"))
+        add(on_sdl_event, nullptr);
     commands.emplace_back("smooth-scroll", "Scroll the map smoothly instead of jumping.",
                           smooth_scroll_command);
     return CR_OK;
@@ -422,7 +440,8 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
     {
         std::lock_guard<std::mutex> lock(mtx);
         have_fill = false;
-        held = {};
+        std::lock_guard<std::mutex> keys(key_mtx);
+        held.keys = {};
         glide.drop();
     }
     is_enabled = enable;
@@ -431,6 +450,8 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
 
 DFhackCExport command_result plugin_shutdown(color_ostream &) {
     is_enabled = false;
+    if (auto del = sdl_watch_call("SDL_DelEventWatch"))
+        del(on_sdl_event, nullptr);
     remove_hooks();
     // A frame between the map's draw and update_all would leave the shifted origin for good.
     std::lock_guard<std::mutex> lock(mtx);
