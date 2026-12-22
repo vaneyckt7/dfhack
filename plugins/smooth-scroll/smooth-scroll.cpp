@@ -123,7 +123,7 @@ struct border_viewport {
     }
 
     // Copies the tiles that left the view from the arrays DF showed before its latest fill. If DF
-    // did not draw this viewport then (src is null), there was nothing to see in it.
+    // did not draw this viewport then, or does not now (src is null), they are left empty.
     void copy_shown(const df::graphic_viewportst *src,
                     const std::vector<smooth_scroll::border_tiles::run> &runs) {
         if (src)
@@ -226,8 +226,12 @@ void before_fill() {
     const uint32_t ms = std::min(now - frame_ms, smooth_scroll::max_frame_ms);
     frame_ms = now;
     const float v = speed / 1000;
-    int push_x, push_y;
-    {
+    const int32_t x = *window_x, y = *window_y;
+    int push_x = 0, push_y = 0;
+    if (!fill.on_level(*window_z) || x != fill.x || y != fill.y) {
+        // Something else moved the camera: show that place first. The keys wait a frame.
+        map.jump_to_camera();
+    } else {
         std::lock_guard<std::mutex> keys(key_mtx);
         held.next_frame();
         push_x = held.speed_factor(smooth_scroll::left, smooth_scroll::right);
@@ -239,12 +243,6 @@ void before_fill() {
         map.lag_x.catch_up(ms);
     if (!push_y)
         map.lag_y.catch_up(ms);
-    const int32_t x = *window_x, y = *window_y;
-    if (scrolled && (!fill.on_level(*window_z) || x != fill.x || y != fill.y)) {
-        // Something else moved the camera: show that place first, and scroll on from there.
-        map.jump_to_camera();
-        scrolled = false;
-    }
     // DF's own limits for the camera: half a view past the edge of the map.
     if (scrolled && push_x)
         *window_x = map.lag_x.scroll(*window_x, v * float(push_x), ms, -(main->dim_x / 2),
