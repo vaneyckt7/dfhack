@@ -25,8 +25,6 @@ constexpr uint32_t max_frame_ms = 100;
 // Copies kept of arrays DF filled before the camera's latest moves. A diagonal scroll needs two,
 // as its moves along x and y take turns and each uncovers another edge; turning back in the
 // middle of it needs one more.
-// shortcut: on a diagonal, part of the tile in two opposite corners stays empty. DF never filled
-// those tiles, so more copies do not help; filling them needs another source than its arrays.
 constexpr size_t max_ghosts = 3;
 
 // Left edge of tile n, in pixels from the viewport origin, as DF's update_viewport_tile
@@ -216,8 +214,8 @@ struct glide {
     void follow(int32_t dx, int32_t dy, uint32_t now) {
         const uint32_t ms = std::clamp(now - jump_ms, 1u, step_ms);
         jump_ms = now;
-        // shortcut: a diagonal move jumps, since the corners it uncovers were never filled
-        // and no copy holds them.
+        // shortcut: a diagonal move jumps, since DF never filled the corners it uncovers. They
+        // are as large as the move, too large to pass off a tile beside them as theirs.
         if (dx && dy) {
             x.lag = y.lag = 0;
             return;
@@ -238,45 +236,34 @@ struct glide {
             go(y, x, dy, off_y, off_x);
     }
 
-    // Where tile (gx, gy) of ghost i goes on screen, in pixels from the unshifted origin, for
-    // a map drawn shifted by (sx, sy) pixels over arrays of dim_x by dim_y tiles. Empty when
-    // DF's arrays or a newer ghost hold that map tile, or it is off the viewport.
-    std::optional<std::pair<int32_t, int32_t>> ghost_tile_px(int32_t zoom, int32_t dim_x,
-                                                             int32_t dim_y, int32_t sx, int32_t sy,
-                                                             size_t i, int32_t gx, int32_t gy) const {
-        const auto held = [&](int32_t tx, int32_t ty) {
-            return tx >= 0 && tx < dim_x && ty >= 0 && ty < dim_y;
-        };
-        const int32_t nx = gx - off_x[i], ny = gy - off_y[i]; // the same map tile in DF's arrays
-        if (held(nx, ny))
-            return std::nullopt;
-        for (size_t j = 0; j < i; ++j)
-            if (held(nx + off_x[j], ny + off_y[j]))
-                return std::nullopt;
-        const int32_t px = sx + tile_px(zoom, nx), py = sy + tile_px(zoom, ny);
-        if (px + tile_px(zoom, 1) <= 0 || px >= tile_px(zoom, dim_x) ||
-            py + tile_px(zoom, 1) <= 0 || py >= tile_px(zoom, dim_y))
-            return std::nullopt;
-        return std::make_pair(px, py);
-    }
-
-    // Calls draw(gx, gy, px) for every tile of ghost i that ghost_tile_px puts on screen, looking
-    // only along the edges the shift uncovers.
+    // Calls draw(i, tx, ty, px, py) for every tile on screen that DF's arrays do not hold, for a
+    // map drawn shifted by (sx, sy) pixels over arrays of dim_x by dim_y tiles: tile (tx, ty) of
+    // ghost i goes at (px, py), in pixels from the unshifted origin. A diagonal scroll uncovers
+    // part of two corner tiles that DF never filled: there i is `ghosts`, for DF's own arrays,
+    // and the tile the nearest one they hold.
     template <class Draw>
-    void each_ghost_tile(int32_t zoom, int32_t dim_x, int32_t dim_y, int32_t sx, int32_t sy,
-                         size_t i, Draw draw) const {
+    void each_uncovered_tile(int32_t zoom, int32_t dim_x, int32_t dim_y, int32_t sx, int32_t sy,
+                             Draw draw) const {
+        const auto held = [&](int32_t x, int32_t y) {
+            return x >= 0 && x < dim_x && y >= 0 && y < dim_y;
+        };
         const int32_t tile = std::max(tile_px(zoom, 1), 1);
         const int32_t reach_x = std::abs(sx) / tile + 1, reach_y = std::abs(sy) / tile + 1;
-        const int32_t x_end = std::min(dim_x - off_x[i], dim_x + reach_x);
-        const int32_t y_end = std::min(dim_y - off_y[i], dim_y + reach_y);
-        for (int32_t x = std::max(-off_x[i], -reach_x); x < x_end; ++x)
-            for (int32_t y = std::max(-off_y[i], -reach_y); y < y_end; ++y) {
-                if (x >= 0 && x < dim_x && y >= 0 && y < dim_y)
+        for (int32_t x = -reach_x; x < dim_x + reach_x; ++x)
+            for (int32_t y = -reach_y; y < dim_y + reach_y; ++y) {
+                if (held(x, y))
                     y = dim_y; // over the tiles DF's arrays hold
-                const int32_t gx = x + off_x[i], gy = y + off_y[i];
-                if (y < y_end)
-                    if (const auto px = ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, gx, gy))
-                        draw(gx, gy, *px);
+                const int32_t px = sx + tile_px(zoom, x), py = sy + tile_px(zoom, y);
+                if (px + tile <= 0 || px >= tile_px(zoom, dim_x) || py + tile <= 0 ||
+                    py >= tile_px(zoom, dim_y))
+                    continue;
+                size_t i = 0;
+                while (i < ghosts && !held(x + off_x[i], y + off_y[i]))
+                    ++i;
+                if (i < ghosts)
+                    draw(i, x + off_x[i], y + off_y[i], px, py);
+                else
+                    draw(i, std::clamp(x, 0, dim_x - 1), std::clamp(y, 0, dim_y - 1), px, py);
             }
     }
 };

@@ -17,30 +17,63 @@ namespace {
 
 constexpr int32_t dim_x = 25, dim_y = 17;
 
-// Counts the pixels nothing is drawn on, and checks that none is drawn twice and nothing is
-// drawn outside the viewport. A diagonal scroll may leave part of two corner tiles.
-int empty_px(const glide &g, int32_t zoom) {
+// Copies as the plugin makes them; 1 marks a tile a ghost holds.
+using copies = std::array<std::vector<uint8_t>, max_ghosts>;
+void copy_lost(copies &c, int32_t dx, int32_t dy) {
+    std::rotate(c.rbegin(), c.rbegin() + 1, c.rend());
+    c[0].assign(size_t(dim_x * dim_y), 0);
+    lost_tiles(dx, dy, dim_x, dim_y, [&](size_t first, size_t count) {
+        assert(count > 0 && first + count <= c[0].size());
+        std::fill_n(c[0].begin() + int(first), count, uint8_t(1));
+    });
+}
+
+// Checks that the map covers the viewport: every pixel drawn once, each uncovered tile from the
+// newest ghost that holds it and has it copied, and a stand-in only for the corners of a diagonal.
+void check_cover(const glide &g, int32_t zoom, const copies *c = nullptr) {
     const auto [sx, sy] = g.shift_px(zoom);
     const int32_t t = tile_px(zoom, 1), w = tile_px(zoom, dim_x), h = tile_px(zoom, dim_y);
     std::vector<uint8_t> drawn(size_t(w * h), 0);
     const auto mark = [&](int32_t px, int32_t py) {
+        assert(px > -t && px < w && py > -t && py < h);
         for (int32_t y = std::max(py, 0); y < std::min(py + t, h); ++y)
             for (int32_t x = std::max(px, 0); x < std::min(px + t, w); ++x)
                 assert(!drawn[size_t(y * w + x)]++);
     };
+    const auto held = [](int32_t x, int32_t y) {
+        return x >= 0 && x < dim_x && y >= 0 && y < dim_y;
+    };
     for (int32_t x = 0; x < dim_x; ++x)
         for (int32_t y = 0; y < dim_y; ++y) {
-            mark(sx + tile_px(zoom, x), sy + tile_px(zoom, y));
-            for (size_t i = 0; i < g.ghosts; ++i)
-                if (const auto px = g.ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, x, y)) {
-                    assert(px->first > -t && px->first < w && px->second > -t && px->second < h);
-                    mark(px->first, px->second);
-                }
+            const int32_t px = sx + tile_px(zoom, x), py = sy + tile_px(zoom, y);
+            if (px > -t && px < w && py > -t && py < h)
+                mark(px, py);
         }
-    int empty = 0;
+    g.each_uncovered_tile(zoom, dim_x, dim_y, sx, sy,
+                          [&, sx = sx, sy = sy](size_t i, int32_t tx, int32_t ty, int32_t px,
+                                                int32_t py) {
+        mark(px, py);
+        assert(held(tx, ty));
+        // The same map tile in DF's arrays. Zooms here are multiples of 4, so tiles are even.
+        const int32_t x = (px - sx) / t, y = (py - sy) / t;
+        for (size_t j = 0; j < std::min(i, g.ghosts); ++j)
+            assert(!held(x + g.off_x[j], y + g.off_y[j]));
+        if (i < g.ghosts) {
+            assert(tx == x + g.off_x[i] && ty == y + g.off_y[i]);
+            assert(!c || (*c)[i][size_t(tx * dim_y + ty)]);
+        } else {
+            // Only near a corner: no further in than the copies are off on that axis.
+            int32_t far_x = 0, far_y = 0;
+            for (size_t j = 0; j < g.ghosts; ++j) {
+                far_x = std::max(far_x, std::abs(g.off_x[j]));
+                far_y = std::max(far_y, std::abs(g.off_y[j]));
+            }
+            assert(std::min(x, dim_x - 1 - x) < far_x && std::min(y, dim_y - 1 - y) < far_y);
+            assert(tx == std::clamp(x, 0, dim_x - 1) && ty == std::clamp(y, 0, dim_y - 1));
+        }
+    });
     for (const auto d : drawn)
-        empty += !d;
-    return empty;
+        assert(d);
 }
 
 // The camera and the map as the plugin moves them, one call per frame.
@@ -57,35 +90,6 @@ struct view {
             assert(g.keep(x - px, y - py, dim_x, dim_y));
     }
 };
-
-// Copies as the plugin makes them; 1 marks a tile a ghost holds.
-using copies = std::array<std::vector<uint8_t>, max_ghosts>;
-void copy_lost(copies &c, int32_t dx, int32_t dy) {
-    std::rotate(c.rbegin(), c.rbegin() + 1, c.rend());
-    c[0].assign(size_t(dim_x * dim_y), 0);
-    lost_tiles(dx, dy, dim_x, dim_y, [&](size_t first, size_t count) {
-        assert(count > 0 && first + count <= c[0].size());
-        std::fill_n(c[0].begin() + int(first), count, uint8_t(1));
-    });
-}
-
-// The walk along the edges finds the tiles a look at every tile does, and all were copied.
-void check_walk(const glide &g, const copies &c, int32_t zoom) {
-    const auto [sx, sy] = g.shift_px(zoom);
-    for (size_t i = 0; i < g.ghosts; ++i) {
-        std::vector<uint8_t> want(size_t(dim_x * dim_y), 0), got = want;
-        for (int32_t x = 0; x < dim_x; ++x)
-            for (int32_t y = 0; y < dim_y; ++y)
-                want[size_t(x * dim_y + y)] =
-                    g.ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, x, y).has_value();
-        g.each_ghost_tile(zoom, dim_x, dim_y, sx, sy, i, [&](int32_t x, int32_t y, auto px) {
-            assert(px == g.ghost_tile_px(zoom, dim_x, dim_y, sx, sy, i, x, y));
-            assert(c[i][size_t(x * dim_y + y)]);
-            ++got[size_t(x * dim_y + y)];
-        });
-        assert(want == got);
-    }
-}
 
 bool near(float a, float b) { return std::fabs(a - b) < 2e-3f; }
 
@@ -106,7 +110,7 @@ int main() {
                     s.frame(v, 0, ms);
                     assert(near(s.map_x(), 100 + v * float(ms) * float(i)));
                     assert(s.g.x.lag * (v > 0 ? 1 : -1) > -2e-3f && std::fabs(s.g.x.lag) < 1);
-                    assert(empty_px(s.g, 32) == 0);
+                    check_cover(s.g, 32);
                 }
                 const int32_t end = s.x;
                 const float from = s.map_x();
@@ -125,7 +129,7 @@ int main() {
         s.frame(0.025f, 0, 8); // 2.7 tiles
         s.frame(-0.025f, 0, 8);
         assert(near(s.map_x(), 102.5f) && s.x == 102 && near(s.g.x.lag, -0.5f));
-        assert(empty_px(s.g, 128) == 0);
+        check_cover(s.g, 128);
     }
 
     // The camera stops at DF's limit, and a camera already beyond it is not pulled back.
@@ -145,7 +149,7 @@ int main() {
         assert(s.x == -20 && s.g.x.lag == 0);
     }
 
-    // Any keys at any time, straight or diagonal: at most part of the corner tiles stays empty.
+    // Any keys at any time, straight or diagonal, leave no gap.
     {
         uint32_t seed = 12345;
         const auto rnd = [&](uint32_t n) {
@@ -164,9 +168,7 @@ int main() {
             s.frame(0.025f * float(vx), 0.025f * float(vy), 5 + rnd(35));
             if (s.x != px || s.y != py)
                 copy_lost(c, s.x - px, s.y - py);
-            check_walk(s.g, c, 32 + int32_t(rnd(200)));
-            const auto [sx, sy] = s.g.shift_px(32);
-            assert(empty_px(s.g, 32) <= tile_px(32, 1) * (std::abs(sx) + std::abs(sy)));
+            check_cover(s.g, 16 + 4 * int32_t(rnd(5)), &c);
         }
     }
 
@@ -176,20 +178,23 @@ int main() {
         assert(s.g.keep(10, 0, dim_x, dim_y));
         s.g.follow(10, 0, 5000);
         assert(s.g.x.lag == 10 && s.g.shift_px(192) == std::make_pair(480, 0));
-        assert(empty_px(s.g, 128) == 0);
+        check_cover(s.g, 128);
         s.g.x.settle(100);
         assert(near(s.g.x.lag, 7.5f));
         assert(s.g.keep(10, 0, dim_x, dim_y));
         s.g.follow(10, 0, 5100);
-        assert(near(s.g.x.lag, 17.5f) && near(s.g.x.rate, 0.175f) && empty_px(s.g, 128) == 0);
+        assert(near(s.g.x.lag, 17.5f) && near(s.g.x.rate, 0.175f));
+        check_cover(s.g, 128);
         assert(s.g.keep(10, 0, dim_x, dim_y));
         s.g.follow(10, 0, 5101);
         assert(near(s.g.x.lag, 27.5f) && s.g.keep(10, 0, dim_x, dim_y));
         s.g.follow(10, 0, 5102); // no further back than the copies reach
-        assert(s.g.x.lag == 30 && empty_px(s.g, 128) == 0);
+        assert(s.g.x.lag == 30);
+        check_cover(s.g, 128);
         assert(s.g.keep(0, -5, dim_x, dim_y));
         s.g.follow(0, -5, 5200); // the other axis lands at once
-        assert(s.g.x.lag == 0 && s.g.y.lag == -5 && empty_px(s.g, 128) == 0);
+        assert(s.g.x.lag == 0 && s.g.y.lag == -5);
+        check_cover(s.g, 128);
         assert(s.g.keep(3, 3, dim_x, dim_y));
         s.g.follow(3, 3, 5300);
         assert(s.g.shift_px(128) == std::make_pair(0, 0));
@@ -213,10 +218,10 @@ int main() {
             assert(g.keep(dx, dy, dim_x, dim_y));
             copy_lost(c, dx, dy);
             g.follow(dx, dy, i * 100);
-            check_walk(g, c, 32 + rnd(200));
+            check_cover(g, 16 + 4 * rnd(5), &c);
             g.x.settle(uint32_t(rnd(100)));
             g.y.settle(uint32_t(rnd(100)));
-            check_walk(g, c, 32 + rnd(200));
+            check_cover(g, 16 + 4 * rnd(5), &c);
         }
     }
 

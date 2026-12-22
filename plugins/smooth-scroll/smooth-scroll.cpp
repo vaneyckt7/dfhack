@@ -247,6 +247,38 @@ void after_fill() {
     fill_buf = main->screentexpos;
 }
 
+// DF takes the mouse to be over the tile at its place in the arrays. While the map is drawn
+// shifted, that is not the tile the player sees there, so DF gets the mouse shifted back.
+class mouse_on_map {
+    int32_t x = gps->precise_mouse_x, y = gps->precise_mouse_y;
+    int32_t to_x = x, to_y = y;
+
+public:
+    mouse_on_map() {
+        const auto *main = gps->main_viewport;
+        if (!is_enabled || x < 0 || y < 0 || !main)
+            return;
+        std::lock_guard<std::mutex> lock(mtx);
+        const int32_t zoom = gps->viewport_zoom_factor;
+        const auto [sx, sy] = zoom == fill_zoom ? glide.shift_px(zoom) : std::make_pair(0, 0);
+        // Kept over the arrays: a negative place means no mouse.
+        if (sx)
+            to_x = std::clamp(x - sx, 0, std::max(tile_px(zoom, main->dim_x) - 1, x));
+        if (sy)
+            to_y = std::clamp(y - sy, 0, std::max(tile_px(zoom, main->dim_y) - 1, y));
+        gps->precise_mouse_x = to_x;
+        gps->precise_mouse_y = to_y;
+    }
+    ~mouse_on_map() {
+        if (gps->precise_mouse_x == to_x && gps->precise_mouse_y == to_y) {
+            gps->precise_mouse_x = x;
+            gps->precise_mouse_y = y;
+        }
+    }
+    mouse_on_map(const mouse_on_map &) = delete;
+    mouse_on_map &operator=(const mouse_on_map &) = delete;
+};
+
 // The keys that move fort mode's camera along one axis (the keyboard cursor has its own).
 struct camera_key {
     df::interface_key key;
@@ -286,7 +318,10 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         const std::set<df::interface_key> keys = *input;
         const int32_t x = *window_x, y = *window_y;
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
-        INTERPOSE_NEXT(feed)(input);
+        {
+            mouse_on_map mouse;
+            INTERPOSE_NEXT(feed)(input);
+        }
         if (!is_enabled)
             return;
         const int32_t dx = *window_x - x, dy = *window_y - y;
@@ -310,7 +345,10 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
         if (is_enabled)
             before_fill();
-        INTERPOSE_NEXT(render)(curtick);
+        {
+            mouse_on_map mouse;
+            INTERPOSE_NEXT(render)(curtick);
+        }
         if (is_enabled)
             after_fill();
     }
@@ -320,14 +358,22 @@ IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, feed);
 
 struct dungeonmode_hook : df::viewscreen_dungeonmodest {
     typedef df::viewscreen_dungeonmodest interpose_base;
+    DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
+        mouse_on_map mouse;
+        INTERPOSE_NEXT(feed)(input);
+    }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
         if (is_enabled)
             before_fill();
-        INTERPOSE_NEXT(render)(curtick);
+        {
+            mouse_on_map mouse;
+            INTERPOSE_NEXT(render)(curtick);
+        }
         if (is_enabled)
             after_fill();
     }
 };
+IMPLEMENT_VMETHOD_INTERPOSE(dungeonmode_hook, feed);
 IMPLEMENT_VMETHOD_INTERPOSE(dungeonmode_hook, render);
 
 struct renderer_hook : df::renderer_2d_base {
@@ -356,18 +402,16 @@ struct renderer_hook : df::renderer_2d_base {
         origin_y = base_y + sy;
         INTERPOSE_NEXT(update_full_viewport)(vp);
         const int32_t zoom = viewport_zoom_factor;
-        for (size_t i = 0; i < glide.ghosts; ++i) {
-            ghost_viewport &g = ghosts[slot][i];
-            if (!g.valid || g.vp.dim_x != vp->dim_x || g.vp.dim_y != vp->dim_y)
-                continue;
-            glide.each_ghost_tile(zoom, vp->dim_x, vp->dim_y, sx, sy, i,
-                                  [&](int32_t gx, int32_t gy, std::pair<int32_t, int32_t> px) {
-                // update_viewport_tile draws tile n at origin + tile_px(n).
-                origin_x = base_x + px.first - tile_px(zoom, gx);
-                origin_y = base_y + px.second - tile_px(zoom, gy);
-                update_viewport_tile(&g.vp, gx, gy);
-            });
-        }
+        glide.each_uncovered_tile(zoom, vp->dim_x, vp->dim_y, sx, sy,
+                                  [&](size_t i, int32_t tx, int32_t ty, int32_t px, int32_t py) {
+            ghost_viewport *g = i < glide.ghosts ? &ghosts[slot][i] : nullptr;
+            if (g && (!g->valid || g->vp.dim_x != vp->dim_x || g->vp.dim_y != vp->dim_y))
+                return;
+            // update_viewport_tile draws tile n at origin + tile_px(n).
+            origin_x = base_x + px - tile_px(zoom, tx);
+            origin_y = base_y + py - tile_px(zoom, ty);
+            update_viewport_tile(g ? &g->vp : vp, tx, ty);
+        });
         origin_x = base_x + sx;
         origin_y = base_y + sy;
         // DF draws the main viewport after the lower ones, then the world map if shown.
@@ -405,6 +449,7 @@ bool hooks_applied = false;
 void remove_hooks() {
     INTERPOSE_HOOK(dwarfmode_hook, render).remove();
     INTERPOSE_HOOK(dwarfmode_hook, feed).remove();
+    INTERPOSE_HOOK(dungeonmode_hook, feed).remove();
     INTERPOSE_HOOK(dungeonmode_hook, render).remove();
     INTERPOSE_HOOK(renderer_hook, update_full_viewport).remove();
     INTERPOSE_HOOK(renderer_hook, update_all).remove();
@@ -446,6 +491,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         // plugin off never patches a vtable the render thread may be running.
         if (!INTERPOSE_HOOK(dwarfmode_hook, render).apply() ||
             !INTERPOSE_HOOK(dwarfmode_hook, feed).apply() ||
+            !INTERPOSE_HOOK(dungeonmode_hook, feed).apply() ||
             !INTERPOSE_HOOK(dungeonmode_hook, render).apply() ||
             !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply() ||
             !INTERPOSE_HOOK(renderer_hook, update_all).apply()) {
