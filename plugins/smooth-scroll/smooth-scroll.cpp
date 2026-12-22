@@ -256,6 +256,111 @@ void before_fill() {
     }
 }
 
+// TEST: has DF fill the corner tiles of a diagonal scroll that were never in view.
+// 0 = off, 1 = when a scroll needs them, 2 = two extra fills in every frame (stress).
+int corner_mode = 0;
+uint32_t corner_calls = 0;
+int64_t corner_us = 0;
+
+struct saved_viewport {
+    df::graphic_viewportst *vp = nullptr;
+    int32_t dim_x = 0, dim_y = 0;
+    decltype(df::graphic_viewportst::flag) flag;
+#define SAVED(name) std::array<std::remove_pointer_t<decltype(df::graphic_viewportst::name)>, 9> name;
+    TILE_ARRAYS(SAVED)
+#undef SAVED
+};
+
+// Fills 3x3 tiles around map tile (x, y) with render(), and puts the middle one in the border.
+template <class Render> void fill_corner(int32_t x, int32_t y, Render render) {
+    static std::array<saved_viewport, slots> saved;
+    const auto start = std::chrono::steady_clock::now();
+    const int32_t camera_x = *window_x, camera_y = *window_y;
+    const auto update = game->minimap.update;
+    const auto mustmake = game->minimap.mustmake;
+    std::array<bool, slots> drawn{};
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        for (size_t s = 0; s < slots; ++s)
+            drawn[s] = drawn_vp(s) != nullptr;
+        for (size_t s = 0; s < slots; ++s) {
+            auto &o = saved[s];
+            o.vp = s ? gps->lower_viewport[s - 1] : gps->main_viewport;
+            if (!o.vp || o.vp->dim_x < 3 || o.vp->dim_y < 3 || !o.vp->screentexpos) {
+                o.vp = nullptr;
+                continue;
+            }
+            o.dim_x = o.vp->dim_x;
+            o.dim_y = o.vp->dim_y;
+            o.flag = o.vp->flag;
+#define SAVE(name)                                                                             \
+    std::copy_n(o.vp->name, 9, o.name.data());                                                 \
+    std::fill_n(o.vp->name, 9, 0);
+            TILE_ARRAYS(SAVE)
+#undef SAVE
+            o.vp->dim_x = o.vp->dim_y = 3;
+        }
+        game->minimap.update = 0;
+        game->minimap.mustmake = 0;
+        *window_x = x - 1;
+        *window_y = y - 1;
+    }
+    render();
+    std::lock_guard<std::mutex> lock(mtx);
+    *window_x = camera_x;
+    *window_y = camera_y;
+    game->minimap.update = update;
+    game->minimap.mustmake = mustmake;
+    const auto cell = map.border.cell_of({x, y});
+    const size_t to = size_t(cell.x * map.border.dim_y + cell.y);
+    const bool has_border = to < map.border.tile_in.size();
+    for (size_t s = 0; s < slots; ++s) {
+        auto &o = saved[s];
+        if (has_border && o.vp) {
+#define TAKE(name) border_viewports[s].vp.name[to] = drawn[s] ? o.vp->name[4] : 0;
+            TILE_ARRAYS(TAKE)
+#undef TAKE
+        }
+        if (!o.vp)
+            continue;
+#define PUT_BACK(name) std::copy_n(o.name.data(), 9, o.vp->name);
+        TILE_ARRAYS(PUT_BACK)
+#undef PUT_BACK
+        o.vp->dim_x = o.dim_x;
+        o.vp->dim_y = o.dim_y;
+        o.vp->flag = o.flag;
+    }
+    if (has_border)
+        map.border.tile_in[to] = smooth_scroll::border_tiles::tile{x, y};
+    ++corner_calls;
+    corner_us += std::chrono::duration_cast<std::chrono::microseconds>(
+                     std::chrono::steady_clock::now() - start).count();
+}
+
+template <class Render> void fill_corners(Render render) {
+    const df::graphic_viewportst *main = gps->main_viewport;
+    if (!corner_mode || !main)
+        return;
+    const int32_t x = *window_x, y = *window_y, dim_x = main->dim_x, dim_y = main->dim_y;
+    const float lag_x = map.lag_x.tiles, lag_y = map.lag_y.tiles;
+    if (corner_mode == 1 && (!scrolled || !lag_x || !lag_y))
+        return;
+    // The map is behind the camera, so the part that shows is on the side it comes from.
+    const int32_t before_x = lag_x > 0 ? x - 1 : x + dim_x, before_y = lag_y > 0 ? y - 1 : y + dim_y;
+    const int32_t ahead_x = lag_x > 0 ? x + dim_x - 1 : x, ahead_y = lag_y > 0 ? y + dim_y - 1 : y;
+    const auto need = [&](int32_t tx, int32_t ty) {
+        const bool in_last_view = fill.valid && tx >= fill.x && tx < fill.x + dim_x &&
+                                  ty >= fill.y && ty < fill.y + dim_y;
+        return corner_mode == 2 ||
+               (map.border.dim_x == dim_x + 2 && map.border.dim_y == dim_y + 2 && !in_last_view &&
+                !map.border.find({tx, ty}));
+    };
+    if (need(before_x, ahead_y))
+        fill_corner(before_x, ahead_y, render);
+    if (need(ahead_x, before_y))
+        fill_corner(ahead_x, before_y, render);
+}
+
 // Runs on the simulation thread just after fort mode filled the viewport arrays.
 void after_fill() {
     auto *r = virtual_cast<df::renderer_2d_base>(enabler->renderer);
@@ -421,6 +526,8 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             before_fill();
         {
             mouse_on_map mouse;
+            if (active())
+                fill_corners([&] { INTERPOSE_NEXT(render)(curtick); });
             INTERPOSE_NEXT(render)(curtick);
         }
         if (active())
@@ -512,6 +619,11 @@ command_result smooth_scroll_command(color_ostream &out, std::vector<std::string
         if (err != std::errc() || end != s.data() + s.size() || tiles < 1 || tiles > 200)
             return CR_WRONG_USAGE;
         speed = float(tiles);
+    } else if (params.size() == 2 && params[0] == "corner") {
+        out.print("corner fills: {} calls, {} us in all\n", corner_calls, corner_us);
+        corner_mode = std::atoi(params[1].c_str());
+        corner_calls = 0;
+        corner_us = 0;
     } else if (!params.empty()) {
         return CR_WRONG_USAGE;
     }
