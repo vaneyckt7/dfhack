@@ -37,6 +37,7 @@
 
 #include "df/d_init.h"
 #include "df/enabler.h"
+#include "df/game_mode.h"
 #include "df/gamest.h"
 #include "df/global_objects.h"
 #include "df/graphic.h"
@@ -270,7 +271,7 @@ public:
         const auto *main = gps->main_viewport;
         if (!active() || x < 0 || y < 0 || !main || enabler->mouse_mbut_down)
             return;
-        if (*gamemode == game_mode::DWARF && gps->mouse_x >= gps->dimx - 24 && gps->mouse_y < 16)
+        if (*gamemode == df::game_mode::DWARF && gps->mouse_x >= gps->dimx - 24 && gps->mouse_y < 16)
             return;
         std::lock_guard<std::mutex> lock(mtx);
         const int32_t zoom = gps->viewport_zoom_factor;
