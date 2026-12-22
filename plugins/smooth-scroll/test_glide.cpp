@@ -166,6 +166,7 @@ int main() {
             }
             const int32_t px = s.x, py = s.y;
             s.frame(0.025f * float(vx), 0.025f * float(vy), 5 + rnd(35));
+            assert(!s.g.over_a_tile());
             if (s.x != px || s.y != py)
                 copy_lost(c, s.x - px, s.y - py);
             check_cover(s.g, 16 + 4 * int32_t(rnd(5)), &c);
@@ -177,6 +178,7 @@ int main() {
         view s;
         assert(s.g.keep(10, 0, dim_x, dim_y));
         s.g.follow(10, 0, 5000);
+        assert(s.g.over_a_tile()); // a key pressed now lets go of this glide
         assert(s.g.x.lag == 10 && s.g.shift_px(192) == std::make_pair(480, 0));
         check_cover(s.g, 128);
         s.g.x.settle(100);

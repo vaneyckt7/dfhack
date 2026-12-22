@@ -6,16 +6,17 @@ smooth-scroll
     :tags: fort adventure interface
 
 While you hold a camera key in fort mode, the map moves in that direction at a
-steady speed instead of jumping ten tiles at a time. It stops at the next tile
+steady speed instead of jumping several tiles at a time. It stops at the next tile
 when you let go. Hold two keys to scroll diagonally; hold :kbd:`Shift` for twice
 the speed.
 
 Other camera moves, such as following a unit or walking in adventure mode, glide
 to their new place in under half a second.
 
-The plugin requires graphics mode. Changes of z-level or zoom, moves of a whole
-screen or more, and diagonal moves of more than one tile that no held key made
-still jump. Creatures that `smooth-movement` animates move along with the map.
+The plugin does nothing in text (ASCII) mode. Changes of z-level or zoom, moves of
+a whole screen or more, and diagonal moves of more than one tile that no held key
+made still jump, and so do DF's separate keys for diagonal camera moves, which are
+not bound by default. Creatures that `smooth-movement` animates move along with the map.
 
 Usage
 -----
