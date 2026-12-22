@@ -14,8 +14,8 @@ Other camera moves, such as following a unit or walking in adventure mode, glide
 to their new place in under half a second.
 
 The plugin requires graphics mode. Changes of z-level or zoom, moves of a whole
-screen or more, and diagonal moves that no held key made still jump. Creatures
-that `smooth-movement` animates move along with the map.
+screen or more, and diagonal moves of more than one tile that no held key made
+still jump. Creatures that `smooth-movement` animates move along with the map.
 
 Usage
 -----

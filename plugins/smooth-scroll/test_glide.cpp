@@ -198,6 +198,14 @@ int main() {
         assert(s.g.keep(3, 3, dim_x, dim_y));
         s.g.follow(3, 3, 5300);
         assert(s.g.shift_px(128) == std::make_pair(0, 0));
+        assert(s.g.keep(-1, 1, dim_x, dim_y)); // a single diagonal step glides
+        s.g.follow(-1, 1, 5500);
+        assert(s.g.shift_px(128) == std::make_pair(-32, 32));
+        check_cover(s.g, 128);
+        s.g.x.settle(100);
+        s.g.y.settle(100);
+        assert(s.g.shift_px(128) == std::make_pair(-16, 16));
+        check_cover(s.g, 128);
         assert(!s.g.keep(dim_x, 0, dim_x, dim_y) && s.g.ghosts == 0);
     }
 
