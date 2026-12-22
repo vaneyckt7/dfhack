@@ -29,5 +29,5 @@ Usage
     smooth-scroll [speed <tiles>]
 
 ``smooth-scroll`` shows how fast a held key moves the map; ``speed`` sets it, from 1
-to 200 tiles per second. The default is 25. The speed is not saved; to keep it, add
+to 200 tiles per second. The default is 12. The speed is not saved; to keep it, add
 the command to your ``dfhack-config/init/dfhack.init`` file.

@@ -14,7 +14,7 @@ namespace smooth_scroll {
 
 // How fast a held camera key moves the map, in tiles per second, unless `smooth-scroll speed`
 // says otherwise.
-constexpr float default_speed = 25;
+constexpr float default_speed = 12;
 
 // A camera move no held key made (a script, a followed unit) glides for at most this long.
 constexpr uint32_t step_ms = 400;
