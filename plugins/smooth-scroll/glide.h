@@ -187,6 +187,12 @@ struct glide {
         return {px(x.lag), px(y.lag)};
     }
 
+    // Still gliding over more than a tile. A scroll cannot go on from there: its own moves would
+    // push out the kept arrays the glide needs.
+    bool over_a_tile() const {
+        return std::fabs(x.lag) > 1 || std::fabs(y.lag) > 1;
+    }
+
     void drop() {
         x.lag = y.lag = 0;
         ghosts = 0;

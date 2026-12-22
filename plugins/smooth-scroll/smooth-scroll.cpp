@@ -1,4 +1,4 @@
-// Scroll the map smoothly instead of jumping ten tiles per camera key.
+// Scroll the map smoothly instead of jumping several tiles per camera key.
 //
 // While a camera key is held in fort mode, DF's own camera move is undone and the map moves at a
 // steady speed instead, until the key is up. The camera stays on the next whole tile ahead of
@@ -31,9 +31,11 @@
 #include "PluginManager.h"
 #include "VTableInterpose.h"
 #include "modules/DFSDL.h"
+#include "modules/Screen.h"
 
 #include <SDL_events.h>
 
+#include "df/d_init.h"
 #include "df/enabler.h"
 #include "df/gamest.h"
 #include "df/global_objects.h"
@@ -55,8 +57,10 @@ using smooth_scroll::tile_px;
 DFHACK_PLUGIN("smooth-scroll");
 DFHACK_PLUGIN_IS_ENABLED(is_enabled);
 
+REQUIRE_GLOBAL(d_init);
 REQUIRE_GLOBAL(enabler);
 REQUIRE_GLOBAL(game);
+REQUIRE_GLOBAL(gamemode);
 REQUIRE_GLOBAL(gps);
 REQUIRE_GLOBAL(window_x);
 REQUIRE_GLOBAL(window_y);
@@ -136,6 +140,11 @@ uint32_t now_ms() {
                         std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
+// Text mode cannot draw part of a tile, so there everything is left to DF.
+bool active() {
+    return is_enabled && Screen::inGraphicsMode();
+}
+
 // The viewport in slot s if DF draws it the size of the main one, else null.
 const df::graphic_viewportst *drawn_vp(size_t s) {
     const df::graphic_viewportst *main = gps->main_viewport, *vp = s ? gps->lower_viewport[s - 1] : main;
@@ -188,7 +197,7 @@ void before_fill() {
     if (!push_y)
         glide.y.settle(ms);
     const int32_t x = *window_x, y = *window_y;
-    if (scrolled && (!same_level() || x != fill_x || y != fill_y))
+    if (scrolled && (!same_level() || x != fill_x || y != fill_y || glide.over_a_tile()))
         glide.drop(); // something else moved the camera: go on from there
     // DF's own limits for the camera: half a view past the edge of the map.
     if (scrolled && push_x)
@@ -249,6 +258,9 @@ void after_fill() {
 
 // DF takes the mouse to be over the tile at its place in the arrays. While the map is drawn
 // shifted, that is not the tile the player sees there, so DF gets the mouse shifted back.
+// Not while the middle button drags the map: DF then moves the camera by the mouse, and the
+// shift, which follows from the camera, would keep it moving. Nor over fort mode's minimap (the
+// 24 by 16 text cells at the top right), which does not move with the map.
 class mouse_on_map {
     int32_t x = gps->precise_mouse_x, y = gps->precise_mouse_y;
     int32_t to_x = x, to_y = y;
@@ -256,7 +268,9 @@ class mouse_on_map {
 public:
     mouse_on_map() {
         const auto *main = gps->main_viewport;
-        if (!is_enabled || x < 0 || y < 0 || !main)
+        if (!active() || x < 0 || y < 0 || !main || enabler->mouse_mbut_down)
+            return;
+        if (*gamemode == game_mode::DWARF && gps->mouse_x >= gps->dimx - 24 && gps->mouse_y < 16)
             return;
         std::lock_guard<std::mutex> lock(mtx);
         const int32_t zoom = gps->viewport_zoom_factor;
@@ -306,9 +320,14 @@ int SDLCALL on_sdl_event(void *, SDL_Event *ev) {
     return 0;
 }
 
-// DF's camera keys move at most this far; a longer move in the same feed is a click that zoomed
-// the camera somewhere.
-constexpr int32_t key_step = 20;
+// How far DF moves the camera for a key, a setting of the player's. A longer move in the same
+// feed is a click that zoomed the camera somewhere.
+int32_t key_step(bool along_x, bool fast) {
+    const auto &d = d_init->dwarf;
+    if (along_x)
+        return fast ? d.horizontal_scroll_speed_fast : d.horizontal_scroll_speed;
+    return fast ? d.vertical_scroll_speed_fast : d.vertical_scroll_speed;
+}
 
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
@@ -322,7 +341,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             mouse_on_map mouse;
             INTERPOSE_NEXT(feed)(input);
         }
-        if (!is_enabled)
+        if (!active())
             return;
         const int32_t dx = *window_x - x, dy = *window_y - y;
         std::lock_guard<std::mutex> lock(key_mtx);
@@ -333,7 +352,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             const int32_t moved = along_x ? dx : dy;
             if (!moved)
                 held.keys[k.dir] = {};
-            else if (held.press(k.dir, k.fast) && std::abs(moved) <= key_step) {
+            else if (held.press(k.dir, k.fast) && std::abs(moved) <= key_step(along_x, k.fast)) {
                 (along_x ? *window_x : *window_y) = along_x ? x : y;
                 if (*window_x == x && *window_y == y) { // nor does the minimap change
                     game->minimap.update = update;
@@ -343,13 +362,13 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         }
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
-        if (is_enabled)
+        if (active())
             before_fill();
         {
             mouse_on_map mouse;
             INTERPOSE_NEXT(render)(curtick);
         }
-        if (is_enabled)
+        if (active())
             after_fill();
     }
 };
@@ -363,13 +382,13 @@ struct dungeonmode_hook : df::viewscreen_dungeonmodest {
         INTERPOSE_NEXT(feed)(input);
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
-        if (is_enabled)
+        if (active())
             before_fill();
         {
             mouse_on_map mouse;
             INTERPOSE_NEXT(render)(curtick);
         }
-        if (is_enabled)
+        if (active())
             after_fill();
     }
 };
@@ -382,7 +401,7 @@ struct renderer_hook : df::renderer_2d_base {
     DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst * vp)) {
         std::unique_lock<std::mutex> lock(mtx);
         restore_origin(this); // only if update_all did not run since the last map draw
-        const int slot = is_enabled ? slot_of(vp) : -1;
+        const int slot = active() ? slot_of(vp) : -1;
         if (slot < 0) {
             lock.unlock();
             return INTERPOSE_NEXT(update_full_viewport)(vp);
@@ -468,7 +487,8 @@ command_result smooth_scroll_command(color_ostream &out, std::vector<std::string
     } else if (!params.empty()) {
         return CR_WRONG_USAGE;
     }
-    out.print("smooth-scroll: a held key moves the map {} tiles per second\n", speed);
+    out.print("smooth-scroll is {}: a held key moves the map {} tiles per second\n",
+              is_enabled ? "enabled" : "disabled", speed);
     return CR_OK;
 }
 
