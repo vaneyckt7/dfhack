@@ -10,7 +10,7 @@
 // it fills; when a fill follows a camera move, this plugin copies the _old arrays (a ghost), and
 // the strip is drawn from the ghosts by DF's own tile draw.
 //
-// One frame, in order:
+// What runs, in order (the first two only on input):
 //   on_sdl_event          notes which keys go down and up
 //   feed hook             undoes DF's camera move for a held key and notes its direction
 //   render hook
@@ -19,7 +19,8 @@
 //     after_fill          if the camera moved, keeps the arrays shown before as a ghost
 //   update_full_viewport  DF draws the arrays shifted, then the strip is drawn from the ghosts
 //   update_all hook       puts the origin back, and DF draws the interface
-// The feed and render hooks run on the simulation thread, the last two on the render thread.
+// The feed and render hooks run on the simulation thread, the rest on DF's main thread, which
+// DFHack calls the render thread.
 //
 // The renderer's origin is all this plugin shares with others that draw on the map: it stays
 // shifted from the main viewport's draw until DF draws the interface, so whatever is placed
@@ -86,6 +87,7 @@ namespace {
 // If the map was not filled for this long, the next camera move jumps (a new map, a
 // screen that hid the map).
 constexpr uint32_t stale_ms = 500;
+// Slot 0 is the main viewport, the others are the lower ones.
 constexpr size_t slots = 1 + std::tuple_size<decltype(df::graphic::lower_viewport)>::value;
 
 // The per-tile arrays renderer_2d_base::update_viewport_tile reads.
@@ -132,7 +134,7 @@ struct ghost_viewport {
 std::mutex mtx;
 smooth_scroll::map_glide glide;
 smooth_scroll::minimap_redraw minimap;
-std::mutex key_mtx; // for held; apart from mtx so input never waits for a map draw
+std::mutex key_mtx; // for held: a key event can come in while the feed hook runs
 smooth_scroll::held_keys held;
 float speed = smooth_scroll::default_speed; // tiles per second
 uint32_t frame_ms = 0; // when the map last moved on
@@ -171,9 +173,12 @@ bool active() {
 // The viewport in slot s if DF draws it the size of the main one, else null.
 const df::graphic_viewportst *drawn_vp(size_t s) {
     const df::graphic_viewportst *main = gps->main_viewport;
-    const df::graphic_viewportst *vp = s ? gps->lower_viewport[s - 1] : main;
-    return vp && (!s || (vp->flag.bits.active && vp->dim_x == main->dim_x &&
-                         vp->dim_y == main->dim_y)) ? vp : nullptr;
+    if (s == 0)
+        return main;
+    const df::graphic_viewportst *vp = gps->lower_viewport[s - 1];
+    if (!vp || !vp->flag.bits.active || vp->dim_x != main->dim_x || vp->dim_y != main->dim_y)
+        return nullptr;
+    return vp;
 }
 
 // Call with mtx held.
@@ -351,7 +356,7 @@ constexpr camera_key camera_keys[] = {
     {df::interface_key::CURSOR_RIGHT_FAST, smooth_scroll::right, true},
 };
 
-// Called by SDL on the main thread for every event. DF's own key queue does not say which
+// Called by SDL for every event. DF's own key queue does not say which
 // physical key it came from or when that key is let go.
 int SDLCALL on_sdl_event(void *, SDL_Event *ev) {
     if (ev->type == SDL_KEYDOWN || ev->type == SDL_KEYUP) {
@@ -398,10 +403,13 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         for (const auto &k : camera_keys) {
             if (!keys.count(k.key))
                 continue;
-            if (k.along_x() && take_over_key(k, dx))
-                *window_x = x;
-            else if (!k.along_x() && take_over_key(k, dy))
-                *window_y = y;
+            if (k.along_x()) {
+                if (take_over_key(k, dx))
+                    *window_x = x;
+            } else {
+                if (take_over_key(k, dy))
+                    *window_y = y;
+            }
         }
         if ((dx || dy) && *window_x == x && *window_y == y) { // all undone: same minimap
             game->minimap.update = update;

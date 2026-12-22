@@ -108,8 +108,8 @@ struct held_keys {
         }
     }
 
-    // DF moved the camera for a camera key. False if no key is down that could be it (a script
-    // sent it).
+    // DF moved the camera for a camera key (key_event has the physical ones). False if no key is
+    // down that could be it (a script sent it).
     bool press(direction dir, bool fast) {
         auto &key = scrolling[dir];
         if (!key.code)
