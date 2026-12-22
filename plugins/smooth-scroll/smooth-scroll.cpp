@@ -7,8 +7,8 @@
 //
 // DF fills the per-tile arrays of each viewport for exactly the tiles on screen, so a shifted map
 // leaves a strip with no data. DF keeps the arrays it showed last as the _old twins of the ones
-// it fills; when a fill follows a camera move, this plugin copies the _old arrays (a ghost), and
-// the strip is drawn from the ghosts by DF's own tile draw.
+// it fills; when a fill follows a camera move, this plugin copies the _old arrays (a past view),
+// and the strip is drawn from the past views by DF's own tile draw.
 //
 // What runs, in order (on_sdl_event and the feed hook only on input):
 //   on_sdl_event          notes which keys go down and up
@@ -17,8 +17,8 @@
 //   render hook
 //     before_fill         moves the map on, and the camera with it if a key is held
 //     DF's own render     fills the viewport arrays for the camera's place
-//     after_fill          if the camera moved, keeps the arrays shown before as a ghost
-//   update_full_viewport  DF draws the arrays shifted, then the strip is drawn from the ghosts
+//     after_fill          if the camera moved, keeps the arrays shown before as a past view
+//   update_full_viewport  DF draws the arrays shifted, then the strip from the past views
 //   update_all hook       puts the origin back, and DF draws the interface
 // The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
 // which DFHack calls the render thread.
@@ -104,7 +104,7 @@ constexpr size_t slots = 1 + std::tuple_size<decltype(df::graphic::lower_viewpor
     X(screentexpos_upright_creature) X(screentexpos_designation) X(screentexpos_interface)
 
 // A copy of one viewport's arrays, of the tiles that left them.
-struct ghost_viewport {
+struct past_viewport {
     df::graphic_viewportst vp;
     bool valid = false;
 #define DECLARE(name)                                                                          \
@@ -121,7 +121,8 @@ struct ghost_viewport {
 #define COPY(name)                                                                             \
     name.resize(n);                                                                            \
     vp.name = name.data();                                                                     \
-    smooth_scroll::lost_tiles(dx, dy, src->dim_x, src->dim_y, [&](size_t first, size_t count) { \
+    smooth_scroll::for_tiles_leaving_view(dx, dy, src->dim_x, src->dim_y,                      \
+                                          [&](size_t first, size_t count) {                    \
         std::copy_n(src->name##_old + first, count, vp.name + first);                          \
     });
         TILE_ARRAYS(COPY)
@@ -139,7 +140,8 @@ std::mutex key_mtx; // for held: a key event can come in while the feed hook run
 smooth_scroll::held_keys held;
 float speed = smooth_scroll::default_speed; // tiles per second
 uint32_t frame_ms = 0; // when the map last moved on
-std::array<std::array<ghost_viewport, smooth_scroll::max_ghosts>, slots> ghosts; // newest first
+// For each viewport, newest first.
+std::array<std::array<past_viewport, smooth_scroll::max_past_views>, slots> past_views;
 bool scrolled = false; // a held key moved the map for the fill under way
 // DF's latest fill of the viewport arrays.
 struct latest_fill {
@@ -218,18 +220,18 @@ void before_fill() {
     {
         std::lock_guard<std::mutex> keys(key_mtx);
         held.next_frame();
-        push_x = held.push(smooth_scroll::left, smooth_scroll::right);
-        push_y = held.push(smooth_scroll::up, smooth_scroll::down);
+        push_x = held.speed_factor(smooth_scroll::left, smooth_scroll::right);
+        push_y = held.speed_factor(smooth_scroll::up, smooth_scroll::down);
     }
     const df::graphic_viewportst *main = gps->main_viewport;
     scrolled = main && (push_x || push_y);
     if (!push_x)
-        glide.x.settle(ms);
+        glide.x.catch_up(ms);
     if (!push_y)
-        glide.y.settle(ms);
+        glide.y.catch_up(ms);
     const int32_t x = *window_x, y = *window_y;
     if (scrolled &&
-        (!fill.on_level(*window_z) || x != fill.x || y != fill.y || glide.over_a_tile()))
+        (!fill.on_level(*window_z) || x != fill.x || y != fill.y || glide.lags_over_a_tile()))
         glide.jump_to_camera(); // something else moved the camera: go on from there
     // DF's own limits for the camera: half a view past the edge of the map.
     if (scrolled && push_x)
@@ -261,9 +263,9 @@ void after_fill() {
     const int32_t dx = x - fill.x, dy = y - fill.y;
     if (!same_view) {
         glide.jump_to_camera();
-    } else if ((dx || dy) && glide.add_ghost(dx, dy, main->dim_x, main->dim_y)) {
+    } else if ((dx || dy) && glide.add_past_view(dx, dy, main->dim_x, main->dim_y)) {
         for (size_t s = 0; s < slots; ++s) {
-            auto &g = ghosts[s];
+            auto &g = past_views[s];
             std::rotate(g.rbegin(), g.rbegin() + 1, g.rend()); // reuse the oldest for the new one
             const df::graphic_viewportst *vp = drawn_vp(s);
             // _old of a viewport DF did not draw last time holds some other view.
@@ -381,10 +383,10 @@ int32_t key_step(const camera_key &k) {
 // key_mtx held.
 bool take_over_key(const camera_key &k, int32_t moved) {
     if (!moved) { // DF ignored the key (a menu took it): the map stops too
-        held.stop(k.dir);
+        held.stop_scroll(k.dir);
         return false;
     }
-    return held.press(k.dir, k.fast) && std::abs(moved) <= key_step(k);
+    return held.start_scroll(k.dir, k.fast) && std::abs(moved) <= key_step(k);
 }
 
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
@@ -469,9 +471,9 @@ struct renderer_hook : df::renderer_2d_base {
         INTERPOSE_NEXT(update_full_viewport)(vp);
         const int32_t zoom = viewport_zoom_factor;
         glide.each_uncovered_tile(zoom, vp->dim_x, vp->dim_y, sx, sy,
-                                  [&](std::optional<size_t> ghost, int32_t tx, int32_t ty,
+                                  [&](std::optional<size_t> past_view, int32_t tx, int32_t ty,
                                       int32_t px, int32_t py) {
-            ghost_viewport *g = ghost ? &ghosts[slot][*ghost] : nullptr;
+            past_viewport *g = past_view ? &past_views[slot][*past_view] : nullptr;
             if (g && (!g->valid || g->vp.dim_x != vp->dim_x || g->vp.dim_y != vp->dim_y))
                 return;
             // update_viewport_tile draws tile n at origin + tile_px(n).

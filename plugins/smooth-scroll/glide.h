@@ -1,14 +1,27 @@
 #pragma once
 
-// The scrolling logic of smooth-scroll, apart from DF so it can be tested. In order:
-//   tile_px, lost_tiles  the layout of DF's viewport arrays, on screen and in memory
-//   held_keys            which directions the player is holding, from key events
-//   axis                 how the map moves along x or y
-//   map_glide            both axes, and where to find the tiles DF's arrays no longer hold
-//   minimap_redraw       how often DF redraws the minimap
+// The scrolling logic of smooth-scroll, apart from DF so it can be tested.
 //
-// The camera (DF's window_x and window_y) is always on a whole tile. The map on screen may lag
-// behind it, by a part of a tile while a key is held and by more after another camera move.
+// The idea: DF can only put its camera (window_x and window_y) on a whole tile, so by itself the
+// map jumps from tile to tile. This plugin lets the camera go ahead and draws the map a little
+// behind it, closer every frame, until the two meet. The words used below:
+//   camera     where DF looks: always a whole tile
+//   map        where the map is drawn on screen: anywhere between two tiles
+//   lag        how far the map is still behind the camera, in tiles
+//   view       the tiles the camera sees; DF knows how to draw these tiles and no others
+//   past view  what this plugin keeps of the view from before a camera move
+//
+// Why past views: say the camera goes from tile 10 to 11 and the map is drawn at 10.3. The left
+// edge of the screen still shows most of tile 10, but the view now starts at tile 11. So tile 10
+// is drawn from the past view.
+//
+// In this file:
+//   tile_px                 where a column or row of tiles is on screen
+//   for_tiles_leaving_view  finds the tiles that go off the edge when the camera moves
+//   held_keys               in which directions the player is scrolling now
+//   axis                    the lag along x or y, and how it shrinks
+//   map_glide               both axes, and the past views that fill the edge of the screen
+//   minimap_redraw          how often DF redraws the minimap
 
 #include <algorithm>
 #include <array>
@@ -24,35 +37,54 @@ namespace smooth_scroll {
 // says otherwise.
 constexpr float default_speed = 12;
 
-// A camera move no held key made (a script, a followed unit) glides for at most this long.
+// When something other than a held key moves the camera (a script, or DF following a unit), the map
+// glides to the new place. How long should that take? Say DF follows a unit that takes a step
+// every 200 ms. If each glide took 100 ms, the map would move, wait, move, wait. If it took 200 ms,
+// each glide would end just as the next step comes, and the map would move evenly. We cannot know
+// when the next move comes, so we expect the same wait as last time: a glide takes as long as the
+// time between the last two moves. If the last move was a minute ago, that would be far too slow,
+// so a glide takes at most this long.
 constexpr uint32_t max_glide_ms = 400;
 
-// After a longer gap between two frames the map goes on from where it was.
+// Each frame moves the map by its speed times the time since the frame before. After a hitch (DF
+// saving, a slow frame) that would be a jump of many tiles, so a frame counts for at most this
+// long: the map stands still with the game, then goes on from where it was.
 constexpr uint32_t max_frame_ms = 100;
 
-// A ghost is a copy of the arrays DF filled before one of the camera's latest moves. A diagonal
-// scroll needs two, as its moves along x and y take turns and each uncovers another edge; turning
-// back in the middle of it needs one more.
-constexpr size_t max_ghosts = 3;
+// How many past views are kept: one for each of the latest camera moves. A diagonal
+// scroll needs two, and three when it turns back halfway through a tile. For example, with the
+// camera at (10, 5):
+//   1. it moves right to (11, 5): column 10 is still partly on screen
+//   2. it moves down to (11, 6):  row 5 is still partly on screen too
+//   3. the player turns left, and it moves back to (10, 6): row 5 is still partly on screen, and
+//      so is the column on the right that this move took out of view
+// That column is in the past view from before move 3. Row 5 is in the one from before move 2,
+// except its first tile (10, 5), which only the one from before move 1 has.
+constexpr size_t max_past_views = 3;
 
-// Left edge of tile n, in pixels from the viewport origin, as DF's update_viewport_tile
-// places it; floored for n < 0 so the tiles off the arrays' edge keep the same spacing.
+// Where column n or row n of the view is drawn on screen. This works on one axis at a time: for a
+// column the result is its left edge, for a row its top edge, in pixels from column or row 0.
+// It must round as DF's update_viewport_tile does, or gaps show between tiles. Columns left of the
+// view and rows above it have a negative n; those round down too, to be spaced like the others.
 inline int32_t tile_px(int32_t zoom, int32_t n) {
     const int64_t px_times_128 = int64_t(zoom) * 32 * n;
     return int32_t(px_times_128 >= 0 ? px_times_128 / 128 : -((-px_times_128 + 127) / 128));
 }
 
-// Calls copy(first, count) for each run of tiles that left DF's arrays when the camera moved by
-// (dx, dy): all a ghost is ever asked for. DF keeps tile (x, y) at x * dim_y + y.
+// Finds the tiles that go off the edge of the view when the camera moves by (dx, dy). DF is about
+// to forget them, but the lagging map still shows them, so the caller copies them into a past view.
+// Calls copy(first, count) for each run of such tiles that lie next to each other in memory: DF
+// stores its tiles column by column, with tile (x, y) at x * dim_y + y.
 template <class Copy>
-void lost_tiles(int32_t dx, int32_t dy, int32_t dim_x, int32_t dim_y, Copy copy) {
-    const int32_t lost_rows = std::abs(dy), first_lost_row = dy < 0 ? dim_y - lost_rows : 0;
+void for_tiles_leaving_view(int32_t dx, int32_t dy, int32_t dim_x, int32_t dim_y, Copy copy) {
+    const int32_t leaving_rows = std::abs(dy);
+    const int32_t first_leaving_row = dy < 0 ? dim_y - leaving_rows : 0;
     for (int32_t x = 0; x < dim_x; ++x) {
-        const bool column_lost = x - dx < 0 || x - dx >= dim_x;
-        if (column_lost)
+        const bool column_leaves = x - dx < 0 || x - dx >= dim_x;
+        if (column_leaves)
             copy(size_t(x * dim_y), size_t(dim_y));
-        else if (lost_rows)
-            copy(size_t(x * dim_y + first_lost_row), size_t(lost_rows));
+        else if (leaving_rows)
+            copy(size_t(x * dim_y + first_leaving_row), size_t(leaving_rows));
     }
 }
 
@@ -62,30 +94,36 @@ enum direction { up, down, left, right };
 constexpr size_t scancode_a = 4, scancode_d = 7, scancode_s = 22, scancode_w = 26;
 constexpr size_t first_modifier = 224, last_modifier = 231; // Ctrl, Shift, Alt, GUI
 
-// Which physical key scrolls in each direction. DF only says that a camera key was pressed, so
-// the key is taken to be the one known for that direction, else the one that went down last.
+// In which directions the player is scrolling, and for how long. DF tells us that a camera key
+// was pressed ("scroll left") but not when it is let go, and SDL tells us which keys on the
+// keyboard go down and up but not what they are for. So this matches the two: when DF scrolls
+// left, the key for left is the one that did so before, or else the one pressed last. The map
+// then scrolls left until that key is up.
 struct held_keys {
-    // DF may handle a tap only after the key is up; it still counts for this many frames.
-    static constexpr int tap_frames = 4;
+    // DF may get to a short tap only after the key is up again. So that the tap still scrolls, a
+    // key can be matched for this many frames after it was let go.
+    static constexpr int tap_counts_for_frames = 4;
 
     struct physical_key {
         bool is_down = false;
-        uint32_t press_number = 0; // higher for a later press, 0 once it no longer counts
+        uint32_t press_number = 0; // higher for a later press, 0 if it cannot be matched
         int frames_released = 0;
     };
     struct scroll_key {
-        size_t code = 0; // SDL scancode, 0 for none
-        bool fast = false;
-        bool has_moved_map = false; // for at least a frame
+        size_t code = 0; // the key that scrolls this way, 0 if none does now
+        bool fast = false;          // DF's fast scroll (with Shift)
+        bool has_moved_map = false; // for at least one frame
     };
 
     std::array<physical_key, 512> keyboard{}; // by scancode
     std::array<scroll_key, 4> scroll_keys{};  // by direction
-    // The scancode seen for each direction. Until one is, DF's default.
-    std::array<size_t, 4> known_codes{scancode_w, scancode_s, scancode_a, scancode_d};
-    uint32_t press_count = 0;
+    // The key last seen to scroll in each direction, so it is found again when several are down.
+    // Starts with DF's default keys; a player who changed them is learned from.
+    std::array<size_t, 4> learned_codes{scancode_w, scancode_s, scancode_a, scancode_d};
+    uint32_t press_count = 0; // gives each press its number
 
-    // SDL saw a key go down (or repeat) or up.
+    // SDL reports a key that went down or up. A key held down is reported again and again; only
+    // the first time is a press.
     void key_event(size_t code, bool is_down) {
         if (code == 0 || code >= keyboard.size()) // 0: a key SDL cannot name
             return;
@@ -96,10 +134,11 @@ struct held_keys {
         key.frames_released = 0;
     }
 
-    // Call before each frame's push: a key that is up stops, after at least one frame.
+    // Call once a frame, before speed_factor. Ends the scroll of every key that is up, but not
+    // before it moved the map for one frame, so that the shortest tap does something.
     void next_frame() {
         for (auto &key : keyboard)
-            if (!key.is_down && key.press_number && ++key.frames_released > tap_frames)
+            if (!key.is_down && key.press_number && ++key.frames_released > tap_counts_for_frames)
                 key.press_number = 0;
         for (auto &key : scroll_keys) {
             if (key.has_moved_map && !keyboard[key.code].is_down)
@@ -108,83 +147,88 @@ struct held_keys {
         }
     }
 
-    // DF moved the camera for a camera key (key_event has the physical ones). False if no key is
-    // down that could be it (a script sent it).
-    bool press(direction dir, bool fast) {
+    // DF handled a camera key: scroll in dir from now on, until the key is up. Returns false if no
+    // key on the keyboard can have done it; then a script sent it, and nothing is held.
+    bool start_scroll(direction dir, bool fast) {
         auto &key = scroll_keys[dir];
         if (!key.code)
-            key.code = find_key(dir);
+            key.code = find_key_for(dir);
         key.fast = fast;
         return key.code != 0;
     }
 
-    // DF ignored the camera key for dir.
-    void stop(direction dir) { scroll_keys[dir] = {}; }
+    // DF got the camera key for dir but did not move the camera (a menu used the key, say).
+    void stop_scroll(direction dir) { scroll_keys[dir] = {}; }
 
-    // Where the held keys push the map along one axis: -1, 0 or 1, twice that if fast.
-    int push(direction backward, direction forward) const {
-        const auto strength = [this](direction dir) {
+    // How the held keys move the map along one axis, as a factor for the scroll speed: 1 is
+    // forward (right or down), -1 backward, 0 not at all or both at once; 2 and -2 are fast.
+    int speed_factor(direction backward, direction forward) const {
+        const auto factor = [this](direction dir) {
             const auto &key = scroll_keys[dir];
             return !key.code ? 0 : key.fast ? 2 : 1;
         };
-        return strength(forward) - strength(backward);
+        return factor(forward) - factor(backward);
     }
 
 private:
-    // Whether this key may be the one DF just moved the camera for.
-    bool is_candidate(size_t code) const {
+    // Whether this key can be the one DF just scrolled for: pressed, not Shift or the like, and
+    // not already scrolling in some direction.
+    bool could_be_camera_key(size_t code) const {
         const bool modifier = code >= first_modifier && code <= last_modifier;
         const bool taken = std::any_of(scroll_keys.begin(), scroll_keys.end(),
                                        [code](const auto &key) { return key.code == code; });
         return keyboard[code].press_number && !modifier && !taken;
     }
 
-    // The scancode of the key that was pressed for dir, 0 if there is none. When only one key
-    // can be it, that key is known for dir from then on.
-    size_t find_key(direction dir) {
-        if (is_candidate(known_codes[dir]))
-            return known_codes[dir];
+    // The key that scrolls in dir: the one learned before if it is down, else the one pressed
+    // last; 0 if there is none. Learns the key only if it is the one key down that it can be.
+    size_t find_key_for(direction dir) {
+        if (could_be_camera_key(learned_codes[dir]))
+            return learned_codes[dir];
         size_t latest = 0;
         int candidates = 0;
         for (size_t code = 1; code < keyboard.size(); ++code) {
-            if (!is_candidate(code))
+            if (!could_be_camera_key(code))
                 continue;
             ++candidates;
             if (keyboard[code].press_number > keyboard[latest].press_number)
                 latest = code;
         }
         if (candidates == 1)
-            known_codes[dir] = latest;
+            learned_codes[dir] = latest;
         return latest;
     }
 };
 
-// One axis of the map's place on screen.
+// The map along x or y. The same three steps come back every frame: the camera is somewhere, the
+// map is lag tiles behind it, and the map moves a little closer.
 struct axis {
-    float lag = 0;            // the camera's place minus the map's on screen, in tiles
-    float catch_up_speed = 0; // how fast the map goes to the camera, in tiles per ms
+    float lag = 0;            // camera minus map, in tiles: the map is drawn at camera - lag
+    float catch_up_speed = 0; // how fast the lag shrinks, in tiles per ms
 
-    // The map goes on towards the camera for elapsed_ms.
-    void settle(uint32_t elapsed_ms) {
+    // No key is held: the map moves on towards the camera for elapsed_ms, and stops there.
+    void catch_up(uint32_t elapsed_ms) {
         const float distance = std::min(catch_up_speed * float(elapsed_ms), std::fabs(lag));
         lag -= std::copysign(distance, lag);
     }
 
-    // The map glides the rest of the way to the camera in ms.
-    void arrive_in(uint32_t ms) { catch_up_speed = std::fabs(lag) / float(ms); }
+    // Sets the speed at which the map gets to the camera in this many ms.
+    void catch_up_within(uint32_t ms) { catch_up_speed = std::fabs(lag) / float(ms); }
 
-    // A held key moves the map at velocity (tiles per ms, not 0) for elapsed_ms. Returns the
-    // camera's new place: the next whole tile ahead of the map, so DF fills the tiles coming into
-    // view. The camera goes no further than lowest..highest unless it is there already.
-    int32_t scroll(int32_t camera, float velocity, uint32_t elapsed_ms, int32_t lowest,
-                   int32_t highest) {
-        // A map this close to a whole tile is on it: rounding must not add a tile.
+    // A key is held: the map moves at velocity (in tiles per ms, below 0 for left or up, never 0)
+    // for elapsed_ms, and the camera goes to the next whole tile ahead of it. It has to be ahead:
+    // that makes DF fill in the tiles that are about to come into view. Returns the camera's new
+    // place, which stays within min_camera..max_camera unless the camera was outside already.
+    int32_t scroll(int32_t camera, float velocity, uint32_t elapsed_ms, int32_t min_camera,
+                   int32_t max_camera) {
+        // Rounding errors can put a map that is on tile 5 at 5.00001. Without a tolerance the
+        // camera would then go on to tile 6.
         constexpr float tolerance = 1e-3f;
         const bool forward = velocity > 0;
         float map = float(camera) - lag + velocity * float(elapsed_ms);
         const float next_tile = forward ? std::ceil(map - tolerance) : std::floor(map + tolerance);
-        camera = std::clamp(int32_t(next_tile), std::min(lowest, camera),
-                            std::max(highest, camera));
+        camera = std::clamp(int32_t(next_tile), std::min(min_camera, camera),
+                            std::max(max_camera, camera));
         map = forward ? std::min(map, float(camera)) : std::max(map, float(camera));
         lag = float(camera) - map;
         catch_up_speed = std::fabs(velocity);
@@ -192,75 +236,80 @@ struct axis {
     }
 };
 
-// Where the map is on screen while it catches up with the camera, and which ghosts fill the strip
-// that uncovers.
+// Both axes of the map, and the past views that fill the edge of the screen while it lags. Only
+// the places of the past views are kept here; the caller keeps the tiles themselves.
 struct map_glide {
-    using offsets = std::array<int32_t, max_ghosts>;
+    using offsets = std::array<int32_t, max_past_views>;
 
     axis x, y;
-    uint32_t last_glide_start_ms = 0; // the last camera move no held key made
-    size_t ghost_count = 0;           // the newest ghost is number 0
-    // Tile (x, y) of DF's arrays is tile (x + ghost_offset_x[i], y + ghost_offset_y[i]) of ghost i.
-    offsets ghost_offset_x{}, ghost_offset_y{};
+    uint32_t last_glide_start_ms = 0; // for camera moves no held key made
+    size_t past_view_count = 0;       // past view 0 is the newest
+    // How far the camera has moved since past view i was the view, so where to find a tile in it:
+    // what is at (x, y) in the view is at (x + past_offset_x[i], y + past_offset_y[i]) in past
+    // view i.
+    offsets past_offset_x{}, past_offset_y{};
 
-    // How far the map is drawn from its place, in pixels.
+    // The lag in pixels: how far from its normal place on screen the map must be drawn.
     std::pair<int32_t, int32_t> shift_px(int32_t zoom) const {
-        const auto px = [zoom](float lag) { // a tile is zoom * 32 / 128 pixels
+        const auto px = [zoom](float lag) { // a tile is zoom * 32 / 128 = zoom / 4 pixels
             return int32_t(std::lround(lag * float(zoom) / 4));
         };
         return {px(x.lag), px(y.lag)};
     }
 
-    // Still gliding over more than a tile. A scroll cannot go on from there: its own moves would
-    // push out the ghosts the glide needs.
-    bool over_a_tile() const {
+    // Whether the map is more than a tile behind, in a glide no held key made. A key pressed now
+    // cannot go on from there: each tile it scrolls adds a past view, which would push out the ones
+    // that the rest of the glide needs.
+    bool lags_over_a_tile() const {
         return std::fabs(x.lag) > 1 || std::fabs(y.lag) > 1;
     }
 
-    // The map is at the camera's place at once.
+    // Ends any glide: the map is drawn where the camera is.
     void jump_to_camera() {
         x.lag = y.lag = 0;
-        ghost_count = 0;
+        past_view_count = 0;
     }
 
-    // DF has refilled its arrays with the camera moved by (dx, dy) tiles. The caller keeps the
-    // arrays shown before as the new ghost 0 and moves the others down one, dropping the last.
-    // Returns false when none of the old arrays is of use; the map then jumps.
-    bool add_ghost(int32_t dx, int32_t dy, int32_t dim_x, int32_t dim_y) {
+    // The camera moved by (dx, dy) tiles and DF has filled the view for its new place. The view
+    // from before becomes past view 0 and the others move up one; the caller must do the same with
+    // the tiles. Returns false if the camera moved so far that the old and new view have no tile
+    // in common: there is nothing to glide over then, so the map jumps.
+    bool add_past_view(int32_t dx, int32_t dy, int32_t dim_x, int32_t dim_y) {
         if (std::abs(dx) >= dim_x || std::abs(dy) >= dim_y) {
             jump_to_camera();
             return false;
         }
-        ghost_count = std::min(ghost_count + 1, max_ghosts);
-        for (size_t i = ghost_count - 1; i > 0; --i) {
-            ghost_offset_x[i] = ghost_offset_x[i - 1] + dx;
-            ghost_offset_y[i] = ghost_offset_y[i - 1] + dy;
+        past_view_count = std::min(past_view_count + 1, max_past_views);
+        for (size_t i = past_view_count - 1; i > 0; --i) {
+            past_offset_x[i] = past_offset_x[i - 1] + dx;
+            past_offset_y[i] = past_offset_y[i - 1] + dy;
         }
-        ghost_offset_x[0] = dx;
-        ghost_offset_y[0] = dy;
+        past_offset_x[0] = dx;
+        past_offset_y[0] = dy;
         return true;
     }
 
-    // After add_ghost, for a move no held key made: glide there, in the time since the last such
-    // move, so that a row of them (a followed unit) becomes one steady glide.
+    // Call after add_past_view if no held key made the move. Starts the glide to the camera's new
+    // place. See max_glide_ms for how long it takes.
     void glide_to_camera(int32_t dx, int32_t dy, uint32_t now_ms) {
         const uint32_t glide_ms = std::clamp(now_ms - last_glide_start_ms, 1u, max_glide_ms);
         last_glide_start_ms = now_ms;
         if (dx && dy)
             glide_diagonally(dx, dy);
         else if (dx)
-            glide_along(x, dx, ghost_offset_x, y, ghost_offset_y);
+            glide_along(x, dx, past_offset_x, y, past_offset_y);
         else
-            glide_along(y, dy, ghost_offset_y, x, ghost_offset_x);
-        x.arrive_in(glide_ms);
-        y.arrive_in(glide_ms);
+            glide_along(y, dy, past_offset_y, x, past_offset_x);
+        x.catch_up_within(glide_ms);
+        y.catch_up_within(glide_ms);
     }
 
-    // Calls draw(ghost, x, y, px, py) for every tile on screen that DF's arrays do not hold, for
-    // a map drawn shifted by (shift_x, shift_y) pixels over arrays of dim_x by dim_y tiles: tile
-    // (x, y) of that ghost goes at (px, py), in pixels from the unshifted origin. A diagonal
-    // scroll uncovers part of two corner tiles that DF never filled, so no ghost holds them: there
-    // ghost is nullopt, and (x, y) the nearest tile of DF's own arrays.
+    // Finds what to draw on the part of the screen that the view no longer covers, now that the
+    // map is drawn shifted by (shift_x, shift_y) pixels. For each tile there it calls
+    // draw(past_view, x, y, px, py): draw tile (x, y) of that past view at (px, py), in pixels from
+    // where the map starts without a shift. A diagonal scroll also uncovers a bit of two corners
+    // that were never in view, so no past view has them. For those, past_view is nullopt and (x, y)
+    // is the nearest tile of the view, drawn there as a stand-in.
     template <class Draw>
     void each_uncovered_tile(int32_t zoom, int32_t dim_x, int32_t dim_y, int32_t shift_x,
                              int32_t shift_y, Draw draw) const {
@@ -269,55 +318,59 @@ struct map_glide {
         const auto on_screen = [&](int32_t px, int32_t py) {
             return px + tile_size > 0 && px < width && py + tile_size > 0 && py < height;
         };
-        const auto newest_ghost_with = [&](int32_t tx, int32_t ty) -> std::optional<size_t> {
-            for (size_t i = 0; i < ghost_count; ++i) {
-                const int32_t gx = tx + ghost_offset_x[i], gy = ty + ghost_offset_y[i];
+        const auto newest_past_view_with = [&](int32_t tx, int32_t ty) -> std::optional<size_t> {
+            for (size_t i = 0; i < past_view_count; ++i) {
+                const int32_t gx = tx + past_offset_x[i], gy = ty + past_offset_y[i];
                 if (gx >= 0 && gx < dim_x && gy >= 0 && gy < dim_y)
                     return i;
             }
             return std::nullopt;
         };
-        const auto visit = [&](int32_t tx, int32_t ty) {
+        const auto draw_if_visible = [&](int32_t tx, int32_t ty) {
             const int32_t px = shift_x + tile_px(zoom, tx), py = shift_y + tile_px(zoom, ty);
             if (!on_screen(px, py))
                 return;
-            if (const auto ghost = newest_ghost_with(tx, ty))
-                draw(ghost, tx + ghost_offset_x[*ghost], ty + ghost_offset_y[*ghost], px, py);
+            if (const auto past_view = newest_past_view_with(tx, ty))
+                draw(past_view, tx + past_offset_x[*past_view], ty + past_offset_y[*past_view], px,
+                     py);
             else
-                draw(ghost, std::clamp(tx, 0, dim_x - 1), std::clamp(ty, 0, dim_y - 1), px, py);
+                draw(past_view, std::clamp(tx, 0, dim_x - 1), std::clamp(ty, 0, dim_y - 1), px, py);
         };
 
-        // Only the tiles around DF's arrays, as far out as the shift can bring into view.
+        // Visit the tiles outside the view, but only as far out as the shift can bring on screen:
+        // for each column those above the view, then those beside them, then those below.
         const int32_t reach_x = std::abs(shift_x) / tile_size + 1;
         const int32_t reach_y = std::abs(shift_y) / tile_size + 1;
         for (int32_t tx = -reach_x; tx < dim_x + reach_x; ++tx) {
             for (int32_t ty = -reach_y; ty < 0; ++ty)
-                visit(tx, ty);
+                draw_if_visible(tx, ty);
             if (tx < 0 || tx >= dim_x)
                 for (int32_t ty = 0; ty < dim_y; ++ty)
-                    visit(tx, ty);
+                    draw_if_visible(tx, ty);
             for (int32_t ty = dim_y; ty < dim_y + reach_y; ++ty)
-                visit(tx, ty);
+                draw_if_visible(tx, ty);
         }
     }
 
 private:
-    // A move of some tiles along one axis: the map may lag as far as the ghosts reach. Ghosts from
-    // before a move along the other axis miss a part of the strip, so those do not count.
+    // Starts a glide for a camera move along one axis. A glide still going on is added to it, but
+    // the map can only lag as far as there are past views to fill the edge. A past view from before
+    // a move along the other axis lacks part of that edge, so it and the older ones do not count.
     void glide_along(axis &along, int32_t tiles, const offsets &offset_along, axis &across,
                      const offsets &offset_across) {
-        int32_t lowest = 0, highest = 0;
-        for (size_t i = 0; i < ghost_count && !offset_across[i]; ++i) {
-            lowest = std::min(lowest, offset_along[i]);
-            highest = std::max(highest, offset_along[i]);
+        int32_t min_lag = 0, max_lag = 0;
+        for (size_t i = 0; i < past_view_count && !offset_across[i]; ++i) {
+            min_lag = std::min(min_lag, offset_along[i]);
+            max_lag = std::max(max_lag, offset_along[i]);
         }
-        along.lag = std::clamp(along.lag + float(tiles), float(lowest), float(highest));
-        across.lag = 0; // the other axis lands at once
+        along.lag = std::clamp(along.lag + float(tiles), float(min_lag), float(max_lag));
+        across.lag = 0; // a glide along the other axis ends here
     }
 
-    // shortcut: of the diagonal moves only a single step (walking in adventure mode) glides.
-    // DF never filled the corners a move uncovers: a tile beside them passes for one tile,
-    // not for more.
+    // Starts a glide for a camera move along both axes at once.
+    // shortcut: only a single step glides (walking in adventure mode), a longer one jumps. No
+    // past view has the corners it uncovers. The nearest tile can stand in for one, but a larger
+    // corner would look wrong. To glide further, DF would have to fill the corners first.
     void glide_diagonally(int32_t dx, int32_t dy) {
         const bool single_step = std::abs(dx) == 1 && std::abs(dy) == 1;
         x.lag = single_step ? std::clamp(x.lag + float(dx), -1.0f, 1.0f) : 0;
@@ -325,19 +378,21 @@ private:
     }
 };
 
-// When to have DF redraw the minimap, for the box that shows the camera. One redraw takes about
-// 3 ms (measured under Wine), far more than the rest of the plugin, so not for every tile.
+// When to have DF redraw the minimap, which shows a box where the camera is. A redraw takes about
+// 3 ms (measured under Wine), far more than the rest of the plugin, so doing it for every tile
+// would slow the scroll down.
 struct minimap_redraw {
-    static constexpr uint32_t interval_ms = 200;
-    bool due = false;
+    static constexpr uint32_t interval_ms = 200; // between two redraws during a scroll
+    bool redraw_due = false; // the camera moved since the last redraw
     uint32_t last_redraw_ms = 0;
 
-    // Call each frame. True if DF should redraw now: at times during a scroll, and at its end.
+    // Call once a frame. Returns true if DF should redraw the minimap now: every interval_ms during
+    // a scroll, and once more when it ends, so that the box ends up in the right place.
     bool next_frame(bool camera_moved, bool scrolling, uint32_t now_ms) {
-        due |= camera_moved;
-        if (!due || (scrolling && now_ms - last_redraw_ms < interval_ms))
+        redraw_due |= camera_moved;
+        if (!redraw_due || (scrolling && now_ms - last_redraw_ms < interval_ms))
             return false;
-        due = false;
+        redraw_due = false;
         last_redraw_ms = now_ms;
         return true;
     }
