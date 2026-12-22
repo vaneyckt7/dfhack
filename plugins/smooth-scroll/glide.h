@@ -214,10 +214,15 @@ struct glide {
     void follow(int32_t dx, int32_t dy, uint32_t now) {
         const uint32_t ms = std::clamp(now - jump_ms, 1u, step_ms);
         jump_ms = now;
-        // shortcut: a diagonal move jumps, since DF never filled the corners it uncovers. They
-        // are as large as the move, too large to pass off a tile beside them as theirs.
+        // shortcut: of the diagonal moves only a single step (walking in adventure mode) glides.
+        // DF never filled the corners a move uncovers: a tile beside them passes for one tile,
+        // not for more.
         if (dx && dy) {
-            x.lag = y.lag = 0;
+            const bool step = std::abs(dx) == 1 && std::abs(dy) == 1;
+            x.lag = step ? std::clamp(x.lag + float(dx), -1.0f, 1.0f) : 0;
+            y.lag = step ? std::clamp(y.lag + float(dy), -1.0f, 1.0f) : 0;
+            x.rate = std::fabs(x.lag) / float(ms);
+            y.rate = std::fabs(y.lag) / float(ms);
             return;
         }
         const auto go = [&](axis &a, axis &other, int32_t d, const auto &off, const auto &off2) {
