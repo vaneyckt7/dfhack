@@ -303,12 +303,13 @@ template <class DfFill> void fill_outside_view(int32_t x, int32_t y, DfFill df_f
 }
 
 // Runs between before_fill and DF's normal fill: gets the corner tiles that a diagonal scroll shows
-// but that were never in the view.
+// but that were never in the view. Also once the keys are up: a corner can come into view in
+// the last bit of the glide.
 template <class DfFill> void fill_corners(DfFill df_fill) {
     std::vector<smooth_scroll::border_tiles::tile> corners;
     {
         std::lock_guard<std::mutex> lock(mtx);
-        if (!scrolled || !fill.same_size(fill.zoom, gps->main_viewport))
+        if (!gps->main_viewport || !fill.same_size(fill.zoom, gps->main_viewport))
             return;
         corners = map.unknown_tiles(fill.zoom, {fill.x, fill.y}, {*window_x, *window_y},
                                     fill.dim_x, fill.dim_y);

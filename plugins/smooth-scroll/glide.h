@@ -336,10 +336,10 @@ struct drawn_map {
     // nor were they in the last view (what leaves the view goes in the border). `last` and `camera`
     // are the top left tiles of the last view and the new one.
     //
-    // Only a diagonal scroll has such tiles, at two corners. Say the camera goes from (10, 10) to
-    // (11, 11) with a view of 20 by 20. Column 10 and row 10 still show at the left and the top of
-    // the screen, down to tile (10, 30) and across to tile (30, 10). The last view ended at column
-    // 29 and row 29, so it had neither of those two.
+    // Only a diagonal scroll has such tiles, two for each tile it moves. Say the camera goes from
+    // (10, 10) to (11, 11) with a view of 20 by 20. Column 10 and row 10 still show at the left and
+    // the top of the screen, down to tile (10, 30) and across to tile (30, 10). The last view ended
+    // at column 29 and row 29, so it had neither of those two.
     std::vector<border_tiles::tile> unknown_tiles(int32_t zoom, border_tiles::tile last,
                                                   border_tiles::tile camera, int32_t dim_x,
                                                   int32_t dim_y) const {
