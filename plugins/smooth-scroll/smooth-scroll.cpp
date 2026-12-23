@@ -159,7 +159,8 @@ struct border_viewport {
 std::mutex mtx;
 smooth_scroll::drawn_map map;
 smooth_scroll::minimap_redraw minimap;
-std::mutex draw_mtx; // held while DF draws the map, so that unloading waits for it; taken before mtx
+// Held while DF draws the map, so that unloading waits for that. Taken before mtx.
+std::mutex draw_mtx;
 std::mutex key_mtx; // for held: a key event can come in while the feed hook runs
 smooth_scroll::held_keys held;
 float speed = smooth_scroll::default_speed; // tiles per second

@@ -44,10 +44,6 @@ constexpr float default_speed = 12;
 // long: the map stands still with the game, then goes on from where it was.
 constexpr uint32_t max_frame_ms = 100;
 
-// How many columns and rows the border has on each side of the view. One is enough, as the map is
-// always less than a tile behind the camera.
-constexpr int32_t border_width = 1;
-
 // Where tile n of a row starts on screen, in pixels from the start of tile 0; for a column of tiles
 // it works the same, from top to bottom. Tiles are 32 pixels at zoom 128 and grow with the zoom: at
 // zoom 192 they are 48 pixels, so tile 2 starts at 96, and tile -1, just left of the view, at -48.
@@ -81,8 +77,10 @@ struct border_tiles {
 
     // Empties the border, for a view of this many columns and rows.
     void clear(int32_t view_dim_x, int32_t view_dim_y) {
-        dim_x = view_dim_x + 2 * border_width;
-        dim_y = view_dim_y + 2 * border_width;
+        // The border is one tile wide on each side of the view. That is enough, as the map is
+        // always less than a tile behind the camera.
+        dim_x = view_dim_x + 2;
+        dim_y = view_dim_y + 2;
         tile_in.assign(size_t(dim_x) * size_t(dim_y), std::nullopt);
     }
 
@@ -111,12 +109,12 @@ struct border_tiles {
     // in the border, and returns what the caller must copy for that.
     const std::vector<run> &camera_moved(tile from, tile to) {
         runs.clear();
-        const int32_t view_dim_x = dim_x - 2 * border_width, view_dim_y = dim_y - 2 * border_width;
+        const int32_t view_dim_x = dim_x - 2, view_dim_y = dim_y - 2;
         // The part of the old view that is in the new view or its border.
-        const int32_t first_x = std::max(from.x, to.x - border_width);
-        const int32_t end_x = std::min(from.x, to.x + border_width) + view_dim_x;
-        const int32_t first_y = std::max(from.y, to.y - border_width);
-        const int32_t end_y = std::min(from.y, to.y + border_width) + view_dim_y;
+        const int32_t first_x = std::max(from.x, to.x - 1);
+        const int32_t end_x = std::min(from.x, to.x + 1) + view_dim_x;
+        const int32_t first_y = std::max(from.y, to.y - 1);
+        const int32_t end_y = std::min(from.y, to.y + 1) + view_dim_y;
         const auto keep = [&](int32_t x, int32_t y, int32_t past_y) {
             while (y < past_y) {
                 const tile cell = cell_of({x, y});
