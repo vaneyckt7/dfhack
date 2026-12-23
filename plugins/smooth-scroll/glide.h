@@ -1,6 +1,6 @@
 #pragma once
 
-// The scrolling logic of smooth-scroll, apart from DF so it can be tested.
+// The scrolling logic of smooth-scroll. It never touches the game, so it can be tested without it.
 //
 // The idea: DF can only put its camera (window_x and window_y) on a whole tile, so by itself the
 // map jumps from tile to tile. This plugin lets the camera go ahead and draws the map a little
@@ -33,7 +33,12 @@
 #include <utility>
 #include <vector>
 
+#include "CoordTemplate.h"
+
 namespace smooth_scroll {
+
+// The column and row of a tile on the map, or of a cell in the border.
+using position = DFHack::Coord2d<int32_t>;
 
 // How fast a held camera key moves the map, in tiles per second, unless `smooth-scroll speed`
 // says otherwise.
@@ -82,11 +87,6 @@ template <class Visit> void each_tile_around(int32_t dim_x, int32_t dim_y, Visit
 // This struct only keeps track of which tile is in which cell. The caller has the pictures, in
 // arrays with one element for each cell, stored column by column as DF does.
 struct border_tiles {
-    // The column and row of a tile on the map, or of a cell.
-    struct position {
-        int32_t x, y;
-        bool operator==(const position &) const = default;
-    };
     // A tile to copy from the view to the border, as the index in each.
     struct tile_copy {
         size_t in_view, in_border;
@@ -147,7 +147,7 @@ struct border_tiles {
     const std::vector<tile_copy> &camera_moved(position old_view, position new_view) {
         tiles_to_copy.clear();
         each_tile_around(view_dim_x, view_dim_y, [&](int32_t x, int32_t y) {
-            const position tile = {new_view.x + x, new_view.y + y};
+            const position tile = new_view + position(x, y);
             if (!in_view(old_view, tile))
                 return;
             const int32_t index = (tile.x - old_view.x) * view_dim_y + tile.y - old_view.y;
@@ -345,13 +345,12 @@ struct drawn_map {
     // (10, 10) to (11, 11) with a view of 20 by 20. Column 10 and row 10 still show at the left and
     // the top of the screen, down to tile (10, 30) and across to tile (30, 10). The last view ended
     // at column 29 and row 29, so it had neither of those two.
-    std::vector<border_tiles::position> unknown_tiles(int32_t viewport_zoom_factor,
-                                                      border_tiles::position last,
-                                                      border_tiles::position camera) const {
-        std::vector<border_tiles::position> unknown;
+    std::vector<position> unknown_tiles(int32_t viewport_zoom_factor, position last,
+                                        position camera) const {
+        std::vector<position> unknown;
         const auto [shift_x, shift_y] = shift_px(viewport_zoom_factor);
         each_uncovered_tile(shift_x, shift_y, [&](int32_t x, int32_t y) {
-            const border_tiles::position tile = {camera.x + x, camera.y + y};
+            const position tile = camera + position(x, y);
             if (!border.in_view(last, tile) && !border.find(tile))
                 unknown.push_back(tile);
         });
