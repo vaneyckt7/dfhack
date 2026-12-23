@@ -401,9 +401,9 @@ public:
         std::lock_guard<std::mutex> lock(mtx);
         const int32_t viewport_zoom_factor = gps->viewport_zoom_factor;
         const auto [sx, sy] = shift_now(viewport_zoom_factor);
-        // Kept over the arrays: a negative place means no mouse.
         const int32_t width = tile_start_px(viewport_zoom_factor, main->dim_x);
         const int32_t height = tile_start_px(viewport_zoom_factor, main->dim_y);
+        // Kept over the arrays: a negative place means no mouse.
         if (sx)
             to_x = std::clamp(x - sx, 0, std::max(width - 1, x));
         if (sy)
