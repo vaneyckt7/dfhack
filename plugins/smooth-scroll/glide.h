@@ -68,16 +68,21 @@ template <class Visit> void each_tile_around(int32_t dim_x, int32_t dim_y, Visit
     }
 }
 
-// Which tiles are in the border. Only their positions on the map are kept here; the caller has an
-// array of cell_columns * cell_rows cells for the tiles themselves, stored column by column as DF
-// does.
+// Which tiles are in the border, and where the picture of each is kept.
+//   tile   a place on the map: tile (25, 40) is always the same spot in the fort
+//   cell   a place in memory that keeps the picture of one tile. There are only enough cells for
+//          the view and the border, so as the camera moves, a cell is used again for another tile
 //
-// A tile's cell follows from its position: (x modulo cell_columns, y modulo cell_rows). With 22
-// columns of cells, map column 25 goes in cell column 3, and so does column 47. So when the camera
-// moves, the tiles already in the border stay where they are, and only new ones are copied. There
-// are cells for the view and the border together, so no two tiles of the border share one.
+// Cells are in columns and rows, like tiles. A tile always goes in the cell at (x modulo
+// cell_columns, y modulo cell_rows). With 22 columns of cells, a tile in map column 25 goes in cell
+// column 3, and so does one in map column 47. Those two are too far apart to be in the border at
+// the same time. So when the camera moves, the pictures already in the border stay where they are,
+// and only new ones are copied.
+//
+// This struct only keeps track of which tile is in which cell. The caller has the pictures, in
+// arrays with one element for each cell, stored column by column as DF does.
 struct border_tiles {
-    // Of a tile on the map, or of a cell.
+    // The column and row of a tile on the map, or of a cell.
     struct position {
         int32_t x, y;
         bool operator==(const position &) const = default;
@@ -89,10 +94,13 @@ struct border_tiles {
 
     int32_t view_dim_x = 0, view_dim_y = 0;
     int32_t cell_columns = 0, cell_rows = 0;
-    std::vector<std::optional<position>> tile_in_cell; // by index_of the cell
-    std::vector<tile_copy> tiles_to_copy;              // for the last camera move
+    // For each cell, the tile whose picture it keeps now, if any. Use index_of to look up a cell.
+    std::vector<std::optional<position>> tile_in_cell;
+    std::vector<tile_copy> tiles_to_copy; // for the last camera move
 
-    // Empties the border and makes it fit a view of this many columns and rows.
+    // Empties the border and makes it fit a view of this many columns and rows. Emptying matters
+    // when the level changes: the same x and y is then another tile, and the old picture must not
+    // be used.
     void reset(int32_t dim_x, int32_t dim_y) {
         view_dim_x = dim_x;
         view_dim_y = dim_y;
@@ -103,16 +111,16 @@ struct border_tiles {
         tile_in_cell.assign(size_t(cell_columns) * size_t(cell_rows), std::nullopt);
     }
 
-    // The cell for a map tile, which may be left of the map or above it.
+    // The cell that this tile goes in. The tile may be left of the map or above it.
     position cell_of(position tile) const {
         return {(tile.x % cell_columns + cell_columns) % cell_columns,
                 (tile.y % cell_rows + cell_rows) % cell_rows};
     }
 
-    // Where a cell is in the caller's array.
+    // The index of a cell in tile_in_cell and in the caller's arrays.
     size_t index_of(position cell) const { return size_t(cell.x * cell_rows + cell.y); }
 
-    // The cell that holds this map tile, if it is in the border.
+    // The cell that keeps this tile's picture, if the tile is in the border.
     std::optional<position> find(position tile) const {
         const position cell = cell_of(tile);
         if (tile_in_cell[index_of(cell)] != tile)
@@ -120,7 +128,7 @@ struct border_tiles {
         return cell;
     }
 
-    // Puts a tile in the border, and returns the index of the cell the caller must fill for it.
+    // Puts a tile in the border, and returns the index of the cell to put its picture in.
     size_t add(position tile) {
         const size_t index = index_of(cell_of(tile));
         tile_in_cell[index] = tile;
@@ -133,8 +141,8 @@ struct border_tiles {
                tile.y >= view.y && tile.y < view.y + view_dim_y;
     }
 
-    // The camera moved: the top left tile of the view was old_view and is now new_view. Puts the
-    // tiles around the new view that were in the old one in the border, and returns what the
+    // The camera moved: the top left tile of the view was old_view and is now new_view. Puts in
+    // the border the tiles around the new view that were in the old view, and returns what the
     // caller must copy for that.
     const std::vector<tile_copy> &camera_moved(position old_view, position new_view) {
         tiles_to_copy.clear();
@@ -316,7 +324,8 @@ struct drawn_map {
 
     // Calls visit(x, y) for each tile next to the view that shows while the map is drawn shifted by
     // (shift_x, shift_y) pixels: those on the left if it is shifted right, and so on. They are
-    // counted from the view's top left tile.
+    // counted from the view's top left tile. If the shift is a whole tile, some of them are just
+    // off the screen.
     template <class Visit>
     void each_uncovered_tile(int32_t shift_x, int32_t shift_y, Visit visit) const {
         const int32_t dim_x = border.view_dim_x, dim_y = border.view_dim_y;
@@ -328,7 +337,7 @@ struct drawn_map {
         });
     }
 
-    // The tiles on that part of the screen that we have no picture of: they are not in the border,
+    // The tiles from each_uncovered_tile that we have no picture of: they are not in the border,
     // nor were they in the last view (what leaves the view goes in the border). `last` and `camera`
     // are the top left tiles of the last view and the new one.
     //
