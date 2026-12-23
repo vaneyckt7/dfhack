@@ -21,7 +21,8 @@
 //     fill_corners        has DF fill the corner tiles that were never in view, for the border
 //     DF's own render     fills the viewport arrays for the camera's place
 //     after_fill          keeps the tiles that a held key's move took out of the view
-//   update_full_viewport  DF draws the arrays shifted, then the strip from the border
+//   update_full_viewport  DF draws the arrays shifted, then the strip from the border, both cut
+//                         off at the map's normal edges
 //   update_all hook       puts the origin back, and DF draws the interface
 // The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
 // which DFHack calls the render thread.
@@ -52,6 +53,7 @@
 #include "modules/Screen.h"
 
 #include <SDL_events.h>
+#include <SDL_render.h>
 
 #include "df/d_init.h"
 #include "df/enabler.h"
@@ -180,6 +182,7 @@ struct latest_fill {
 // The origin as DF set it, while the shifted one is kept for update_all's draws over the map.
 bool origin_kept = false;
 int32_t kept_x = 0, kept_y = 0;
+decltype(&SDL_RenderSetClipRect) set_clip_rect = nullptr;
 
 // GetTickCount, behind Core's getTickCount on Windows, moves in 15.6 ms steps: too coarse
 // to move the map evenly.
@@ -209,10 +212,25 @@ const df::graphic_viewportst *drawn_vp(size_t s) {
     return vp;
 }
 
+// Shifts what is drawn from the origin by (shift_x, shift_y) pixels. Only the part inside `area`,
+// where the map is without a shift, is drawn: the map can start a few pixels below the top of the
+// window, and that strip has to stay black. Call with mtx held.
+void shift_origin(df::renderer_2d_base *r, int32_t shift_x, int32_t shift_y, const SDL_Rect &area) {
+    kept_x = r->origin_x;
+    kept_y = r->origin_y;
+    origin_kept = true;
+    r->origin_x += shift_x;
+    r->origin_y += shift_y;
+    if (set_clip_rect)
+        set_clip_rect(static_cast<SDL_Renderer *>(r->sdl_renderer), &area);
+}
+
 // Call with mtx held.
 void restore_origin(df::renderer_2d_base *r) {
     if (!origin_kept)
         return;
+    if (set_clip_rect)
+        set_clip_rect(static_cast<SDL_Renderer *>(r->sdl_renderer), nullptr);
     r->origin_x = kept_x;
     r->origin_y = kept_y;
     origin_kept = false;
@@ -511,11 +529,10 @@ struct renderer_hook : df::renderer_2d_base {
         if (sx == 0 && sy == 0)
             return INTERPOSE_NEXT(update_full_viewport)(vp);
 
-        const int32_t base_x = origin_x, base_y = origin_y;
-        origin_x = base_x + sx;
-        origin_y = base_y + sy;
-        INTERPOSE_NEXT(update_full_viewport)(vp);
         const int32_t zoom = viewport_zoom_factor;
+        shift_origin(this, sx, sy, {origin_x, origin_y, tile_start_px(zoom, vp->dim_x),
+                                    tile_start_px(zoom, vp->dim_y)});
+        INTERPOSE_NEXT(update_full_viewport)(vp);
         auto &border_vp = border_viewports[size_t(slot)].vp;
         map.each_uncovered_tile(zoom, vp->dim_x, vp->dim_y, sx, sy,
                                 [&](int32_t tx, int32_t ty, int32_t px, int32_t py) {
@@ -523,22 +540,16 @@ struct renderer_hook : df::renderer_2d_base {
             if (!cell)
                 return;
             // update_viewport_tile draws tile n at origin + tile_start_px(n).
-            origin_x = base_x + px - tile_start_px(zoom, cell->x);
-            origin_y = base_y + py - tile_start_px(zoom, cell->y);
+            origin_x = kept_x + px - tile_start_px(zoom, cell->x);
+            origin_y = kept_y + py - tile_start_px(zoom, cell->y);
             update_viewport_tile(&border_vp, cell->x, cell->y);
         });
-        origin_x = base_x + sx;
-        origin_y = base_y + sy;
+        origin_x = kept_x + sx;
+        origin_y = kept_y + sy;
         // DF draws the main viewport after the lower ones, then the world map if shown.
         const auto *map_port = gps->main_map_port;
-        if (slot == 0 && !(map_port && map_port->flag.bits.active)) {
-            origin_kept = true;
-            kept_x = base_x;
-            kept_y = base_y;
-        } else {
-            origin_x = base_x;
-            origin_y = base_y;
-        }
+        if (slot != 0 || (map_port && map_port->flag.bits.active))
+            restore_origin(this);
     }
 
     DEFINE_VMETHOD_INTERPOSE(void, update_all, ()) {
@@ -554,10 +565,10 @@ IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_full_viewport);
 // (priority 0, the default): they need the shifted one.
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(renderer_hook, update_all, -100);
 
-using watch_call = void (*)(SDL_EventFilter, void *);
-watch_call sdl_watch_call(const char *name) {
-    return reinterpret_cast<watch_call>(LookupPlugin(DFSDL::obtain_library_handle(), name));
+template <class Function> Function sdl_function(const char *name) {
+    return reinterpret_cast<Function>(LookupPlugin(DFSDL::obtain_library_handle(), name));
 }
+using watch_call = void (*)(SDL_EventFilter, void *);
 
 bool hooks_applied = false;
 
@@ -591,8 +602,9 @@ command_result smooth_scroll_command(color_ostream &out, std::vector<std::string
 
 DFhackCExport command_result plugin_init(color_ostream &, std::vector<PluginCommand> &commands) {
     // Without the watch no key counts as held, and the map jumps as it does without this plugin.
-    if (auto add = sdl_watch_call("SDL_AddEventWatch"))
+    if (auto add = sdl_function<watch_call>("SDL_AddEventWatch"))
         add(on_sdl_event, nullptr);
+    set_clip_rect = sdl_function<decltype(set_clip_rect)>("SDL_RenderSetClipRect");
     commands.emplace_back("smooth-scroll", "Scroll the map smoothly instead of jumping.",
                           smooth_scroll_command);
     return CR_OK;
@@ -628,10 +640,11 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
 
 DFhackCExport command_result plugin_shutdown(color_ostream &) {
     is_enabled = false;
-    if (auto del = sdl_watch_call("SDL_DelEventWatch"))
+    if (auto del = sdl_function<watch_call>("SDL_DelEventWatch"))
         del(on_sdl_event, nullptr);
     remove_hooks();
-    // A frame between the map's draw and update_all would leave the shifted origin for good.
+    // A frame between the map's draw and update_all would leave the origin shifted, and everything
+    // cut off at the map's edges, for good.
     std::lock_guard<std::mutex> lock(mtx);
     if (auto *r = virtual_cast<df::renderer_2d_base>(enabler->renderer))
         restore_origin(r);
