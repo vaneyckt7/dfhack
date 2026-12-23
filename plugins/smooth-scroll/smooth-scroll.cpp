@@ -519,7 +519,7 @@ struct renderer_hook : df::renderer_2d_base {
     typedef df::renderer_2d_base interpose_base;
 
     DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst * vp)) {
-        // Held while DF draws too: unloading waits for it, so DF never returns into unloaded code.
+        // Held while DF draws too, so that unloading the plugin waits for the draw to finish.
         std::lock_guard<std::mutex> lock(mtx);
         restore_origin(this); // only if update_all did not run since the last map draw
         const int slot = active() ? slot_of(vp) : -1;
