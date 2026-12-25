@@ -10,10 +10,10 @@
 // DF fills the per-tile arrays of each viewport for exactly the tiles that its camera sees
 // (df_view), so the virtual camera sees tiles that are not in them. DF keeps the arrays it showed
 // last as the _old twins of the ones it fills. When a held key moves DF's camera, this plugin
-// copies the graphics of each tile that leaves df_view from the _old arrays. These copies are the
-// border, and DF's own tile draw draws the border tiles in virtual_view from them.
-// In a diagonal scroll, virtual_view also has corner tiles that were not in df_view before. We have
-// no graphics of those: DF fills them when this plugin runs its fill once more with DF's camera
+// copies the graphics of the tiles that are now just outside df_view (the border) from the _old
+// arrays. DF's own tile draw then draws the border tiles in virtual_view from these copies.
+// In a diagonal scroll, virtual_view can also have corner tiles that were not in df_view before. We
+// have no graphics of those, so this plugin runs DF's fill once more for each, with DF's camera
 // there.
 //
 // scroll.h explains these words (virtual camera, df_view, virtual_view, border and so on) and has
@@ -21,23 +21,25 @@
 //
 // What runs, in order (on_sdl_event and the feed hook only on input):
 //   on_sdl_event          notes which keys go down and up
-//   logic hook            shifts the mouse, so that DF names the tile drawn under it
+//   logic hook            DF finds the tile for the hover text
 //   feed hook             undoes DF's move of its camera for a held key and notes its direction
 //   render hook
 //     before_fill         moves the virtual camera on, and DF's camera with it if a key is held;
-//                         copies the tiles that this takes out of df_view to the border
+//                         copies the graphics of the tiles that this puts in the border
 //     fill_tiles_without_graphics
 //                         has DF fill the border tiles that we have no graphics of
 //     DF's own render     fills the viewport arrays for the tiles its camera sees
-//     after_fill          notes what DF filled, for the next frame
+//     after_fill          keeps the tops of buildings that just left df_view, and notes what DF
+//                         filled, for the next frame
 //   update_full_viewport  DF draws the arrays shifted, then the border tiles in virtual_view
 //   update_all hook       puts DF's origin back, and DF draws the interface
 // The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
-// which DFHack calls the render thread.
+// which DFHack calls the render thread. While DF's own logic, feed and render run, the mouse is
+// shifted too, so that DF takes it to be over the tile that is drawn under it.
 //
-// The renderer's origin is all this plugin shares with others that draw on the map: it stays
-// shifted from the main viewport's draw until DF draws the interface, so whatever is placed
-// from it in between moves along with the virtual camera.
+// Other plugins that draw on the map only need to use the renderer's origin: it stays shifted from
+// the main viewport's draw until DF draws the interface, so whatever is placed from it in between
+// moves along with the virtual camera.
 
 #include <algorithm>
 #include <array>
@@ -382,6 +384,28 @@ template <class DfFill> void fill_tiles_without_graphics(DfFill df_fill) {
         fill_tile_without_graphics(tile.x, tile.y, df_fill);
 }
 
+// The top of a workshop, wagon and so on sticks out one tile above the building. DF only draws that
+// top while the building itself is in df_view. In a scroll up, a building that just left df_view at
+// the bottom is still partly in virtual_view, and would lose its top. So this keeps the tops in the
+// bottom row of df_view as they were in the last fill. That one may have kept them too, so they stay
+// until the building is out of virtual_view. Call with mtx held, before last_fill is updated.
+void keep_building_tops(const smooth_scroll::df_view &df_view) {
+    if (virtual_camera.pos.y <= df_view.df_camera.y)
+        return; // the row below df_view is not in virtual_view
+    for (size_t s = 0; s < slots; ++s) {
+        const auto *vp = drawn_vp(s);
+        if (!vp || vp->screentexpos_old != last_fill.buf[s])
+            continue;
+        for (int32_t x = 0; x < df_view.dim_x; ++x) {
+            const df::coord2d place(x, df_view.dim_y - 1);
+            const df::coord2d tile = df_view.df_camera + place;
+            auto &top = vp->screentexpos_signpost[array_index(vp, place)];
+            if (!top && last_fill.df_view.contains(tile))
+                top = vp->screentexpos_signpost_old[array_index(vp, tile - last_fill.df_view.df_camera)];
+        }
+    }
+}
+
 // Runs on the simulation thread just after fort mode filled the viewport arrays.
 void after_fill() {
     auto *r = virtual_cast<df::renderer_2d_base>(enabler->renderer);
@@ -397,6 +421,8 @@ void after_fill() {
         // the shift is measured from df_camera_before_fill, so jumping there makes it 0.
         virtual_camera.jump_to(df_camera_before_fill);
         border.graphics.clear();
+    } else {
+        keep_building_tops(df_view);
     }
     for (size_t s = 0; s < slots; ++s)
         last_fill.buf[s] = drawn_vp(s) ? drawn_vp(s)->screentexpos : nullptr;
