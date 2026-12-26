@@ -54,13 +54,11 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <string>
 #include <thread>
-#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -73,6 +71,7 @@
 #include "VTableInterpose.h"
 #include "modules/Buildings.h"
 #include "modules/DFSDL.h"
+#include "modules/Maps.h"
 #include "modules/Screen.h"
 
 #include <SDL_events.h>
@@ -303,22 +302,31 @@ struct icon_place {
     size_t slot;
     const icon_kind *kind;
 
-    bool operator<(const icon_place &other) const {
-        return std::tie(kind, slot, tile) < std::tie(other.kind, other.slot, other.tile);
-    }
+    bool operator==(const icon_place &) const = default;
     // The tile of the stockpile or zone that the icon is for.
     df::coord2d area_tile() const { return tile - kind->from_tile; }
+};
+
+struct icon_place_hash {
+    size_t operator()(const icon_place &place) const {
+        return (size_t(place.tile()) * 31 + place.slot) * 2 + (place.kind == &zone_icon);
+    }
 };
 
 // The icons that DF draws if its fill has all tiles of this view.
 struct icons_in_view {
     smooth_scroll::df_view view;
-    std::map<icon_place, int32_t> area_ids; // zones can overlap: of the icons in one place, DF shows the last
+    // Zones can overlap: of the icons in one place, DF shows the last.
+    std::unordered_map<icon_place, int32_t, icon_place_hash> area_ids;
 
     explicit icons_in_view(const smooth_scroll::df_view &view) : view(view) {
         each_area_with_icon([&](auto *area, const icon_kind &kind, size_t slot) {
-            const auto place = view.icon_place(df::coord2d(area->x1, area->y1), df::coord2d(area->x2, area->y2), kind.from_tile,
-                                               [area](df::coord2d tile) { return Buildings::containsTile(area, tile); });
+            // DF skips the tiles that are not discovered yet.
+            const auto has_tile = [area](df::coord2d tile) {
+                return Buildings::containsTile(area, tile) && Maps::isTileVisible(tile.x, tile.y, area->z);
+            };
+            const df::coord2d first(area->x1, area->y1), last(area->x2, area->y2);
+            const auto place = view.icon_place(first, last, kind.from_tile, has_tile);
             if (place)
                 area_ids[{*place, slot, &kind}] = area->id;
         });
@@ -335,7 +343,7 @@ std::optional<icons_in_view> virtual_icons;
 // The places where the graphics that we copied, or DF's fill of df_view, have another icon than that, or
 // lack one. With what has to be there: an icon, or what DF's icon replaces, such as a piece of fence.
 // Without a value when no fill had it: then nothing is there.
-std::map<icon_place, std::optional<int32_t>> icon_corrections;
+std::unordered_map<icon_place, std::optional<int32_t>, icon_place_hash> icon_corrections;
 
 // Whether a fill has the right value in this place. shown are the icons in it. A piece of fence is only there
 // if the stockpile's tile below it is in the fill too.
@@ -557,7 +565,11 @@ template <class DfFill> void fill_incomplete_tiles(DfFill df_fill) {
     }
 
     // For what DF's normal fill will not give either: as many tiles as df_view has, from each corner of virtual_view.
-    const auto lacks_value = [&](const auto &entry) { return !entry.second && !has_right_value(entry.first, df_view, df_icons); };
+    // Without its area's tile in virtual_view, nothing is in that place.
+    const auto lacks_value = [&](const auto &entry) {
+        const auto &[place, value] = entry;
+        return !value && virtual_view.contains(place.area_tile()) && !has_right_value(place, df_view, df_icons);
+    };
     for (const int32_t x : {0, virtual_view.dim_x - df_view.dim_x})
         for (const int32_t y : {0, virtual_view.dim_y - df_view.dim_y}) {
             if (std::none_of(icon_corrections.begin(), icon_corrections.end(), lacks_value))
