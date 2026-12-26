@@ -120,7 +120,7 @@ constexpr uint32_t stale_ms = 500;
 // Slot 0 is the main viewport, the others are the lower ones.
 constexpr size_t slots = 1 + std::tuple_size<decltype(df::graphic::lower_viewport)>::value;
 
-// The per-tile arrays renderer_2d_base::update_viewport_tile reads.
+// The arrays with the graphics of each tile in a viewport.
 #define TILE_ARRAYS(X)                                                                         \
     X(screentexpos) X(screentexpos_background) X(screentexpos_background_two)                  \
     X(screentexpos_floor_flag) X(screentexpos_spatter_flag) X(screentexpos_spatter)            \
@@ -282,12 +282,19 @@ const icon_kind stockpile_sign = {df::coord2d(0, -1), ICON_ARRAY(screentexpos_si
 const icon_kind zone_icon = {df::coord2d(0, 0), ICON_ARRAY(screentexpos_interface)};
 #undef ICON_ARRAY
 
+bool has_icon(const df::building_stockpilest *) { return true; }
+// DF has none for the zones that only world generation makes, such as the homes in a town. The types that a
+// player can make start at Dormitory.
+bool has_icon(const df::building_civzonest *zone) {
+    return zone->type >= df::civzone_type::Dormitory && zone->type != df::civzone_type::Shrine;
+}
+
 // Calls visit(area, kind, slot) for each stockpile and zone that DF draws an icon for if it is in df_view,
 // in the order in which DF draws them. slot is that of the viewport that shows its level.
 template <class Visit> void each_area_with_icon(Visit visit) {
     const auto visit_each = [&](const auto &areas, const icon_kind &kind) {
         for (auto *area : areas)
-            if (const int32_t slot = *window_z - area->z; slot >= 0 && slot < int32_t(slots) && drawn_vp(slot))
+            if (const int32_t slot = *window_z - area->z; slot >= 0 && slot < int32_t(slots) && has_icon(area) && drawn_vp(slot))
                 visit(area, kind, size_t(slot));
     };
     visit_each(world->buildings.other.STOCKPILE, stockpile_sign);
@@ -313,24 +320,35 @@ struct icon_place_hash {
     }
 };
 
-// The icons that DF draws if its fill has all tiles of this view.
+// The place of each icon, and the id of the stockpile or zone that it is for.
+using icon_list = std::vector<std::pair<icon_place, int32_t>>;
+
+// Lists the icons that DF draws if its fill has all tiles of this view, in the order in which DF draws them.
+icon_list list_icons(const smooth_scroll::df_view &view) {
+    icon_list list;
+    each_area_with_icon([&](auto *area, const icon_kind &kind, size_t slot) {
+        // DF skips the tiles that are not discovered yet.
+        const auto has_tile = [area](df::coord2d tile) {
+            return Buildings::containsTile(area, tile) && Maps::isTileVisible(tile.x, tile.y, area->z);
+        };
+        const df::coord2d first(area->x1, area->y1), last(area->x2, area->y2);
+        if (const auto place = view.icon_place(first, last, kind.from_tile, has_tile))
+            list.push_back({{*place, slot, &kind}, area->id});
+    });
+    return list;
+}
+
+// The same icons, to look up by place.
 struct icons_in_view {
     smooth_scroll::df_view view;
-    // Zones can overlap: of the icons in one place, DF shows the last.
     std::unordered_map<icon_place, int32_t, icon_place_hash> area_ids;
 
-    explicit icons_in_view(const smooth_scroll::df_view &view) : view(view) {
-        each_area_with_icon([&](auto *area, const icon_kind &kind, size_t slot) {
-            // DF skips the tiles that are not discovered yet.
-            const auto has_tile = [area](df::coord2d tile) {
-                return Buildings::containsTile(area, tile) && Maps::isTileVisible(tile.x, tile.y, area->z);
-            };
-            const df::coord2d first(area->x1, area->y1), last(area->x2, area->y2);
-            const auto place = view.icon_place(first, last, kind.from_tile, has_tile);
-            if (place)
-                area_ids[{*place, slot, &kind}] = area->id;
-        });
+    icons_in_view(const smooth_scroll::df_view &view, const icon_list &list) : view(view) {
+        // Zones can overlap: of the icons in one place, DF shows the last.
+        for (const auto &[place, area_id] : list)
+            area_ids[place] = area_id;
     }
+    explicit icons_in_view(const smooth_scroll::df_view &view) : icons_in_view(view, list_icons(view)) {}
 
     std::optional<int32_t> area_id_at(const icon_place &place) const {
         const auto found = area_ids.find(place);
@@ -340,6 +358,9 @@ struct icons_in_view {
 
 // We show the icons as DF would draw them if its fill had all of virtual_view: these. Empty when nothing scrolls.
 std::optional<icons_in_view> virtual_icons;
+// The icons that DF drew in its latest fill. Listed at each fill, as the player can add, remove or dig out part of a
+// stockpile or zone before we read that fill.
+icon_list last_fill_icons;
 // The places where the graphics that we copied, or DF's fill of df_view, have another icon than that, or
 // lack one. With what has to be there: an icon, or what DF's icon replaces, such as a piece of fence.
 // Without a value when no fill had it: then nothing is there.
@@ -532,19 +553,27 @@ template <class DfFill> void fill_incomplete_tiles(DfFill df_fill) {
     const auto shift = virtual_camera.shift_px(df_camera_before_fill, last_fill.viewport_zoom_factor);
     const auto df_view = df_view_now(), virtual_view = df_view.with_border(shift);
 
-    // We corrected the icons in the last fill, if anything scrolled then.
-    const icons_in_view last_icons = virtual_icons ? std::move(*virtual_icons) : icons_in_view(last_fill.df_view);
+    // The border still has the icons from before this move, if anything scrolled then.
+    const auto last_virtual_icons = std::exchange(virtual_icons, icons_in_view(virtual_view));
     const icons_in_view df_icons(df_view);
-    virtual_icons.emplace(virtual_view);
     const auto last_corrections = std::exchange(icon_corrections, {});
+    // What the last fill shows: DF's icons, with our corrections.
+    icons_in_view last_icons(last_virtual_icons ? last_virtual_icons->view : last_fill.df_view, last_fill_icons);
+    for (const auto &[place, value] : last_corrections)
+        if (const auto area_id = last_virtual_icons->area_id_at(place))
+            last_icons.area_ids[place] = *area_id;
+        else
+            last_icons.area_ids.erase(place);
     const auto look_at_places = [&](const icons_in_view &shown) {
         for (const auto &[place, area_id] : shown.area_ids)
             if (border.tiles.count(place.tile) || !has_right_value(place, df_view, df_icons))
                 icon_corrections.try_emplace(place);
     };
-    look_at_places(last_icons);
     look_at_places(df_icons);
     look_at_places(*virtual_icons);
+    if (last_virtual_icons)
+        look_at_places(*last_virtual_icons);
+    look_at_places(last_icons);
     read_icons<true>(last_fill.df_view, last_icons);
     // Where the last corrections lacked a value we wrote a 0 ourselves: that says nothing about DF's value.
     for (const auto &[place, value] : last_corrections)
@@ -616,15 +645,15 @@ void after_fill() {
     last_fill.mode = game->main_interface.bottom_mode_selected;
     last_fill.ms = now_ms();
 
+    last_fill_icons = list_icons(df_view);
     if (df_camera_moved && !icon_corrections.empty()) {
-        read_icons<false>(df_view, icons_in_view(df_view));
+        read_icons<false>(df_view, icons_in_view(df_view, last_fill_icons));
         for (const auto &[place, value] : icon_corrections)
             if (const auto found = border.tiles.find(place.tile); found != border.tiles.end())
                 found->second.graphics[place.slot].*place.kind->value = value.value_or(0);
-        std::erase_if(icon_corrections, [&](auto &entry) { return !df_view.contains(entry.first.tile); });
     }
     for (const auto &[place, value] : icon_corrections)
-        if (const auto *vp = drawn_vp(place.slot))
+        if (const auto *vp = drawn_vp(place.slot); vp && df_view.contains(place.tile))
             (vp->*place.kind->array)[array_index(vp, place.tile - df_view.df_camera)] = value.value_or(0);
 
     // DF's fill lacks what comes from the border, as that is not in df_view. The edge tiles that need it
@@ -789,6 +818,18 @@ IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, render);
 IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, logic);
 IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, feed);
 
+// DF draws one row and one column of text squares too many, and never sets their size: it takes whatever was left in that
+// memory. Without this plugin that is a height of 0, but what our own calls leave there showed as a black line under the
+// toolbar. This puts zeros there. It must be a real call: then its memory is the same that DF's functions use next.
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
+void clear_our_leftovers() {
+    [[maybe_unused]] volatile char leftovers[512] = {};
+}
+
 struct renderer_hook : df::renderer_2d_base {
     typedef df::renderer_2d_base interpose_base;
 
@@ -828,6 +869,7 @@ struct renderer_hook : df::renderer_2d_base {
             std::lock_guard<std::mutex> lock(mtx);
             restore_df_origin(this);
         }
+        clear_our_leftovers();
         INTERPOSE_NEXT(update_all)();
     }
 };
