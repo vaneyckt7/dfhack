@@ -176,6 +176,40 @@ void test_slowest_speed() {
     assert(std::fabs(s.virtual_x() - 101) < 0.01f);
 }
 
+// A steady diagonal scroll, whichever way, moves DF's camera by the same number of tiles along x and y.
+void test_diagonal() {
+    for (const int right : {1, -1})
+        for (const int below : {1, -1}) {
+            cameras s;
+            for (int i = 0; i < 100; ++i) {
+                s.frame(0.0121f * float(right), 0.0121f * float(below), 10);
+                s.check_cover();
+            }
+            const df::coord2d target = s.virtual_camera.target; // 12.1 tiles on, so it moves to the 13th
+            assert(target.x == 100 + 13 * right && target.y == 100 + 13 * below);
+            assert(s.df_x() == (right > 0 ? 112 : 87) && s.df_y() == (below > 0 ? 112 : 87));
+            s.frame(0.1f * float(right), 0.1f * float(below), 45); // 4.5 tiles in one frame
+            s.check_cover();
+            assert(s.df_x() == (right > 0 ? 116 : 83) && s.df_y() == (below > 0 ? 116 : 83));
+        }
+}
+
+// Turning back again and again halfway through a tile, during a slow scroll down, leaves no gap.
+void test_zigzag() {
+    cameras s;
+    s.frame(0.025f, 0, 20); // half a tile to the right
+    s.check_cover();
+    for (int i = 0; i < 10; ++i) {
+        s.frame(-0.025f, 0.001f, 20);
+        s.check_cover();
+        assert(near(s.virtual_x(), 100));
+        s.frame(0.025f, 0.001f, 20);
+        s.check_cover();
+        assert(near(s.virtual_x(), 100.5f) && s.df_x() == 100);
+    }
+    assert(s.df_y() == 100 && s.virtual_camera.target.y == 101 && near(s.virtual_camera.pos.y, 100.4f));
+}
+
 // If the virtual camera is half a tile into the tile that DF's camera is on, DF's picture is drawn half a tile
 // to the left: 16 pixels at zoom 128.
 void test_shift() {
@@ -379,6 +413,8 @@ int main() {
     test_random_scrolling();
     test_catch_up_speed();
     test_slowest_speed();
+    test_diagonal();
+    test_zigzag();
     test_shift();
     test_minimap();
     test_keys();
