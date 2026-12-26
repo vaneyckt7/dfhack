@@ -536,7 +536,7 @@ template <class DfFill> void fill_incomplete_tiles(DfFill df_fill) {
     const icons_in_view last_icons = virtual_icons ? std::move(*virtual_icons) : icons_in_view(last_fill.df_view);
     const icons_in_view df_icons(df_view);
     virtual_icons.emplace(virtual_view);
-    icon_corrections.clear();
+    const auto last_corrections = std::exchange(icon_corrections, {});
     const auto look_at_places = [&](const icons_in_view &shown) {
         for (const auto &[place, area_id] : shown.area_ids)
             if (border.tiles.count(place.tile) || !has_right_value(place, df_view, df_icons))
@@ -546,6 +546,11 @@ template <class DfFill> void fill_incomplete_tiles(DfFill df_fill) {
     look_at_places(df_icons);
     look_at_places(*virtual_icons);
     read_icons<true>(last_fill.df_view, last_icons);
+    // Where the last corrections lacked a value we wrote a 0 ourselves: that says nothing about DF's value.
+    for (const auto &[place, value] : last_corrections)
+        if (!value && virtual_view.contains(place.tile))
+            if (auto &new_value = icon_corrections[place]; new_value == 0)
+                new_value.reset();
 
     const auto next_fill = [&] {
         std::lock_guard<std::mutex> lock(mtx);
