@@ -189,12 +189,15 @@ void point_viewport_at(viewport_tile &tile, df::graphic_viewportst &vp) {
 std::mutex mtx;
 smooth_scroll::virtual_camera virtual_camera;
 smooth_scroll::border_tiles<tile_graphics> border;
-// The icons of the stockpiles and zones that were in a fill during this scroll, by building id.
-struct area_icon {
-    int32_t value = 0; // in DF's array: what it looks like
-    std::optional<df::coord2d> border_tile; // where put_icons_in_border put it
+// What the icons of the stockpiles and zones look like that were in a fill during this scroll, by building id.
+std::unordered_map<int32_t, int32_t> icons;
+// The places in the border that have an icon now.
+struct border_icon {
+    df::coord2d tile;
+    size_t slot;
+    int32_t viewport_tile::*value;
 };
-std::unordered_map<int32_t, area_icon> icons;
+std::vector<border_icon> border_icons;
 // The edge tiles in a viewport that need something from the border, while DF's camera stays where it is.
 struct edge_tile {
     size_t slot;
@@ -317,20 +320,16 @@ template <bool old> void take_icons(const smooth_scroll::df_view &fill) {
             area_id_at[vp->*(old ? kind.old_array : kind.array) + array_index(vp, *tile - fill.df_camera)] = area->id;
     });
     for (const auto &[icon, area_id] : area_id_at)
-        icons[area_id].value = std::exchange(*icon, 0);
+        icons[area_id] = std::exchange(*icon, 0);
 }
 
 // Puts each icon that DF did not draw in df_view where DF would draw it if its fill had all of
 // virtual_view, instead of where it was before DF's camera moved.
 void put_icons_in_border(const smooth_scroll::df_view &df_view, const smooth_scroll::df_view &virtual_view) {
-    each_area_with_icon([&](auto *area, const icon_kind &kind, size_t slot) {
-        const auto icon = icons.find(area->id);
-        if (icon == icons.end() || !icon->second.border_tile)
-            return;
-        if (const auto found = border.tiles.find(*icon->second.border_tile); found != border.tiles.end())
-            found->second.graphics[slot].*kind.value = 0;
-        icon->second.border_tile.reset();
-    });
+    for (const auto &[tile, slot, value] : border_icons)
+        if (const auto found = border.tiles.find(tile); found != border.tiles.end())
+            found->second.graphics[slot].*value = 0;
+    border_icons.clear();
     each_area_with_icon([&](auto *area, const icon_kind &kind, size_t slot) {
         const auto tile = icon_place(area, kind, virtual_view);
         const auto found = tile ? border.tiles.find(*tile) : border.tiles.end();
@@ -339,9 +338,9 @@ void put_icons_in_border(const smooth_scroll::df_view &df_view, const smooth_scr
         // Of the icons on one tile, the last one counts, even if DF has that one in df_view already.
         const auto icon = icons.find(area->id);
         const bool needed = icon != icons.end() && !icon_place(area, kind, df_view);
-        found->second.graphics[slot].*kind.value = needed ? icon->second.value : 0;
+        found->second.graphics[slot].*kind.value = needed ? icon->second : 0;
         if (needed)
-            icon->second.border_tile = tile;
+            border_icons.push_back({*tile, slot, kind.value});
     });
 }
 
@@ -446,6 +445,7 @@ void before_fill() {
     if (virtual_camera.is_at(df_camera_before_fill)) {
         border.tiles.clear();
         icons.clear();
+        border_icons.clear();
     }
     if (minimap.should_redraw(df_camera_before_fill != old_df_camera, scrolled, now)) {
         game->minimap.update = 1;
@@ -504,20 +504,21 @@ template <class DfFill> void fill_incomplete_tiles(DfFill df_fill) {
         std::lock_guard<std::mutex> lock(mtx);
         return border.fill_for_incomplete_tile(shift, df_view);
     };
-    bool camera_stayed = true;
-    while (const auto fill = camera_stayed ? next_fill() : std::nullopt)
-        camera_stayed = fill_tiles(*fill, shift, df_fill);
+    while (const auto fill = next_fill())
+        if (!fill_tiles(*fill, shift, df_fill))
+            return;
 
-    // An icon in the border that DF has not drawn yet: fill df_view moved by one tile, so that it has the icon.
+    // An icon in the border that DF has not drawn yet: fill as many tiles as df_view has, from each corner
+    // of virtual_view, until one of these fills shows it. In the others another zone's icon is on top of it.
     each_area_with_icon([&](auto *area, const icon_kind &kind, size_t) {
-        if (!camera_stayed || icons.count(area->id) || icon_place(area, kind, df_view))
+        if (icons.count(area->id) || icon_place(area, kind, df_view) || !icon_place(area, kind, virtual_view))
             return;
-        const auto tile = icon_place(area, kind, virtual_view);
-        if (!tile)
-            return;
-        // In a smaller fill, the icon of another zone could be on top of this one.
-        camera_stayed = fill_tiles({df_view.df_camera + (*tile - df_view.closest_tile(*tile)), df_view.dim_x, df_view.dim_y},
-                                   shift, df_fill);
+        for (const int32_t x : {0, virtual_view.dim_x - df_view.dim_x})
+            for (const int32_t y : {0, virtual_view.dim_y - df_view.dim_y}) {
+                const smooth_scroll::df_view fill = {virtual_view.df_camera + df::coord2d(x, y), df_view.dim_x, df_view.dim_y};
+                if (!icons.count(area->id) && icon_place(area, kind, fill))
+                    fill_tiles(fill, shift, df_fill);
+            }
     });
 }
 
