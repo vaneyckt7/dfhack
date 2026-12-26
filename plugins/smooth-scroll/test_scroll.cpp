@@ -6,7 +6,8 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
+#include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -16,22 +17,78 @@ using namespace smooth_scroll;
 
 namespace {
 
-constexpr int32_t dim_x = 25, dim_y = 17;
+// Each tile of the map has its own number, so that a test can tell which one is drawn.
+int32_t number(df::coord2d tile) { return (tile.x + 500) * 1000 + tile.y + 500; }
 
-// DF's camera and the virtual camera as the plugin moves them, one call per frame. Each tile of
-// the map has its own number, so that a test can tell which one is drawn.
+// On this map each tile has a building with a top, a creature that sticks out of it in five directions,
+// and a wall and slopes with shadows on all 8 tiles around it. So each tile has all the parts there are,
+// by the names that DF has for them. The value of a part is the number of its owner. There is mud
+// everywhere, so each tile's spatter joins that of the four neighbours next to it.
+struct test_graphics {
+    int32_t own = 0;
+    uint8_t spatter_joins = 0; // these neighbours
+    int32_t screentexpos_signpost = 0, screentexpos_up_creature = 0, screentexpos_upleft_creature = 0,
+            screentexpos_upright_creature = 0, screentexpos_left_creature = 0, screentexpos_right_creature = 0;
+    uint32_t screentexpos_shadow_flag = 0;
+
+    // As the plugin does for an edge tile.
+    void add_from_border(const test_graphics &from, uint8_t owners) {
+        assert(from.own == own);
+#define ADD(owner, name) if ((owners & owner) && !name) name = from.name;
+        SMOOTH_SCROLL_PARTS(ADD)
+#undef ADD
+        screentexpos_shadow_flag |= from.screentexpos_shadow_flag & shadow_bits(owners);
+        spatter_joins = from.spatter_joins;
+    }
+};
+
+// What a tile looks like if DF knows these tiles. This says once more, by itself, where each part comes
+// from, so that a mistake in scroll.h shows. DF's names for the shadows are in the comments.
+template <class Known> test_graphics graphics_with(df::coord2d tile, Known known) {
+    const auto owner_at = [&](int32_t dx, int32_t dy) {
+        const df::coord2d owner = tile + df::coord2d(dx, dy);
+        return known(owner) ? number(owner) : 0;
+    };
+    test_graphics graphics;
+    graphics.own = number(tile);
+    graphics.spatter_joins = neighbours_where(tile, known) & (north | south | west | east);
+    graphics.screentexpos_signpost = owner_at(0, 1);
+    graphics.screentexpos_up_creature = owner_at(0, 1);
+    graphics.screentexpos_upleft_creature = owner_at(1, 1); // its body is to the lower right
+    graphics.screentexpos_upright_creature = owner_at(-1, 1);
+    graphics.screentexpos_left_creature = owner_at(1, 0);
+    graphics.screentexpos_right_creature = owner_at(-1, 0);
+    const struct { int32_t dx, dy; std::vector<int> bits; } shadows[] = {
+        {0, 0, {1, 2}},                                  // ACCEPTS_SHADOW, IS_SHADOW_WALL: the tile itself
+        {0, -1, {3, 23, 24, 25}}, {0, 1, {4, 12, 13, 14}}, // WALL_TO_N and x_S_OF_x, WALL_TO_S and x_N_OF_x
+        {-1, 0, {5, 17, 19, 21}}, {1, 0, {6, 16, 18, 20}}, // WALL_TO_W and x_E_OF_x, WALL_TO_E and x_W_OF_x
+        {-1, -1, {7, 26}}, {1, -1, {8, 22}}, {-1, 1, {9, 15}}, {1, 1, {10, 11}}};
+    for (const auto &shadow : shadows)
+        if (owner_at(shadow.dx, shadow.dy))
+            for (const int bit : shadow.bits)
+                graphics.screentexpos_shadow_flag |= 1u << (bit - 1);
+    return graphics;
+}
+
+// What DF puts in its arrays for a tile: it leaves out the parts of owners outside the fill.
+test_graphics fill_tile(df::coord2d tile, const df_view &fill) {
+    assert(fill.contains(tile)); // DF's arrays have no other tiles
+    return graphics_with(tile, [&](df::coord2d owner) { return fill.contains(owner); });
+}
+
+// DF's camera and the virtual camera as the plugin moves them, one call per frame.
 struct cameras {
     smooth_scroll::virtual_camera virtual_camera;
-    border_tiles<int32_t> border;
+    border_tiles<test_graphics> border;
+    int32_t dim_x = 25, dim_y = 17;
     int32_t df_x, df_y;
     int32_t zoom = 32;
-    int tiles_filled = 0;
+    int extra_fills = 0;
 
     cameras() { jump_to(100, 100); }
 
-    static int32_t number(int32_t tx, int32_t ty) { return (tx + 500) * 1000 + ty + 500; }
     df::coord2d df_camera() const { return df::coord2d(df_x, df_y); }
-    static df_view view_at(int32_t x, int32_t y) { return {df::coord2d(x, y), dim_x, dim_y}; }
+    df_view view_at(int32_t x, int32_t y) const { return {df::coord2d(x, y), dim_x, dim_y}; }
     df_view view() const { return view_at(df_x, df_y); }
     float virtual_x() const { return virtual_camera.pos.x; }
     // Puts both cameras there, as when something else moved DF's.
@@ -48,29 +105,69 @@ struct cameras {
         if (df_x != px || df_y != py)
             update_border(px, py);
         if (virtual_camera.is_at(df_camera()))
-            border.graphics.clear();
-        fill_tiles_without_graphics(px, py);
+            border.tiles.clear();
+        fill_incomplete_tiles();
     }
     // As the plugin does, after the tiles that left df_view are copied.
-    void fill_tiles_without_graphics(int32_t from_x, int32_t from_y) {
-        const auto tiles = border.tiles_without_graphics(virtual_camera.shift_px(df_camera(), zoom), view());
-        assert(tiles.size() <= size_t(std::abs(df_x - from_x) + std::abs(df_y - from_y)));
-        for (const auto &t : tiles)
-            border.graphics[t] = number(t.x, t.y);
-        tiles_filled += int(tiles.size());
+    void fill_incomplete_tiles() {
+        const auto shift = virtual_camera.shift_px(df_camera(), zoom);
+        while (const auto fill = border.fill_for_incomplete_tile(shift, view())) {
+            const df_view virtual_view = view().with_border(shift);
+            for (int32_t x = 0; x < fill->dim_x; ++x)
+                for (int32_t y = 0; y < fill->dim_y; ++y)
+                    assert(virtual_view.contains(fill->df_camera + df::coord2d(x, y)));
+            border.add_graphics(*fill, view(), shift, [&](df::coord2d tile, test_graphics &graphics) {
+                graphics = fill_tile(tile, *fill);
+            });
+            ++extra_fills;
+            assert(extra_fills < 100000); // each fill must complete a tile
+        }
     }
     void update_border(int32_t from_x, int32_t from_y) {
         const df_view old_df_view = view_at(from_x, from_y);
-        border.update_graphics(old_df_view, view(), [&](df::coord2d tile) {
-            // DF's arrays have no other tiles.
-            assert(old_df_view.contains(tile));
-            return number(tile.x, tile.y);
+        const auto shift = virtual_camera.shift_px(df_camera(), zoom);
+        border.update_graphics(old_df_view, view(), shift, [&](df::coord2d tile, test_graphics &graphics) {
+            graphics = fill_tile(tile, old_df_view);
         });
     }
 
-    // Checks that the map covers virtual_view: every pixel drawn once, and each border tile in it
-    // with the right graphics.
+    // Checks each tile in virtual_view: it has its own graphics, the parts of all tiles around it that
+    // are in virtual_view, and spatter that joins theirs, whether these are in df_view or in the border.
+    void check_parts() const {
+        const auto shift = virtual_camera.shift_px(df_camera(), zoom);
+        const df_view now = view();
+        const auto check = [&](df::coord2d tile, const test_graphics &graphics) {
+            const auto needed = graphics_with(tile, [&](df::coord2d owner) { return now.in_virtual_view(owner, shift); });
+            const auto all = graphics_with(tile, [](df::coord2d) { return true; });
+            // A part of an owner outside virtual_view may be there or not, but no part is ever wrong.
+#define CHECK(owner, name) assert(graphics.name == all.name || (!graphics.name && !needed.name));
+            CHECK(, own)
+            SMOOTH_SCROLL_PARTS(CHECK)
+#undef CHECK
+            assert(!(needed.screentexpos_shadow_flag & ~graphics.screentexpos_shadow_flag));
+            assert(!(needed.spatter_joins & ~graphics.spatter_joins));
+        };
+        std::map<df::coord2d, test_graphics> in_df_view;
+        for (int32_t x = 0; x < dim_x; ++x)
+            for (int32_t y = 0; y < dim_y; ++y)
+                in_df_view[df_camera() + df::coord2d(x, y)] = fill_tile(df_camera() + df::coord2d(x, y), now);
+        border.each_edge_tile_at_border(shift, now, [&](df::coord2d tile, const test_graphics &graphics, uint8_t owners) {
+            // Only those in the border: the parts of the others are in df_view, and may be newer there.
+            assert(owners == neighbours_where(tile, [&](df::coord2d owner) {
+                return now.in_virtual_view(owner, shift) && !now.contains(owner);
+            }));
+            in_df_view.at(tile).add_from_border(graphics, owners);
+        });
+        for (const auto &[tile, graphics] : in_df_view)
+            check(tile, graphics);
+        now.each_border_tile_in_virtual_view(shift, [&](df::coord2d tile) {
+            check(tile, border.tiles.at(tile).graphics);
+        });
+    }
+
+    // Checks that the map covers virtual_view: every pixel drawn once, with the right graphics.
     void check_cover() {
+        check_parts();
         const auto shift = virtual_camera.shift_px(df_camera(), zoom);
         const int32_t t = tile_start_px(zoom, 1);
         const int32_t w = tile_start_px(zoom, dim_x), h = tile_start_px(zoom, dim_y);
@@ -90,7 +187,6 @@ struct cameras {
             }
         view().each_border_tile_in_virtual_view(shift, [&](df::coord2d tile) {
             mark(shift.x + tile_start_px(zoom, tile.x - df_x), shift.y + tile_start_px(zoom, tile.y - df_y));
-            assert(border.graphics.at(tile) == number(tile.x, tile.y));
         });
         for (const auto d : drawn)
             assert(d);
@@ -120,15 +216,15 @@ void test_held_key_moves_the_map() {
                     assert(near(s.virtual_x(), 100 + v * float(ms) * float(i)));
                     assert((float(s.df_x) - s.virtual_x()) * (v > 0 ? 1 : -1) >= 0);
                     assert(std::fabs(float(s.df_x) - s.virtual_x()) < 1);
-                    s.check_cover();
                 }
+                s.check_cover();
                 const int32_t end = s.df_x;
                 const float from = s.virtual_x();
                 s.frame(0, 0, 1);
                 assert(near(std::fabs(s.virtual_x() - from), std::min(std::fabs(v), std::fabs(float(end) - from))));
                 s.frame(0, 0, 1000);
                 assert(s.df_x == end && s.virtual_x() == float(end) && s.df_y == 100);
-                assert(s.tiles_filled == 0); // only a diagonal scroll has them
+                assert(s.extra_fills == 0); // only a diagonal scroll needs them
             }
 }
 
@@ -182,26 +278,31 @@ void test_big_step() {
     s.check_cover();
 }
 
-// Any keys at any time, straight or diagonal, leave no gap.
+// Any keys at any time, straight or diagonal, leave no gap and lose no part. Also in views of a few
+// tiles, and at speeds where the camera moves past a whole view in one frame.
 void test_random_scrolling() {
     uint32_t seed = 12345;
     const auto rnd = [&](uint32_t n) {
         seed = seed * 1103515245u + 12345u;
         return (seed >> 8) % n;
     };
-    for (const int32_t zoom : {16, 20, 32}) {
-        cameras s;
-        s.zoom = zoom;
-        int vx = 0, vy = 0;
-        for (int i = 0; i < 4000; ++i) {
-            if (rnd(10) == 0) {
-                vx = int(rnd(3)) - 1;
-                vy = int(rnd(3)) - 1;
+    for (const int32_t zoom : {16, 20, 32})
+        for (const float speed : {0.005f, 0.025f, 0.2f})
+            for (const auto &[dim_x, dim_y] : {std::pair{8, 5}, {3, 2}, {1, 4}, {1, 1}}) {
+                cameras s;
+                s.zoom = zoom;
+                s.dim_x = dim_x;
+                s.dim_y = dim_y;
+                int vx = 0, vy = 0;
+                for (int i = 0; i < 150; ++i) {
+                    if (rnd(10) == 0) {
+                        vx = int(rnd(3)) - 1;
+                        vy = int(rnd(3)) - 1;
+                    }
+                    s.frame(speed * float(vx), speed * float(vy), 5 + rnd(35));
+                    s.check_cover();
+                }
             }
-            s.frame(0.025f * float(vx), 0.025f * float(vy), 5 + rnd(35));
-            s.check_cover();
-        }
-    }
 }
 
 // After the key is let go the virtual camera catches up at the speed it had last, not at an earlier
@@ -227,18 +328,20 @@ void test_slowest_speed() {
     assert(std::fabs(s.virtual_x() - 101) < 0.01f);
 }
 
-// A steady diagonal scroll has two border tiles without graphics for each tile it moves, each
-// filled once.
+// A steady diagonal scroll, whichever way, needs two extra fills for each tile it moves, also for the parts.
 void test_diagonal() {
-    cameras s;
-    for (int i = 0; i < 100; ++i) {
-        s.frame(0.0121f, 0.0121f, 10);
-        s.check_cover();
-    }
-    assert(s.df_x == 113 && s.df_y == 113 && s.tiles_filled == 2 * 13);
-    s.frame(0.1f, 0.1f, 45); // 4.5 tiles in one frame
-    s.check_cover();
-    assert(s.df_x == 117 && s.tiles_filled == 2 * 17);
+    for (const int right : {1, -1})
+        for (const int below : {1, -1}) {
+            cameras s;
+            for (int i = 0; i < 100; ++i) {
+                s.frame(0.0121f * float(right), 0.0121f * float(below), 10);
+                s.check_cover();
+            }
+            assert(s.df_x == 100 + 13 * right && s.df_y == 100 + 13 * below && s.extra_fills == 2 * 13);
+            s.frame(0.1f * float(right), 0.1f * float(below), 45); // 4.5 tiles in one frame
+            s.check_cover();
+            assert(s.df_x == 100 + 17 * right && s.extra_fills == 2 * 17);
+        }
 }
 
 // Turning back again and again halfway through a tile, during a diagonal scroll, still draws the
@@ -256,8 +359,8 @@ void test_zigzag() {
     assert(s.df_y == 101 && s.virtual_camera.pos.y < 100.5f);
 }
 
-// Any move of DF's camera, also past the edge of the map and of more than a df_view, copies the
-// right tiles.
+// Any move of DF's camera, also past the edge of the map and of more than a df_view, keeps the tiles
+// that virtual_view needs and no others.
 void test_border_after_any_move() {
     uint32_t seed = 1;
     const auto rnd = [&](uint32_t n) {
@@ -265,25 +368,33 @@ void test_border_after_any_move() {
         return int32_t((seed >> 8) % n);
     };
     cameras s;
+    s.dim_x = 8;
+    s.dim_y = 5;
     s.df_x = s.df_y = 0;
-    for (int i = 0; i < 20000; ++i) {
-        const int32_t from_x = s.df_x, from_y = s.df_y, most = i % 10 ? 3 : 40;
-        s.df_x = std::clamp(from_x + rnd(uint32_t(2 * most + 1)) - most, -60, 60);
-        s.df_y = std::clamp(from_y + rnd(uint32_t(2 * most + 1)) - most, -60, 60);
+    for (int i = 0; i < 4000; ++i) {
+        const int32_t from_x = s.df_x, from_y = s.df_y, most = i % 10 ? 3 : 12;
+        s.df_x = std::clamp(from_x + rnd(uint32_t(2 * most + 1)) - most, -20, 20);
+        s.df_y = std::clamp(from_y + rnd(uint32_t(2 * most + 1)) - most, -20, 20);
+        s.virtual_camera.pos = {float(s.df_x) + float(rnd(3) - 1) / 2, float(s.df_y) + float(rnd(3) - 1) / 2};
+        const auto shift = s.virtual_camera.shift_px(s.df_camera(), s.zoom);
         s.update_border(from_x, from_y);
-        // Only tiles next to df_view.
-        for (const auto &[tile, graphics] : s.border.graphics)
-            assert(tile.x >= s.df_x - 1 && tile.x <= s.df_x + dim_x && tile.y >= s.df_y - 1 &&
-                   tile.y <= s.df_y + dim_y && !s.view().contains(tile));
-        for (int32_t tx = s.df_x - 1; tx < s.df_x + dim_x + 1; ++tx)
-            for (int32_t ty = s.df_y - 1; ty < s.df_y + dim_y + 1; ++ty) {
+        for (const auto &[tile, kept] : s.border.tiles) {
+            assert(s.view().in_virtual_view(tile, shift) && (!s.view().contains(tile) || s.view().in_edge(tile)));
+            // A neighbour that was out of virtual_view for a while can have changed.
+            assert(!(kept.known_neighbours & ~neighbours_where(tile, [&](df::coord2d neighbour) {
+                return s.view().in_virtual_view(neighbour, shift);
+            })));
+        }
+        for (int32_t tx = s.df_x - 1; tx < s.df_x + s.dim_x + 1; ++tx)
+            for (int32_t ty = s.df_y - 1; ty < s.df_y + s.dim_y + 1; ++ty) {
                 const auto in = [&](int32_t vx, int32_t vy) {
-                    return tx >= vx && tx < vx + dim_x && ty >= vy && ty < vy + dim_y;
+                    return tx >= vx && tx < vx + s.dim_x && ty >= vy && ty < vy + s.dim_y;
                 };
-                const auto found = s.border.graphics.find(df::coord2d(tx, ty));
-                const bool known = found != s.border.graphics.end();
-                assert(known || in(s.df_x, s.df_y) || !in(from_x, from_y));
-                assert(!known || found->second == cameras::number(tx, ty));
+                const auto found = s.border.tiles.find(df::coord2d(tx, ty));
+                const bool known = found != s.border.tiles.end();
+                const bool needed = !in(s.df_x, s.df_y) && s.view().in_virtual_view(df::coord2d(tx, ty), shift);
+                assert(known || !needed || !in(from_x, from_y));
+                assert(!known || found->second.graphics.own == number(df::coord2d(tx, ty)));
             }
     }
 }
@@ -294,12 +405,12 @@ void test_border_at_rest() {
     s.frame(0.025f, 0, 20);
     s.frame(0, 0.025f, 20); // now only y is behind
     assert(s.virtual_x() == float(s.df_x) && s.virtual_camera.pos.y != float(s.df_y));
-    assert(!s.border.graphics.empty());
+    assert(!s.border.tiles.empty());
     s.frame(0.025f, 0, 20); // and now only x
     assert(s.virtual_x() != float(s.df_x) && s.virtual_camera.pos.y == float(s.df_y));
-    assert(!s.border.graphics.empty());
+    assert(!s.border.tiles.empty());
     s.frame(0, 0, 20);
-    assert(s.border.graphics.empty());
+    assert(s.border.tiles.empty());
 }
 
 // If DF's camera is half a tile to the right of the virtual camera, DF's picture is drawn half a
@@ -326,11 +437,41 @@ void test_shift() {
     for (int32_t zoom = 16; zoom <= 768; ++zoom) {
         const auto shift = v.shift_px(df_camera, zoom);
         assert(shift.x + tile_start_px(zoom, -1) <= 0);
-        assert(shift.y + tile_start_px(zoom, dim_y + 1) >= tile_start_px(zoom, dim_y));
+        assert(shift.y + tile_start_px(zoom, 18) >= tile_start_px(zoom, 17)); // a df_view of 17 rows
     }
 
     v.jump_to(df_camera);
     assert(v.is_at(df_camera) && v.pos.x == 11 && v.pos.y == 20);
+}
+
+// virtual_view has one more column or row, on the side where the shift leaves room.
+void test_virtual_view() {
+    const df_view view = {df::coord2d(10, 20), 5, 4};
+    for (const int32_t x : {-7, 0, 7})
+        for (const int32_t y : {-7, 0, 7}) {
+            const df_view all = view.with_border({x, y});
+            assert(all.df_camera == df::coord2d(x > 0 ? 9 : 10, y > 0 ? 19 : 20));
+            assert(all.dim_x == (x ? 6 : 5) && all.dim_y == (y ? 5 : 4));
+        }
+}
+
+// The icon is at the first tile in df_view, column by column, or above it.
+void test_icon_place() {
+    // An L: column 3 has only its lowest tile, columns 4 and 5 have all three.
+    const auto has_tile = [](df::coord2d tile) { return tile.x > 3 || tile.y == 7; };
+    const auto place = [&](df_view view, df::coord2d from_tile) {
+        return view.icon_place(df::coord2d(3, 5), df::coord2d(5, 7), from_tile, has_tile);
+    };
+    const df::coord2d on(0, 0), above(0, -1);
+    assert(place({df::coord2d(0, 0), 20, 20}, on) == df::coord2d(3, 7));
+    assert(place({df::coord2d(0, 0), 20, 20}, above) == df::coord2d(3, 6));
+    assert(place({df::coord2d(4, 0), 20, 20}, on) == df::coord2d(4, 5));
+    assert(place({df::coord2d(0, 0), 20, 7}, on) == df::coord2d(4, 5)); // without row 7
+    assert(place({df::coord2d(4, 6), 20, 20}, on) == df::coord2d(4, 6));
+    assert(!place({df::coord2d(4, 6), 20, 20}, above)); // row 5 is not in the view
+    assert(!place({df::coord2d(0, 0), 4, 7}, on)); // has the box in it, but none of the tiles
+    assert(place({df::coord2d(5, 7), 1, 1}, on) == df::coord2d(5, 7)); // the last tile
+    assert(!place({df::coord2d(6, 0), 20, 20}, on));
 }
 
 // The minimap is redrawn at the first move, now and then during a scroll, and once at its end.
@@ -521,6 +662,8 @@ int main() {
     test_border_after_any_move();
     test_border_at_rest();
     test_shift();
+    test_virtual_view();
+    test_icon_place();
     test_minimap();
     test_keys();
     test_default_keys();
