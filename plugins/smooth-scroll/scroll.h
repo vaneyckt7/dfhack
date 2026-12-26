@@ -126,8 +126,8 @@ inline uint32_t shadow_bits(uint8_t owners) {
     return bits;
 }
 
-// A df_view: which part of the map DF's camera sees from one place. It always starts at a whole
-// tile, so it cannot describe virtual_view, which can start partway into one.
+// A df_view: which part of the map DF's camera sees from one place, in whole tiles. virtual_view can
+// start partway into a tile; with_border gives the whole tiles that it is in.
 struct df_view {
     df::coord2d df_camera;
     int32_t dim_x = 0, dim_y = 0; // how many columns and rows of tiles it has
