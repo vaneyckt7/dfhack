@@ -9,7 +9,7 @@
 //
 // A picture that is shifted to the left or up leaves a gap on the right or at the bottom. So this plugin has
 // DF make its viewports one column and one row larger than fit in the window, for as long as it is
-// enabled: the extra tiles. DF fills and draws those as it does all others, so everything in them is
+// enabled in fort mode: the extra tiles. DF fills and draws those as it does all others, so everything in them is
 // right. DF makes its viewports as large as its window when that or the zoom changes, so we tell it
 // then that its window is one tile larger. The memory of the viewports stays DF's.
 //
@@ -25,9 +25,8 @@
 //   update_all hook       puts DF's origin back, and DF draws the interface
 // And when DF makes its viewports, because of a zoom, a new window size, or this plugin turning on or off:
 //   set_viewport_zoom_factor           DF calls this just before: makes its window one tile larger
-//   resize, grid_resize, tidy_tile_cache
-//                                      the first of these that ends or starts after that: puts the size
-//                                      of the window back
+//   resize, grid_resize, zoom          DF makes them in these, or else in its main loop, which then calls
+//   tidy_tile_cache                    this: the first to run after that puts the size of the window back
 // The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
 // which DFHack calls the render thread. While DF's own logic, feed and render run, the mouse is
 // shifted too, so that DF takes it to be over the tile that is drawn under it.
@@ -72,6 +71,7 @@
 #include "df/renderer_2d_base.h"
 #include "df/viewscreen_dwarfmodest.h"
 #include "df/world.h"
+#include "df/zoom_commands.h"
 
 #include "scroll.h"
 
@@ -97,14 +97,15 @@ namespace {
 std::mutex mtx;
 smooth_scroll::virtual_camera virtual_camera;
 smooth_scroll::minimap_redraw minimap;
-std::mutex resize_mtx; // held while DF resizes its window: plugin_shutdown waits for it
+// Held while DF makes its viewports in one of our hooks: plugin_shutdown waits for it. DF's resize calls grid_resize.
+std::recursive_mutex resize_mtx;
 std::mutex key_mtx; // for held: a key event can come in while the feed hook runs
 smooth_scroll::held_keys held;
 float tiles_per_second = smooth_scroll::default_speed; // while a key is held
 uint32_t frame_ms = 0; // when the virtual camera last moved on
 // How far DF's picture is drawn from its normal place, in pixels; decided before each fill.
 DFHack::Coord2d<int32_t> shift(0, 0);
-// Whether DF's viewports have the extra tiles.
+// Whether DF's viewports have the extra tiles, or get them now.
 std::atomic<bool> has_extra_tiles = false;
 // The size of DF's window in pixels, while DF takes it to be one tile larger.
 std::optional<DFHack::Coord2d<int32_t>> window_px;
@@ -121,34 +122,25 @@ uint32_t now_ms() {
 
 // Only fort mode has scroll keys to hold, and text mode cannot draw part of a tile. In other modes
 // everything is left to DF.
-bool active() {
-    return is_enabled && has_extra_tiles && *gamemode == df::game_mode::DWARF && Screen::inGraphicsMode();
+bool needs_extra_tiles() {
+    return is_enabled && *gamemode == df::game_mode::DWARF && Screen::inGraphicsMode();
+}
+
+bool active() { return has_extra_tiles && needs_extra_tiles(); }
+
+// Has DF make its viewports again at the start of its next draw, as it does for a zoom, if they should have the extra
+// tiles and do not, or the other way around. Call with mtx held.
+void correct_viewports() {
+    if (has_extra_tiles != needs_extra_tiles())
+        gps->main_thread_requesting_reshape = true;
 }
 
 df::coord2d df_camera_now() { return df::coord2d(*window_x, *window_y); }
 
-// Makes DF take its window to be one tile larger, just before it makes its viewports.
-void add_extra_tiles(int32_t viewport_zoom_factor) {
-    std::lock_guard<std::mutex> lock(mtx);
-    if (!is_enabled) {
-        has_extra_tiles = false;
-        return;
-    }
-    if (window_px)
-        return;
-    window_px.emplace(gps->screen_pixel_x, gps->screen_pixel_y);
-    gps->screen_pixel_x += viewport_zoom_factor / 4; // the size of a tile, as DF rounds it here
-    gps->screen_pixel_y += viewport_zoom_factor / 4;
-}
-
-// Puts the size of DF's window back, once DF made its viewports.
+// Puts the size of DF's window back, once DF made its viewports. Call with mtx held.
 void restore_window_px() {
-    std::lock_guard<std::mutex> lock(mtx);
     if (!window_px)
         return;
-    const auto *main = gps->main_viewport;
-    const int32_t tile_px = gps->viewport_zoom_factor / 4;
-    has_extra_tiles = main && (main->dim_x - 1) * tile_px >= window_px->x && (main->dim_y - 1) * tile_px >= window_px->y;
     gps->screen_pixel_x = window_px->x;
     gps->screen_pixel_y = window_px->y;
     window_px.reset();
@@ -162,6 +154,18 @@ void restore_window_px() {
         port->clipy[1] = port->dim_y - 1;
         port->top_left_corner_x = port->pixel_perc_x == 100 ? 0 : gps->screen_pixel_x - (port->dim_x + 1) * 16;
     }
+}
+
+// Makes DF take its window to be one tile larger, just before it makes its viewports. Call with mtx held.
+void add_extra_tiles(int32_t viewport_zoom_factor) {
+    restore_window_px(); // DF can make its viewports twice in a row
+    has_extra_tiles = needs_extra_tiles();
+    if (!has_extra_tiles)
+        return;
+    window_px.emplace(gps->screen_pixel_x, gps->screen_pixel_y);
+    gps->screen_pixel_x += viewport_zoom_factor / 4; // the size of a tile, as DF rounds it here
+    gps->screen_pixel_y += viewport_zoom_factor / 4;
+    frame_ms = now_ms(); // no scroll for the time before
 }
 
 // Shifts what is drawn from the origin. The map can start a few pixels below
@@ -325,12 +329,21 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         const std::set<df::interface_key> keys = *input;
         const df::coord2d old_df_camera = df_camera_now();
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
+        const bool was_requested = gps->main_thread_requesting_reshape;
         {
             mouse_on_map mouse;
             INTERPOSE_NEXT(feed)(input);
         }
         if (!active())
             return;
+        if (!was_requested && gps->main_thread_requesting_reshape) {
+            // DF zoomed, and moved its camera to keep the same tile in the middle. It took the old middle from its
+            // viewport, with the extra tiles, but the new one from its window, so its camera can be a tile too far.
+            const auto middle_moved = [](int32_t dim) { return dim / 2 - (dim - 1) / 2; };
+            *window_x -= middle_moved(gps->main_viewport->dim_x);
+            *window_y -= middle_moved(gps->main_viewport->dim_y);
+            return;
+        }
         const df::coord2d df_moved = df_camera_now() - old_df_camera;
         std::lock_guard<std::mutex> lock(key_mtx);
         for (const auto &k : df_scroll_keys) {
@@ -384,6 +397,19 @@ void clear_our_leftovers() {
         leftover = 0;
 }
 
+// DF's window has its own size before and after a call in which DF makes its viewports.
+class making_viewports {
+    std::lock_guard<std::recursive_mutex> lock{resize_mtx};
+    static void restore() {
+        std::lock_guard<std::mutex> state_lock(mtx);
+        restore_window_px();
+    }
+
+public:
+    making_viewports() { restore(); }
+    ~making_viewports() { restore(); }
+};
+
 struct renderer_hook : df::renderer_2d_base {
     typedef df::renderer_2d_base interpose_base;
 
@@ -413,24 +439,33 @@ struct renderer_hook : df::renderer_2d_base {
         INTERPOSE_NEXT(update_all)();
     }
 
-    // DF makes its viewports right after this call, either in the two after it or in its main loop. The main loop
+    // DF makes its viewports right after this call: in one of the three after it, or in its main loop. The main loop
     // then calls tidy_tile_cache, as in every frame, before it draws.
     DEFINE_VMETHOD_INTERPOSE(void, set_viewport_zoom_factor, (int32_t nfactor)) {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            add_extra_tiles(nfactor);
+        }
         INTERPOSE_NEXT(set_viewport_zoom_factor)(nfactor);
-        add_extra_tiles(nfactor);
     }
     DEFINE_VMETHOD_INTERPOSE(void, resize, (int32_t w, int32_t h)) {
-        std::lock_guard<std::mutex> lock(resize_mtx);
+        making_viewports in_here;
         INTERPOSE_NEXT(resize)(w, h);
-        restore_window_px();
     }
     DEFINE_VMETHOD_INTERPOSE(void, grid_resize, (int32_t w, int32_t h)) {
-        std::lock_guard<std::mutex> lock(resize_mtx);
+        making_viewports in_here;
         INTERPOSE_NEXT(grid_resize)(w, h);
-        restore_window_px();
+    }
+    DEFINE_VMETHOD_INTERPOSE(void, zoom, (df::zoom_commands command)) {
+        making_viewports in_here;
+        INTERPOSE_NEXT(zoom)(command);
     }
     DEFINE_VMETHOD_INTERPOSE(void, tidy_tile_cache, ()) {
-        restore_window_px();
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            restore_window_px();
+            correct_viewports(); // for another game mode, or when this plugin was turned on or off while DF made them
+        }
         INTERPOSE_NEXT(tidy_tile_cache)();
     }
 };
@@ -441,16 +476,13 @@ IMPLEMENT_VMETHOD_INTERPOSE_PRIO(renderer_hook, update_all, -100);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, set_viewport_zoom_factor);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, resize);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, grid_resize);
+IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, zoom);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, tidy_tile_cache);
 
 template <class Function> Function sdl_function(const char *name) {
     return reinterpret_cast<Function>(LookupPlugin(DFSDL::obtain_library_handle(), name));
 }
 using watch_call = void (*)(SDL_EventFilter, void *);
-
-// Has DF make its viewports again at the start of its next draw, as it does for a zoom: with the extra tiles if
-// this plugin is enabled.
-void make_viewports_again() { gps->main_thread_requesting_reshape = true; }
 
 bool hooks_applied = false;
 
@@ -463,6 +495,7 @@ void remove_hooks() {
     INTERPOSE_HOOK(renderer_hook, set_viewport_zoom_factor).remove();
     INTERPOSE_HOOK(renderer_hook, resize).remove();
     INTERPOSE_HOOK(renderer_hook, grid_resize).remove();
+    INTERPOSE_HOOK(renderer_hook, zoom).remove();
     INTERPOSE_HOOK(renderer_hook, tidy_tile_cache).remove();
     hooks_applied = false;
 }
@@ -507,6 +540,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
             !INTERPOSE_HOOK(renderer_hook, set_viewport_zoom_factor).apply() ||
             !INTERPOSE_HOOK(renderer_hook, resize).apply() ||
             !INTERPOSE_HOOK(renderer_hook, grid_resize).apply() ||
+            !INTERPOSE_HOOK(renderer_hook, zoom).apply() ||
             !INTERPOSE_HOOK(renderer_hook, tidy_tile_cache).apply()) {
             out.printerr("smooth-scroll: could not hook the map screen and the 2D renderer\n");
             remove_hooks();
@@ -521,8 +555,8 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         virtual_camera.jump_to(df_camera_now());
         shift = {0, 0};
         is_enabled = enable;
+        correct_viewports();
     }
-    make_viewports_again();
     return CR_OK;
 }
 
@@ -539,6 +573,7 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     remove_hooks();
     // No new map draw or resize comes here now, but one that already did must finish before the code is gone.
-    std::scoped_lock lock(mtx, resize_mtx);
+    std::scoped_lock lock(resize_mtx, mtx);
+    correct_viewports(); // DF may have made them just before with the extra tiles
     return CR_OK;
 }
