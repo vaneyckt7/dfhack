@@ -41,6 +41,8 @@
 //                         the border
 //   update_full_viewport  DF draws the arrays shifted, then the border tiles in virtual_view
 //   update_all hook       puts DF's origin back, and DF draws the interface
+//   set_viewport_zoom_factor
+//                         only when DF makes its viewports again: notes that the arrays are new
 // The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
 // which DFHack calls the render thread. While DF's own logic, feed and render run, the mouse is
 // shifted too, so that DF takes it to be over the tile that is drawn under it.
@@ -571,8 +573,6 @@ template <class DfFill> void fill_incomplete_tiles(DfFill df_fill) {
     };
     look_at_places(df_icons);
     look_at_places(*virtual_icons);
-    if (last_virtual_icons)
-        look_at_places(*last_virtual_icons);
     look_at_places(last_icons);
     read_icons<true>(last_fill.df_view, last_icons);
     // Where the last corrections lacked a value we wrote a 0 ourselves: that says nothing about DF's value.
@@ -820,8 +820,8 @@ IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, feed);
 
 // DF draws one row and one column of text squares too many, and never sets their size: it takes whatever was left in that
 // memory. Without this plugin that is a height of 0, but what our own calls leave there showed as a black line under the
-// toolbar. This puts zeros there. It must be a real call: then its memory is the same that DF's functions use next. The loop
-// stays for the same reason: the compiler leaves out `leftovers[512] = {}`, as nothing reads it.
+// toolbar. This puts zeros there. It must be a real call: then its memory is the same that DF's functions use next. And it
+// must be a loop over volatile values: the compiler leaves out `leftovers[512] = {}`, as nothing reads it.
 #ifdef _MSC_VER
 __declspec(noinline)
 #else
@@ -875,11 +875,22 @@ struct renderer_hook : df::renderer_2d_base {
         clear_our_leftovers();
         INTERPOSE_NEXT(update_all)();
     }
+
+    // DF calls this whenever it makes its viewports again, also if they stay the same size. The new arrays are empty, but
+    // can be in the memory of the old ones, so the check of last_fill.buf does not notice.
+    DEFINE_VMETHOD_INTERPOSE(void, set_viewport_zoom_factor, (int32_t nfactor)) {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            last_fill.valid = false;
+        }
+        INTERPOSE_NEXT(set_viewport_zoom_factor)(nfactor);
+    }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_full_viewport);
 // This hook puts DF's origin back, so it must run after those of plugins that draw on the map
 // (priority 0, the default): they need the shifted one.
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(renderer_hook, update_all, -100);
+IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, set_viewport_zoom_factor);
 
 template <class Function> Function sdl_function(const char *name) {
     return reinterpret_cast<Function>(LookupPlugin(DFSDL::obtain_library_handle(), name));
@@ -894,6 +905,7 @@ void remove_hooks() {
     INTERPOSE_HOOK(dwarfmode_hook, feed).remove();
     INTERPOSE_HOOK(renderer_hook, update_full_viewport).remove();
     INTERPOSE_HOOK(renderer_hook, update_all).remove();
+    INTERPOSE_HOOK(renderer_hook, set_viewport_zoom_factor).remove();
     hooks_applied = false;
 }
 
@@ -933,7 +945,8 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
             !INTERPOSE_HOOK(dwarfmode_hook, logic).apply() ||
             !INTERPOSE_HOOK(dwarfmode_hook, feed).apply() ||
             !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, update_all).apply()) {
+            !INTERPOSE_HOOK(renderer_hook, update_all).apply() ||
+            !INTERPOSE_HOOK(renderer_hook, set_viewport_zoom_factor).apply()) {
             out.printerr("smooth-scroll: could not hook the map screen and the 2D renderer\n");
             remove_hooks();
             return CR_FAILURE;
