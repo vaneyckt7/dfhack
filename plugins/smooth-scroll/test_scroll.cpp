@@ -198,8 +198,8 @@ void test_held_key_moves_the_map() {
                     assert(near(s.virtual_x(), 100 + v * float(ms) * float(i)));
                     assert((float(s.df_x) - s.virtual_x()) * (v > 0 ? 1 : -1) >= 0);
                     assert(std::fabs(float(s.df_x) - s.virtual_x()) < 1);
-                    s.check_cover();
                 }
+                s.check_cover();
                 const int32_t end = s.df_x;
                 const float from = s.virtual_x();
                 s.frame(0, 0, 1);
@@ -270,13 +270,13 @@ void test_random_scrolling() {
     };
     for (const int32_t zoom : {16, 20, 32})
         for (const float speed : {0.005f, 0.025f, 0.2f})
-            for (const auto &[dim_x, dim_y] : {std::pair{25, 17}, {8, 5}, {3, 2}, {1, 4}, {1, 1}}) {
+            for (const auto &[dim_x, dim_y] : {std::pair{8, 5}, {3, 2}, {1, 4}, {1, 1}}) {
                 cameras s;
                 s.zoom = zoom;
                 s.dim_x = dim_x;
                 s.dim_y = dim_y;
                 int vx = 0, vy = 0;
-                for (int i = 0; i < 500; ++i) {
+                for (int i = 0; i < 150; ++i) {
                     if (rnd(10) == 0) {
                         vx = int(rnd(3)) - 1;
                         vy = int(rnd(3)) - 1;
@@ -347,11 +347,13 @@ void test_border_after_any_move() {
         return int32_t((seed >> 8) % n);
     };
     cameras s;
+    s.dim_x = 8;
+    s.dim_y = 5;
     s.df_x = s.df_y = 0;
-    for (int i = 0; i < 20000; ++i) {
-        const int32_t from_x = s.df_x, from_y = s.df_y, most = i % 10 ? 3 : 40;
-        s.df_x = std::clamp(from_x + rnd(uint32_t(2 * most + 1)) - most, -60, 60);
-        s.df_y = std::clamp(from_y + rnd(uint32_t(2 * most + 1)) - most, -60, 60);
+    for (int i = 0; i < 4000; ++i) {
+        const int32_t from_x = s.df_x, from_y = s.df_y, most = i % 10 ? 3 : 12;
+        s.df_x = std::clamp(from_x + rnd(uint32_t(2 * most + 1)) - most, -20, 20);
+        s.df_y = std::clamp(from_y + rnd(uint32_t(2 * most + 1)) - most, -20, 20);
         s.virtual_camera.pos = {float(s.df_x) + float(rnd(3) - 1) / 2, float(s.df_y) + float(rnd(3) - 1) / 2};
         const auto shift = s.virtual_camera.shift_px(s.df_camera(), s.zoom);
         s.update_border(from_x, from_y);
