@@ -22,22 +22,28 @@
 //                   camera is on the next whole tile ahead of it
 //   catch up        after that: the virtual camera moves on to DF's camera and stops there
 //   fill            DF writes the graphics of the tiles in df_view to its arrays
-//   border          the tiles exactly one tile outside df_view; we keep graphics of them while the
-//                   virtual camera is behind. The tiles that are in virtual_view, if only partly,
-//                   but not in df_view are always border tiles
-//   border tile without graphics
-//                   a border tile in virtual_view that we have no graphics of; we have DF fill it
+//   border          the tiles exactly one tile outside df_view. The tiles that are in virtual_view,
+//                   if only partly, but not in df_view are always border tiles; we keep graphics of
+//                   those
+//   edge            the outermost tiles of df_view, next to the border
+//   part            what something draws in a tile next to its own: the top of a building, the head
+//                   of a tall creature, the shadow of a slope. The tile it comes from is its owner.
+//                   A fill has a part only if both tiles are in it
+//   incomplete tile a border or edge tile in virtual_view that we lack something of: all its
+//                   graphics, or a part whose owner is in virtual_view too. We have DF fill it
 //
 // For example, along x: in a scroll to the right the virtual camera is at 10.3, so DF's camera is
 // at 11 and the virtual camera is 0.7 tiles behind. Say both views are 20 tiles wide.
 // df_view is then tiles 11 to 30, and virtual_view is the last 0.7 of tile 10, tiles 11 to 29 and
 // the first 0.3 of tile 30. So tile 10 is a border tile in virtual_view, and is drawn from the
-// graphics we kept of it.
+// graphics we kept of it. A creature on tile 10 can stick out into tile 11. DF does not draw that
+// part, as tile 10 is not in df_view, so we add it to the graphics of tile 11.
 //
 // In this file:
 //   tile_start_px   where a tile starts, in pixels
-//   df_view         which tiles are in it, in its border, and in the border and virtual_view
-//   border_tiles    the graphics of the border tiles, and which of those tiles have none yet
+//   neighbour       the 8 tiles around a tile, and which parts come from which of them
+//   df_view         which tiles are in it, in its edge, and in virtual_view
+//   border_tiles    the graphics of the border and edge tiles, and which tiles are incomplete
 //   held_keys       in which directions the player is scrolling now
 //   virtual_camera  where the virtual camera is, and how it scrolls and catches up
 //   minimap_redraw  when to have DF redraw the minimap during a scroll
@@ -46,8 +52,9 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
-#include <vector>
+#include <utility>
 
 #include "df/coord2d.h"
 
@@ -73,6 +80,47 @@ inline int32_t tile_start_px(int32_t viewport_zoom_factor, int32_t n) {
     return viewport_zoom_factor * n / 4;
 }
 
+// The 8 tiles around a tile. Each is a bit, so that a uint8_t can hold several: north | east. North
+// is up in the picture.
+// The 8 tiles around a tile, each a bit, so that a uint8_t can hold any number of them.
+enum neighbour : uint8_t {
+    north_west = 1, north = 2, north_east = 4, west = 8, east = 16, south_west = 32, south = 64, south_east = 128
+};
+
+// The neighbours of a map tile for which test(map tile of that neighbour) is true.
+template <class Test> uint8_t neighbours_where(df::coord2d tile, Test test) {
+    static constexpr struct { neighbour which; int16_t x, y; } steps[] = {
+        {north_west, -1, -1}, {north, 0, -1}, {north_east, 1, -1}, {west, -1, 0},
+        {east, 1, 0}, {south_west, -1, 1}, {south, 0, 1}, {south_east, 1, 1}};
+    uint8_t neighbours = 0;
+    for (const auto &step : steps)
+        if (test(tile + df::coord2d(step.x, step.y)))
+            neighbours |= step.which;
+    return neighbours;
+}
+
+// The parts that have an array of their own in df::graphic_viewportst, each with the neighbour that is
+// their owner: a tile gets the top of a building from the tile south of it. up_creature is the part of
+// a tall creature that sticks out upwards, and so on.
+#define SMOOTH_SCROLL_PARTS(X)                                                                 \
+    X(south, screentexpos_signpost) X(south, screentexpos_up_creature)                         \
+    X(south_east, screentexpos_upleft_creature) X(south_west, screentexpos_upright_creature)   \
+    X(east, screentexpos_left_creature) X(west, screentexpos_right_creature)
+
+// Shadows are bits in screentexpos_shadow_flag. These are the ones whose owner is one of these
+// neighbours: for each, first the shadow of a wall there, then those of slopes.
+inline uint32_t shadow_bits(uint8_t owners) {
+    static constexpr std::pair<neighbour, uint32_t> bits_of[] = {
+        {north_west, 1 << 6 | 1 << 25}, {north, 1 << 2 | 1 << 22 | 1 << 23 | 1 << 24}, {north_east, 1 << 7 | 1 << 21},
+        {west, 1 << 4 | 1 << 16 | 1 << 18 | 1 << 20}, {east, 1 << 5 | 1 << 15 | 1 << 17 | 1 << 19},
+        {south_west, 1 << 8 | 1 << 14}, {south, 1 << 3 | 1 << 11 | 1 << 12 | 1 << 13}, {south_east, 1 << 9 | 1 << 10}};
+    uint32_t bits = 0;
+    for (const auto &[neighbour, its_bits] : bits_of)
+        if (owners & neighbour)
+            bits |= its_bits;
+    return bits;
+}
+
 // A df_view: which part of the map DF's camera sees from one place. It always starts at a whole
 // tile, so it cannot describe virtual_view, which can start partway into one.
 struct df_view {
@@ -83,23 +131,23 @@ struct df_view {
         return tile.x >= df_camera.x && tile.x < df_camera.x + dim_x && tile.y >= df_camera.y && tile.y < df_camera.y + dim_y;
     }
 
-    // Whether a map tile is in the border: exactly one tile outside this view, corners included.
-    bool in_border(df::coord2d tile) const {
-        return !contains(tile) &&
-               tile.x >= df_camera.x - 1 && tile.x <= df_camera.x + dim_x &&
-               tile.y >= df_camera.y - 1 && tile.y <= df_camera.y + dim_y;
+    // Whether a map tile is in the edge: in this view and next to its border.
+    bool in_edge(df::coord2d tile) const {
+        return contains(tile) && (tile.x == df_camera.x || tile.x == df_camera.x + dim_x - 1 ||
+                                  tile.y == df_camera.y || tile.y == df_camera.y + dim_y - 1);
     }
 
-    // Calls visit(tile) for each map tile in the border.
-    template <class Visit> void each_border_tile(Visit visit) const {
-        for (int32_t x = -1; x <= dim_x; ++x) {
-            visit(df_camera + df::coord2d(x, -1));
-            visit(df_camera + df::coord2d(x, dim_y));
-        }
-        for (int32_t y = 0; y < dim_y; ++y) {
-            visit(df_camera + df::coord2d(-1, y));
-            visit(df_camera + df::coord2d(dim_x, y));
-        }
+    // The tile of this view that is closest to a map tile: for a border tile, the edge tile next to it.
+    df::coord2d closest_tile(df::coord2d tile) const {
+        return df::coord2d(std::clamp<int32_t>(tile.x, df_camera.x, df_camera.x + dim_x - 1),
+                           std::clamp<int32_t>(tile.y, df_camera.y, df_camera.y + dim_y - 1));
+    }
+
+    // Whether a map tile is in virtual_view, if only partly. shift is as in
+    // each_border_tile_in_virtual_view.
+    bool in_virtual_view(df::coord2d tile, DFHack::Coord2d<int32_t> shift) const {
+        return tile.x >= df_camera.x - (shift.x > 0) && tile.x < df_camera.x + dim_x + (shift.x < 0) &&
+               tile.y >= df_camera.y - (shift.y > 0) && tile.y < df_camera.y + dim_y + (shift.y < 0);
     }
 
     // Calls visit(tile) for each border tile in virtual_view while DF's picture of this df_view is
@@ -120,51 +168,106 @@ struct df_view {
     }
 };
 
-// The graphics of the tiles in the border. A tile's graphics are the values that DF draws it from:
-// its floor, item, creature and so on. Graphics is the type that holds them: tile_graphics in
-// smooth-scroll.cpp, just a number in the unit test.
+// The graphics that we keep: those of the border tiles, to draw them, and those of the edge tiles, for
+// the parts in them whose owner is in the border. A tile's graphics are the values that DF draws it
+// from: its floor, item, creature and so on. Graphics is the type that holds them: tile_graphics in
+// smooth-scroll.cpp, a few numbers in the unit test. Its method add_parts(from, owners) must add the
+// parts that these neighbours of the tile have in it, from other graphics of the same tile.
 template <class Graphics> struct border_tiles {
+    struct kept_tile {
+        Graphics graphics;
+        // The neighbours that were in a fill together with this tile. So if one of them has a part in
+        // this tile, the graphics have it.
+        uint8_t known_owners = 0;
+    };
     // DFHack has no std::hash for a coord2d, but calling one gives its hash.
     struct tile_hash {
         size_t operator()(df::coord2d tile) const { return tile(); }
     };
 
-    std::unordered_map<df::coord2d, Graphics, tile_hash> graphics;
+    std::unordered_map<df::coord2d, kept_tile, tile_hash> tiles;
 
-    // Updates the graphics after DF's camera moved: removes those of tiles that are not in the
-    // new view's border, and adds those of tiles that are and that were in the old view.
-    // copy(tile) must return the graphics of a map tile that was in the old view.
-    template <class Copy>
-    void update_graphics(const df_view &old_df_view, const df_view &new_df_view, Copy copy) {
-        std::erase_if(graphics, [&](const auto &entry) {
-            const auto &[tile, its_graphics] = entry;
-            return !new_df_view.in_border(tile);
+    // Updates the graphics after DF's camera moved: removes what virtual_view no longer needs, so that
+    // no old graphics can come back into it later, and adds what it needs of the tiles that were in the
+    // old view. read(tile) must return the graphics that a map tile in the old view had there.
+    // shift is as in each_border_tile_in_virtual_view, for the new view.
+    template <class Read>
+    void update_graphics(const df_view &old_df_view, const df_view &new_df_view, DFHack::Coord2d<int32_t> shift, Read read) {
+        const auto in_virtual_view = [&](df::coord2d tile) { return new_df_view.in_virtual_view(tile, shift); };
+        std::erase_if(tiles, [&](auto &entry) {
+            auto &[tile, kept] = entry;
+            kept.known_owners &= neighbours_where(tile, in_virtual_view);
+            return !in_virtual_view(tile) || (new_df_view.contains(tile) && !new_df_view.in_edge(tile));
         });
-        new_df_view.each_border_tile([&](df::coord2d tile) {
-            if (old_df_view.contains(tile))
-                graphics[tile] = copy(tile);
+        add_graphics(old_df_view, new_df_view, shift, read);
+    }
+
+    // Adds the graphics of the border tiles in virtual_view that are in this fill, and of the edge
+    // tiles next to them. read(tile) must return the graphics that a map tile has in this fill.
+    template <class Read>
+    void add_graphics(const df_view &fill, const df_view &df_view, DFHack::Coord2d<int32_t> shift, Read read) {
+        each_tile_and_owners(shift, df_view, [&](df::coord2d tile, uint8_t) {
+            if (!fill.contains(tile))
+                return;
+            const uint8_t owners = neighbours_where(tile, [&](df::coord2d owner) { return fill.contains(owner); });
+            Graphics graphics = read(tile);
+            kept_tile &kept = tiles[tile];
+            // This fill has no parts of owners outside it, but an earlier one may have had them.
+            graphics.add_parts(kept.graphics, kept.known_owners & ~owners);
+            kept.graphics = graphics;
+            kept.known_owners |= owners;
         });
     }
 
-    // The border tiles in virtual_view that we have no graphics of. Call update_graphics first: it
-    // adds the graphics of those that were in the old df_view.
+    // The first incomplete tile, if there is one. The caller has DF fill the 3 by 3 tiles around it
+    // and passes that to add_graphics: then it is complete, and often others are too.
     //
-    // A diagonal scroll has such tiles: one for each tile it moves along x and one for each along
-    // y. Say DF's camera goes from (10, 10) to (11, 11), and df_view is 20 by 20. Column 10
-    // and row 10 are still partly in virtual_view, down to tile (10, 30) and across to tile
-    // (30, 10). The old df_view ended at column 29 and row 29, so it had neither of those.
-    // A straight scroll has them only while the virtual camera still catches up along the other
-    // axis, or if it moves more than a whole df_view in one frame.
+    // A diagonal scroll has two for each step of a tile. Say DF's camera goes from (10, 10) to
+    // (11, 11), and df_view is 20 by 20. Column 10 and row 10 are still partly in virtual_view, down
+    // to tile (10, 30) and across to tile (30, 10). The old df_view ended at column 29 and row 29,
+    // so it had neither of those. A straight scroll has them only while the virtual camera still
+    // catches up along the other axis, or if it moves more than a whole df_view in one frame.
     //
-    // shift is as in each_border_tile_in_virtual_view. The caller gets the graphics of these tiles
-    // and adds them to graphics.
-    std::vector<df::coord2d> tiles_without_graphics(DFHack::Coord2d<int32_t> shift, const df_view &df_view) const {
-        std::vector<df::coord2d> tiles;
-        df_view.each_border_tile_in_virtual_view(shift, [&](df::coord2d tile) {
-            if (!graphics.contains(tile))
-                tiles.push_back(tile);
+    // shift is as in each_border_tile_in_virtual_view.
+    std::optional<df::coord2d> incomplete_tile(DFHack::Coord2d<int32_t> shift, const df_view &df_view) const {
+        std::optional<df::coord2d> incomplete;
+        each_tile_and_owners(shift, df_view, [&](df::coord2d tile, uint8_t owners) {
+            if (incomplete)
+                return;
+            const auto found = tiles.find(tile);
+            if (found == tiles.end() || (owners & ~found->second.known_owners))
+                incomplete = tile;
         });
-        return tiles;
+        return incomplete;
+    }
+
+    // Calls visit(tile, graphics, owners) for each edge tile that can have parts from the border.
+    // owners are the neighbours these come from: the ones in the border and in virtual_view. DF's own
+    // fill lacks these parts; the graphics have them, if incomplete_tile returned no tile.
+    template <class Visit>
+    void each_edge_tile_with_parts(DFHack::Coord2d<int32_t> shift, const df_view &df_view, Visit visit) const {
+        each_tile_and_owners(shift, df_view, [&](df::coord2d tile, uint8_t owners) {
+            if (!df_view.contains(tile))
+                return;
+            if (const auto found = tiles.find(tile); found != tiles.end())
+                visit(tile, found->second.graphics, owners);
+        });
+    }
+
+private:
+    // Calls visit(tile, owners) for each border tile in virtual_view and for the edge tile next to it.
+    // owners are the neighbours whose parts DF's fill of df_view cannot have put in the tile: in
+    // virtual_view, but the two are not both in df_view.
+    template <class Visit>
+    static void each_tile_and_owners(DFHack::Coord2d<int32_t> shift, const df_view &df_view, Visit visit) {
+        df_view.each_border_tile_in_virtual_view(shift, [&](df::coord2d border_tile) {
+            for (const auto tile : {border_tile, df_view.closest_tile(border_tile)}) {
+                const bool in_df_view = df_view.contains(tile);
+                visit(tile, neighbours_where(tile, [&](df::coord2d owner) {
+                    return df_view.in_virtual_view(owner, shift) && !(in_df_view && df_view.contains(owner));
+                }));
+            }
+        });
     }
 };
 
