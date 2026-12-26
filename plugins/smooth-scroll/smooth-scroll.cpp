@@ -820,14 +820,17 @@ IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, feed);
 
 // DF draws one row and one column of text squares too many, and never sets their size: it takes whatever was left in that
 // memory. Without this plugin that is a height of 0, but what our own calls leave there showed as a black line under the
-// toolbar. This puts zeros there. It must be a real call: then its memory is the same that DF's functions use next.
+// toolbar. This puts zeros there. It must be a real call: then its memory is the same that DF's functions use next. The loop
+// stays for the same reason: the compiler leaves out `leftovers[512] = {}`, as nothing reads it.
 #ifdef _MSC_VER
 __declspec(noinline)
 #else
 __attribute__((noinline))
 #endif
 void clear_our_leftovers() {
-    [[maybe_unused]] volatile char leftovers[512] = {};
+    volatile char leftovers[512];
+    for (auto &leftover : leftovers)
+        leftover = 0;
 }
 
 struct renderer_hook : df::renderer_2d_base {
