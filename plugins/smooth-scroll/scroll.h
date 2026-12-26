@@ -82,7 +82,6 @@ inline int32_t tile_start_px(int32_t viewport_zoom_factor, int32_t n) {
 
 // The 8 tiles around a tile. Each is a bit, so that a uint8_t can hold several: north | east. North
 // is up in the picture.
-// The 8 tiles around a tile, each a bit, so that a uint8_t can hold any number of them.
 enum neighbour : uint8_t {
     north_west = 1, north = 2, north_east = 4, west = 8, east = 16, south_west = 32, south = 64, south_east = 128
 };

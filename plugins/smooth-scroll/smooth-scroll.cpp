@@ -161,22 +161,21 @@ bool has_parts(const viewport_tile &tile, uint8_t owners) {
     return tile.screentexpos_shadow_flag & smooth_scroll::shadow_bits(owners);
 }
 
-// Reads a tile from the arrays that DF just filled.
-viewport_tile read_tile(const df::graphic_viewportst *vp, df::coord2d place) {
+// Reads a tile from the arrays that DF just filled, or from their _old twins. DF swaps the two once
+// per frame, so before a fill the _old ones hold the fill before it. Of a tile that is still in
+// df_view we need only the parts: DF itself draws the rest.
+template <bool old> viewport_tile read_tile(const df::graphic_viewportst *vp, df::coord2d place, bool only_parts) {
     const size_t index = array_index(vp, place);
     viewport_tile tile;
-#define COPY(name) tile.name = vp->name[index];
-    TILE_ARRAYS(COPY)
-#undef COPY
-    return tile;
-}
-
-// Reads a tile from the _old arrays. Before a fill, they hold the fill before it.
-viewport_tile read_old_tile(const df::graphic_viewportst *vp, df::coord2d place) {
-    const size_t index = array_index(vp, place);
-    viewport_tile tile;
-#define COPY(name) tile.name = vp->name##_old[index];
-    TILE_ARRAYS(COPY)
+#define COPY(name) if (old) tile.name = vp->name##_old[index]; else tile.name = vp->name[index];
+#define COPY_PART(owner, name) COPY(name)
+    if (only_parts) {
+        SMOOTH_SCROLL_PARTS(COPY_PART)
+        COPY(screentexpos_shadow_flag)
+    } else {
+        TILE_ARRAYS(COPY)
+    }
+#undef COPY_PART
 #undef COPY
     return tile;
 }
@@ -361,11 +360,12 @@ void before_fill() {
         virtual_camera.jump_to(df_camera_before_fill);
     } else if (scrolled && df_camera_before_fill != last_fill.df_view.df_camera) {
         const auto shift = virtual_camera.shift_px(df_camera_before_fill, r->viewport_zoom_factor);
-        border.update_graphics(last_fill.df_view, df_view_now(), shift, [](df::coord2d tile) {
+        const auto df_view = df_view_now();
+        border.update_graphics(last_fill.df_view, df_view, shift, [&](df::coord2d tile) {
             tile_graphics graphics;
             for (size_t s = 0; s < slots; ++s)
                 if (const auto *vp = drawn_vp(s))
-                    graphics.in_slot[s] = read_old_tile(vp, tile - last_fill.df_view.df_camera);
+                    graphics.in_slot[s] = read_tile<true>(vp, tile - last_fill.df_view.df_camera, df_view.contains(tile));
             return graphics;
         });
     }
@@ -381,8 +381,9 @@ void before_fill() {
 
 // Has DF fill the 3 by 3 tiles around an incomplete tile, by making df_view that small, and adds
 // their graphics to the border. All 8 neighbours are then in the same fill, so the tile has all its
-// parts. DF's normal fill has to follow: it clears and redraws all that this leaves behind.
-template <class DfFill> void fill_around(df::coord2d tile, DFHack::Coord2d<int32_t> shift, DfFill df_fill) {
+// parts. Returns false if something else moved DF's camera meanwhile: the fill is then of another
+// place. DF's normal fill has to follow: it clears and redraws all that this leaves behind.
+template <class DfFill> bool fill_around(df::coord2d tile, DFHack::Coord2d<int32_t> shift, DfFill df_fill) {
     const auto df_view = df_view_now();
     const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
     std::array<df::coord2d, slots> dims;
@@ -391,20 +392,22 @@ template <class DfFill> void fill_around(df::coord2d tile, DFHack::Coord2d<int32
             dims[s] = df::coord2d(vp->dim_x, vp->dim_y);
             vp->dim_x = vp->dim_y = 3;
         }
-    *window_x = tile.x - 1;
-    *window_y = tile.y - 1;
+    const df::coord2d fill_camera = tile - df::coord2d(1, 1);
+    *window_x = fill_camera.x;
+    *window_y = fill_camera.y;
     game->minimap.update = game->minimap.mustmake = 0; // it would show DF's camera here
 
     df_fill();
 
-    {
+    const auto fill = df_view_now();
+    const bool filled_around_tile = fill.df_camera == fill_camera && *window_z == z_before_fill;
+    if (filled_around_tile) {
         std::lock_guard<std::mutex> lock(mtx);
-        const auto fill = df_view_now();
         border.add_graphics(fill, df_view, shift, [&](df::coord2d tile_in_fill) {
             tile_graphics graphics;
             for (size_t s = 0; s < slots; ++s)
                 if (const auto *vp = drawn_vp(s))
-                    graphics.in_slot[s] = read_tile(vp, tile_in_fill - fill.df_camera);
+                    graphics.in_slot[s] = read_tile<false>(vp, tile_in_fill - fill.df_camera, df_view.contains(tile_in_fill));
             return graphics;
         });
     }
@@ -417,6 +420,7 @@ template <class DfFill> void fill_around(df::coord2d tile, DFHack::Coord2d<int32
     *window_y = df_view.df_camera.y;
     game->minimap.update = update;
     game->minimap.mustmake = mustmake;
+    return filled_around_tile;
 }
 
 // Runs between before_fill and DF's normal fill. incomplete_tile in scroll.h says when there are any.
@@ -430,7 +434,8 @@ template <class DfFill> void fill_incomplete_tiles(DfFill df_fill) {
         return border.incomplete_tile(shift, df_view_now());
     };
     while (const auto tile = incomplete_tile())
-        fill_around(*tile, shift, df_fill);
+        if (!fill_around(*tile, shift, df_fill))
+            return;
 }
 
 // Runs on the simulation thread just after fort mode filled the viewport arrays.
