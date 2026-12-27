@@ -84,6 +84,7 @@ struct cameras {
     int32_t df_x, df_y;
     int32_t zoom = 32;
     int extra_fills = 0;
+    uint32_t now_ms = 0;
 
     cameras() { jump_to(100, 100); }
 
@@ -99,14 +100,20 @@ struct cameras {
     }
     void frame(float vx, float vy, uint32_t ms) {
         const int32_t px = df_x, py = df_y;
+        const uint32_t last_ms = now_ms;
+        now_ms += ms;
         const df::coord2d moved = virtual_camera.move(df_camera(), {vx, vy}, ms, df::coord2d(-12, -8), df::coord2d(179, 183));
         df_x = moved.x;
         df_y = moved.y;
         if (df_x != px || df_y != py)
-            update_border(px, py);
+            update_border(px, py, last_ms);
         if (virtual_camera.is_at(df_camera()))
             border.tiles.clear();
+        else if (border.is_old(now_ms))
+            border.tiles.clear();
         fill_incomplete_tiles();
+        for (const auto &entry : border.tiles)
+            assert(now_ms - entry.second.ms <= max_border_ms);
     }
     // As the plugin does, after the tiles that left df_view are copied.
     void fill_incomplete_tiles() {
@@ -116,17 +123,17 @@ struct cameras {
             for (int32_t x = 0; x < fill->dim_x; ++x)
                 for (int32_t y = 0; y < fill->dim_y; ++y)
                     assert(virtual_view.contains(fill->df_camera + df::coord2d(x, y)));
-            border.add_graphics(*fill, view(), shift, [&](df::coord2d tile, test_graphics &graphics) {
+            border.add_graphics(*fill, now_ms, view(), shift, [&](df::coord2d tile, test_graphics &graphics) {
                 graphics = fill_tile(tile, *fill);
             });
             ++extra_fills;
             assert(extra_fills < 100000); // each fill must complete a tile
         }
     }
-    void update_border(int32_t from_x, int32_t from_y) {
+    void update_border(int32_t from_x, int32_t from_y, uint32_t ms) {
         const df_view old_df_view = view_at(from_x, from_y);
         const auto shift = virtual_camera.shift_px(df_camera(), zoom);
-        border.update_graphics(old_df_view, view(), shift, [&](df::coord2d tile, test_graphics &graphics) {
+        border.update_graphics(old_df_view, ms, view(), shift, [&](df::coord2d tile, test_graphics &graphics) {
             graphics = fill_tile(tile, old_df_view);
         });
     }
@@ -224,7 +231,7 @@ void test_held_key_moves_the_map() {
                 assert(near(std::fabs(s.virtual_x() - from), std::min(std::fabs(v), std::fabs(float(end) - from))));
                 s.frame(0, 0, 1000);
                 assert(s.df_x == end && s.virtual_x() == float(end) && s.df_y == 100);
-                assert(s.extra_fills == 0); // only a diagonal scroll needs them
+                assert(s.extra_fills == 0 || std::fabs(v) < 0.1f); // at a tile every 10 ms the border never gets old
             }
 }
 
@@ -329,12 +336,13 @@ void test_slowest_speed() {
 }
 
 // A steady diagonal scroll, whichever way, needs two extra fills for each tile it moves, also for the parts.
+// It is a fast one, 41 ms for a tile, so its graphics do not get old.
 void test_diagonal() {
     for (const int right : {1, -1})
         for (const int below : {1, -1}) {
             cameras s;
-            for (int i = 0; i < 100; ++i) {
-                s.frame(0.0121f * float(right), 0.0121f * float(below), 10);
+            for (int i = 0; i < 50; ++i) {
+                s.frame(0.0241f * float(right), 0.0241f * float(below), 10);
                 s.check_cover();
             }
             assert(s.df_x == 100 + 13 * right && s.df_y == 100 + 13 * below && s.extra_fills == 2 * 13);
@@ -342,6 +350,21 @@ void test_diagonal() {
             s.check_cover();
             assert(s.df_x == 100 + 17 * right && s.extra_fills == 2 * 17);
         }
+}
+
+// If the virtual camera needs longer for a tile than max_border_ms, DF fills the border again meanwhile.
+// Each time takes one fill, or three in a diagonal scroll: two are for the tiles at the far ends.
+void test_slow_scroll() {
+    for (const int below : {0, 1, -1}) {
+        cameras s;
+        const int per_tile = below ? 2 : 0, per_refresh = below ? 3 : 1;
+        for (int i = 1; i <= 87; ++i) { // at 1 tile per second; after that less than a pixel of the border is left
+            s.frame(0.001f, 0.001f * float(below), 10);
+            s.check_cover();
+            // Its first graphics are from 0 ms, and at 60 ms they are too old, so in each 6th frame.
+            assert(s.extra_fills == per_tile + i / 6 * per_refresh);
+        }
+    }
 }
 
 // Turning back again and again halfway through a tile, during a diagonal scroll, still draws the
@@ -377,7 +400,7 @@ void test_border_after_any_move() {
         s.df_y = std::clamp(from_y + rnd(uint32_t(2 * most + 1)) - most, -20, 20);
         s.virtual_camera.pos = {float(s.df_x) + float(rnd(3) - 1) / 2, float(s.df_y) + float(rnd(3) - 1) / 2};
         const auto shift = s.virtual_camera.shift_px(s.df_camera(), s.zoom);
-        s.update_border(from_x, from_y);
+        s.update_border(from_x, from_y, 0);
         for (const auto &[tile, kept] : s.border.tiles) {
             assert(s.view().in_virtual_view(tile, shift) && (!s.view().contains(tile) || s.view().in_edge(tile)));
             // A neighbour that was out of virtual_view for a while can have changed.
@@ -658,6 +681,7 @@ int main() {
     test_catch_up_speed();
     test_slowest_speed();
     test_diagonal();
+    test_slow_scroll();
     test_zigzag();
     test_border_after_any_move();
     test_border_at_rest();
