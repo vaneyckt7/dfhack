@@ -75,6 +75,10 @@ constexpr float default_speed = 12;
 // this long: the virtual camera stands still with the game, then goes on from where it was.
 constexpr uint32_t max_frame_ms = 100;
 
+// The graphics in the border are a still picture: a creature in it does not move. So once they are
+// older than this, we have DF fill them again.
+constexpr uint32_t max_border_ms = 50;
+
 // Where tile n of a row starts, in pixels from the start of tile 0, the first one of df_view; for a
 // column of tiles it works the same, from top to bottom. A tile is viewport_zoom_factor / 4 pixels
 // wide: DF's normal zoom is 128, and a tile is then 32 pixels. At zoom 192 it is 48 pixels, so tile
@@ -155,6 +159,12 @@ struct df_view {
     }
     bool in_virtual_view(df::coord2d tile, DFHack::Coord2d<int32_t> shift) const { return with_border(shift).contains(tile); }
 
+    // This view, moved one tile towards the border tiles in virtual_view. It has all of those, except
+    // for two in a diagonal scroll: the ones at the far ends. shift is as in each_border_tile_in_virtual_view.
+    df_view moved_to_border(DFHack::Coord2d<int32_t> shift) const {
+        return {df_camera - df::coord2d((shift.x > 0) - (shift.x < 0), (shift.y > 0) - (shift.y < 0)), dim_x, dim_y};
+    }
+
     // Where DF draws the icon of a stockpile or zone if it fills this view: at the top one of its tiles in
     // the leftmost column that has any, or above that tile, if from_tile is (0, -1). Nowhere if that place
     // is not in this view. Its tiles are those from first to last for which has_tile(tile) is true.
@@ -206,6 +216,7 @@ template <class Graphics> struct border_tiles {
         // The neighbours that were in that fill too. The graphics have their parts, and spatter that
         // joins theirs.
         uint8_t known_neighbours = 0;
+        uint32_t ms = 0; // when that fill was
     };
     // DFHack has no std::hash for a coord2d, but calling one gives its hash.
     struct tile_hash {
@@ -216,23 +227,31 @@ template <class Graphics> struct border_tiles {
 
     // Updates the graphics after DF's camera moved: removes what virtual_view no longer needs, so that
     // no old graphics can come back into it later, and adds what it needs of the tiles that were in the
-    // old view. read is as in add_graphics, for the old view.
+    // old view. ms and read are as in add_graphics, for the old view.
     // shift is as in each_border_tile_in_virtual_view, for the new view.
     template <class Read>
-    void update_graphics(const df_view &old_df_view, const df_view &new_df_view, DFHack::Coord2d<int32_t> shift, Read read) {
+    void update_graphics(const df_view &old_df_view, uint32_t ms, const df_view &new_df_view,
+                         DFHack::Coord2d<int32_t> shift, Read read) {
         const auto in_virtual_view = [&](df::coord2d tile) { return new_df_view.in_virtual_view(tile, shift); };
         std::erase_if(tiles, [&](auto &entry) {
             auto &[tile, kept] = entry;
             kept.known_neighbours &= neighbours_where(tile, in_virtual_view);
             return !in_virtual_view(tile) || (new_df_view.contains(tile) && !new_df_view.in_edge(tile));
         });
-        add_graphics(old_df_view, new_df_view, shift, read);
+        add_graphics(old_df_view, ms, new_df_view, shift, read);
+    }
+
+    // Whether DF filled any of these tiles too long ago.
+    bool is_old(uint32_t now) const {
+        return std::any_of(tiles.begin(), tiles.end(),
+                           [now](const auto &entry) { return now - entry.second.ms > max_border_ms; });
     }
 
     // Adds the graphics of the border tiles in virtual_view that are in this fill, and of the edge
-    // tiles next to them. read(tile, graphics) must set graphics to those that a map tile has in this fill.
+    // tiles next to them. ms is when DF did this fill. read(tile, graphics) must set graphics to those
+    // that a map tile has in this fill.
     template <class Read>
-    void add_graphics(const df_view &fill, const df_view &df_view, DFHack::Coord2d<int32_t> shift, Read read) {
+    void add_graphics(const df_view &fill, uint32_t ms, const df_view &df_view, DFHack::Coord2d<int32_t> shift, Read read) {
         each_tile_to_keep(shift, df_view, [&](df::coord2d tile) {
             if (!fill.contains(tile))
                 return;
@@ -245,23 +264,28 @@ template <class Graphics> struct border_tiles {
             if (is_new || !(kept.known_neighbours & ~known_neighbours)) {
                 read(tile, kept.graphics);
                 kept.known_neighbours = known_neighbours;
+                kept.ms = ms;
             }
         });
     }
 
-    // The 3 by 3 tiles that complete the first incomplete tile, if there is one. The caller has DF fill
-    // them and passes that to add_graphics. They lie inside virtual_view, so that this often completes
-    // other tiles too.
+    // The tiles that DF must fill to complete the first incomplete tile, if there is one. The caller has
+    // DF fill them and passes that to add_graphics. They lie inside virtual_view, so that this often
+    // completes other tiles too. These are 3 by 3 tiles; or, if there are no graphics at all, as many as
+    // df_view has, which completes nearly all in one fill. That is so after the caller removed graphics
+    // that are old, or if the virtual camera moves more than a whole df_view in one frame.
     //
-    // A diagonal scroll has two such fills for each step of a tile. Say DF's camera goes from (10, 10)
+    // A diagonal scroll has two 3 by 3 fills for each step of a tile. Say DF's camera goes from (10, 10)
     // to (11, 11), and df_view is 20 by 20. Column 10 and row 10 are still partly in virtual_view, down
     // to tile (10, 30) and across to tile (30, 10). The old df_view ended at column 29 and row 29,
     // so it had neither of those. Columns 10 to 12 of rows 28 to 30 complete the first one and the
-    // tiles next to it. A straight scroll has them only while the virtual camera still catches up
-    // along the other axis, or if it moves more than a whole df_view in one frame.
+    // tiles next to it. A straight scroll has no 3 by 3 fills, unless the virtual camera still catches
+    // up along the other axis.
     //
     // shift is as in each_border_tile_in_virtual_view.
     std::optional<df_view> fill_for_incomplete_tile(DFHack::Coord2d<int32_t> shift, const df_view &df_view) const {
+        if (tiles.empty() && (shift.x || shift.y))
+            return df_view.moved_to_border(shift);
         std::optional<smooth_scroll::df_view> fill;
         each_tile_to_keep(shift, df_view, [&](df::coord2d tile) {
             if (fill)
