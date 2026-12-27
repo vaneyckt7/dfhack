@@ -222,6 +222,17 @@ struct virtual_camera {
         pos = {float(df_camera.x), float(df_camera.y)};
     }
 
+    // Goes to where DF's camera is, if something else moved that. Only along the axis that it moved on: edgescroll can move it to
+    // the left ten times per second while a key scrolls down, and that scroll must go on from the part of a tile it is at.
+    // An axis that was not moved also still catches up, by less than a tile.
+    void follow(df::coord2d moved_df_camera) {
+        const df::coord2d old = df_camera();
+        if (moved_df_camera.x != old.x)
+            pos.x = float(target.x = moved_df_camera.x);
+        if (moved_df_camera.y != old.y)
+            pos.y = float(target.y = moved_df_camera.y);
+    }
+
     bool is_at_target() const { return pos.x == target.x && pos.y == target.y; }
 
     // Where DF's camera has to be: on the tile that the virtual camera is in.

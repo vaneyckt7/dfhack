@@ -5,7 +5,7 @@
 // on the tile that the virtual camera is in, and DF's picture is drawn shifted by the part of a tile
 // between the two. When the key is let go, the virtual camera moves on to the next whole tile and stops
 // there. When anything else moves DF's camera, the virtual camera jumps there too, so the map jumps
-// as it does without this plugin.
+// as it does without this plugin. If that moves it along x only, say, a scroll along y goes on.
 //
 // A picture that is shifted to the left or up leaves a gap on the right or at the bottom. So this plugin has
 // DF make its viewports one column and one row larger than fit in the window, for as long as it is
@@ -217,11 +217,9 @@ void before_fill() {
     frame_ms = now;
     const float tiles_per_ms = tiles_per_second / 1000;
     const df::coord2d old_df_camera = df_camera_now();
-    DFHack::Coord2d<float> new_speed(0, 0); // how fast the held keys scroll, in tiles per ms
-    if (old_df_camera != virtual_camera.df_camera()) {
-        // Something else moved DF's camera: show that place first. The keys wait a frame.
-        virtual_camera.jump_to(old_df_camera);
-    } else {
+    virtual_camera.follow(old_df_camera);
+    DFHack::Coord2d<float> new_speed; // how fast the held keys scroll, in tiles per ms
+    {
         std::lock_guard<std::mutex> keys(key_mtx);
         held.forget_released_keys();
         new_speed = {
@@ -249,8 +247,12 @@ void before_fill() {
 // Runs on the simulation thread just after that fill.
 void after_fill() {
     std::lock_guard<std::mutex> lock(mtx);
-    if (df_camera_now() != virtual_camera.df_camera())
-        shift = {0, 0}; // something else moved DF's camera meanwhile: before_fill jumps there in the next frame
+    // If something else moved DF's camera meanwhile, before_fill follows it in the next frame.
+    const df::coord2d moved = df_camera_now() - virtual_camera.df_camera();
+    if (moved.x)
+        shift.x = 0;
+    if (moved.y)
+        shift.y = 0;
 }
 
 // DF takes the mouse to be over the tile at its place in the arrays. While the picture is

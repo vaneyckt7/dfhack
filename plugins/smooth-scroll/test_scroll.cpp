@@ -116,6 +116,31 @@ void test_map_edge() {
     assert(target.x == -19 && s.virtual_x() == -19);
 }
 
+// When something else moves DF's camera along one axis, as edgescroll does every 100 ms, a scroll along the other goes on
+// from the part of a tile that it is at.
+void test_moved_along_other_axis() {
+    cameras s, other;
+    for (int i = 1; i <= 100; ++i) {
+        if (i % 5 == 0) {
+            s.virtual_camera.follow(df::coord2d(s.df_x() - 2, s.df_y()));
+            other.virtual_camera.follow(df::coord2d(other.df_x(), other.df_y() - 2));
+        }
+        s.frame(0, 0.012f, 20);
+        other.frame(0.012f, 0, 20);
+        s.check_cover();
+        other.check_cover();
+    }
+    assert(s.df_x() == 60 && near(s.virtual_camera.pos.y, 124)); // 12 tiles per second for 2 s
+    assert(other.df_y() == 60 && near(other.virtual_camera.pos.x, 124));
+
+    // Along the axis that DF's camera moved on, the virtual camera is at a whole tile again and does not catch up.
+    s.jump_to(100, 100);
+    s.frame(0.025f, 0.025f, 20);
+    s.virtual_camera.follow(df::coord2d(90, 100));
+    s.frame(0, 0, 1000);
+    assert(s.virtual_x() == 90 && s.df_y() == 101 && s.virtual_camera.is_at_target());
+}
+
 // The virtual camera also moves many tiles in one frame: 40 at 400 tiles per second and 100 ms.
 void test_big_step() {
     cameras s;
@@ -409,6 +434,7 @@ int main() {
     test_held_key_moves_the_map();
     test_turning_back();
     test_map_edge();
+    test_moved_along_other_axis();
     test_big_step();
     test_random_scrolling();
     test_catch_up_speed();
