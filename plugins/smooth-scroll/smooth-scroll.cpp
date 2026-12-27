@@ -165,17 +165,19 @@ void add_extra_tiles(int32_t viewport_zoom_factor) {
 
 // Call often: DF does not tell when it has made its viewports. Puts the size of DF's window back then. And if the viewports
 // should have the extra tiles and do not, or the other way around, has DF make them again, as it does for a zoom.
-void finish_viewports() {
+// Returns whether DF's viewports are ready to use.
+bool finish_viewports() {
     std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);
     std::lock_guard<std::mutex> lock(mtx);
     if (!resize_lock || gps->main_thread_requesting_reshape)
-        return; // DF still has to make them, or does so now
+        return false; // DF still has to make them, or does so now
     restore_window_px();
-    if (has_extra_tiles != needs_extra_tiles()) {
-        // The new viewports are empty: DF does not draw until it has filled them.
-        enabler->must_do_render_things_before_display = true;
-        gps->main_thread_requesting_reshape = true;
-    }
+    if (has_extra_tiles == needs_extra_tiles())
+        return true;
+    // The new viewports are empty: DF does not draw until it has filled them.
+    enabler->must_do_render_things_before_display = true;
+    gps->main_thread_requesting_reshape = true;
+    return false;
 }
 
 // Shifts what is drawn from the origin. The map can start a few pixels below
@@ -352,8 +354,7 @@ void keep_middle(df::coord2d old_df_camera, int32_t old_zoom_factor) {
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
-        finish_viewports();
-        if (gps->main_thread_requesting_reshape)
+        if (!finish_viewports())
             return; // DF takes no input either until it has its new viewports
         const int old_requests_taken = requests_taken;
         const std::set<df::interface_key> keys = *input;
