@@ -107,6 +107,8 @@ uint32_t frame_ms = 0; // when the virtual camera last moved on
 DFHack::Coord2d<int32_t> shift(0, 0);
 // Whether DF's viewports have the extra tiles, or get them now.
 std::atomic<bool> has_extra_tiles = false;
+// How many requests for new viewports the main thread took: a zoom is one, a resize is not.
+std::atomic<int> requests_taken = 0;
 // The size of DF's window in pixels, while DF takes it to be one tile larger.
 std::optional<DFHack::Coord2d<int32_t>> window_px;
 // The origin as DF set it, while the renderer has the shifted one; empty when it is not shifted.
@@ -152,13 +154,13 @@ void restore_window_px() {
 // Makes DF take its window to be one tile larger, just before it makes its viewports. Call with mtx held.
 void add_extra_tiles(int32_t viewport_zoom_factor) {
     restore_window_px(); // DF can make its viewports twice in a row
+    shift = {0, 0}; // for the next fill to decide: the new viewports are empty
     has_extra_tiles = needs_extra_tiles();
     if (!has_extra_tiles)
         return;
     window_px.emplace(gps->screen_pixel_x, gps->screen_pixel_y);
     gps->screen_pixel_x += viewport_zoom_factor / 4; // the size of a tile, as DF rounds it here
     gps->screen_pixel_y += viewport_zoom_factor / 4;
-    frame_ms = now_ms(); // no scroll for the time before
 }
 
 // Call often: DF does not tell when it has made its viewports. Puts the size of DF's window back then. And if the viewports
@@ -350,22 +352,23 @@ void keep_middle(df::coord2d old_df_camera, int32_t old_zoom_factor) {
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
+        finish_viewports();
         if (gps->main_thread_requesting_reshape)
             return; // DF takes no input either until it has its new viewports
-        finish_viewports();
+        const int old_requests_taken = requests_taken;
         const std::set<df::interface_key> keys = *input;
         const df::coord2d old_df_camera = df_camera_now();
         const int32_t old_zoom_factor = gps->viewport_zoom_factor;
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
-        const bool waits_for_fill = enabler->must_do_render_things_before_display;
         {
             mouse_on_map mouse;
             INTERPOSE_NEXT(feed)(input);
         }
         if (!active())
             return;
-        // For a zoom, DF asks for new viewports and a fill. The main thread may have made the viewports by now.
-        if (waits_for_fill ? gps->main_thread_requesting_reshape : enabler->must_do_render_things_before_display) {
+        // For a zoom, DF asks the main thread for new viewports. That may be done by now. It counts the request before it
+        // clears it, so look in the other order.
+        if (gps->main_thread_requesting_reshape || requests_taken != old_requests_taken) {
             keep_middle(old_df_camera, old_zoom_factor);
             return;
         }
@@ -471,6 +474,8 @@ struct renderer_hook : df::renderer_2d_base {
         {
             std::lock_guard<std::mutex> lock(mtx);
             add_extra_tiles(nfactor);
+            if (gps->main_thread_requesting_reshape)
+                ++requests_taken;
         }
         INTERPOSE_NEXT(set_viewport_zoom_factor)(nfactor);
     }
@@ -585,7 +590,6 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         std::lock_guard<std::mutex> keys(key_mtx);
         held.scroll_keys = {};
         virtual_camera.jump_to(df_camera_now());
-        shift = {0, 0};
         is_enabled = enable; // finish_viewports has DF make its viewports again
     }
     return CR_OK;
@@ -598,10 +602,14 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     // A frame that is being drawn still needs the update_all hook to put DF's origin back.
     wait_while([] { return df_origin.has_value(); });
     remove_hooks();
-    // No new map draw or resize comes here now, but one that already did must finish before the code is gone. No fill can
-    // come while DFHack unloads us: only wait for what needs none.
-    wait_while([] { return window_px && gps->main_thread_requesting_reshape; }); // DF makes its viewports now
-    std::lock_guard<std::recursive_mutex> lock(resize_mtx);
+    // No new map draw or resize comes here now, but one that already did must finish before the code is gone.
+    wait_while([] {
+        std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);
+        if (!resize_lock || (window_px && gps->main_thread_requesting_reshape))
+            return true; // DF makes its viewports now
+        restore_window_px(); // here, as DF can get another request right after this
+        return false;
+    });
     finish_viewports();
     return CR_OK;
 }
