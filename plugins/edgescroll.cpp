@@ -126,8 +126,9 @@ static void scroll_dwarfmode(int xdiff, int ydiff) {
     using df::global::game;
     // Scale the movement by pixels, to keep scroll speeds visually consistent
     int tilesize = gps->viewport_zoom_factor / 4;
-    int width = gps->main_viewport->dim_x;
-    int height = gps->main_viewport->dim_y;
+    auto dims = Gui::getDwarfmodeViewDims();
+    int width = dims.map_x2 - dims.map_x1 + 1;
+    int height = dims.map_y2 - dims.map_y1 + 1;
 
     // Ensure the map doesn't go fully off-screen
     int min_x = -width / 2;
