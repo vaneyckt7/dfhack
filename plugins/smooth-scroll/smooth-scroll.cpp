@@ -314,14 +314,14 @@ struct df_scroll_key {
     bool along_x() const { return dir == smooth_scroll::left || dir == smooth_scroll::right; }
 };
 constexpr df_scroll_key df_scroll_keys[] = {
-    {df::interface_key::CURSOR_UP, smooth_scroll::up, false},
-    {df::interface_key::CURSOR_DOWN, smooth_scroll::down, false},
     {df::interface_key::CURSOR_LEFT, smooth_scroll::left, false},
     {df::interface_key::CURSOR_RIGHT, smooth_scroll::right, false},
-    {df::interface_key::CURSOR_UP_FAST, smooth_scroll::up, true},
-    {df::interface_key::CURSOR_DOWN_FAST, smooth_scroll::down, true},
+    {df::interface_key::CURSOR_UP, smooth_scroll::up, false},
+    {df::interface_key::CURSOR_DOWN, smooth_scroll::down, false},
     {df::interface_key::CURSOR_LEFT_FAST, smooth_scroll::left, true},
     {df::interface_key::CURSOR_RIGHT_FAST, smooth_scroll::right, true},
+    {df::interface_key::CURSOR_UP_FAST, smooth_scroll::up, true},
+    {df::interface_key::CURSOR_DOWN_FAST, smooth_scroll::down, true},
 };
 
 // Called by SDL for every event. DF's own key queue does not say which
@@ -334,8 +334,8 @@ int SDLCALL on_sdl_event(void *, SDL_Event *ev) {
     return 0;
 }
 
-// How far DF moves its camera for these keys, a setting of the player's. With two along one axis, DF takes the last one
-// in df_scroll_keys.
+// How far DF moves its camera for these keys, a setting of the player's. If one feed has more than one, DF takes only the
+// last one in df_scroll_keys.
 df::coord2d df_key_step(const std::set<df::interface_key> &keys) {
     const auto &d = d_init->dwarf;
     df::coord2d step(0, 0);
@@ -344,9 +344,9 @@ df::coord2d df_key_step(const std::set<df::interface_key> &keys) {
             continue;
         const int32_t sign = k.dir == smooth_scroll::left || k.dir == smooth_scroll::up ? -1 : 1;
         if (k.along_x())
-            step.x = sign * (k.fast ? d.horizontal_scroll_speed_fast : d.horizontal_scroll_speed);
+            step = df::coord2d(sign * (k.fast ? d.horizontal_scroll_speed_fast : d.horizontal_scroll_speed), 0);
         else
-            step.y = sign * (k.fast ? d.vertical_scroll_speed_fast : d.vertical_scroll_speed);
+            step = df::coord2d(0, sign * (k.fast ? d.vertical_scroll_speed_fast : d.vertical_scroll_speed));
     }
     return step;
 }
