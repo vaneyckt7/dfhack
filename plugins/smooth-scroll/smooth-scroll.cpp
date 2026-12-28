@@ -457,6 +457,11 @@ void center_followed() {
     put_right(*window_y, place.y, gps->main_viewport->dim_y, world->map.y_count);
 }
 
+// DF keeps the tile in the middle of its window on the map: the nearest camera along one axis where it is.
+int32_t within_map(int32_t camera, int32_t dim, int32_t map_size) {
+    return std::max(std::min(camera, map_size - (dim - dim / 2)), -(dim / 2));
+}
+
 // Where DF moves its camera along one axis to show the place of an announcement: in steps of 10 tiles, until the place is
 // at least 5 tiles from the edges of the window.
 int32_t camera_that_shows(int32_t place, int32_t camera, int32_t dim, int32_t map_size) {
@@ -465,7 +470,7 @@ int32_t camera_that_shows(int32_t place, int32_t camera, int32_t dim, int32_t ma
         camera -= steps(camera - (place - 5));
     if (camera < place - dim + 5)
         camera += steps(place - dim + 5 - camera);
-    return std::max(std::min(camera, map_size - (dim - dim / 2)), -(dim / 2));
+    return within_map(camera, dim, map_size);
 }
 
 // DF shows the place of some announcements during a tick, for a viewport with the extra tiles. Its camera can then end up
@@ -544,21 +549,31 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             return; // DF takes no input either until it has its new viewports
         const std::set<df::interface_key> keys = *input;
         const df::coord2d old_df_camera = df_camera_now();
+        df::coord2d old_within_map;
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
         {
             mouse_on_map mouse;
             without_extra_tiles normal_size(active() && !only_repeats_scroll(keys) && !clicked_extra_tile());
+            old_within_map.x = within_map(old_df_camera.x, gps->main_viewport->dim_x, world->map.x_count);
+            old_within_map.y = within_map(old_df_camera.y, gps->main_viewport->dim_y, world->map.y_count);
             INTERPOSE_NEXT(feed)(input);
         }
         if (!active())
             return;
-        const df::coord2d df_moved = df_camera_now() - old_df_camera;
         const auto has_key = [&](bool along_x) {
             return std::any_of(std::begin(df_scroll_keys), std::end(df_scroll_keys),
                 [&](const df_scroll_key &k) { return k.along_x() == along_x && keys.count(k.key); });
         };
-        // A key only moves the camera along its own axis. A move along the other one is of a click that centered a place.
-        const bool centered = (df_moved.x && !has_key(true)) || (df_moved.y && !has_key(false));
+        const bool key_x = has_key(true), key_y = has_key(false);
+        // A key moves the camera along its own axis. Along the other one, DF then only puts a camera that was too far off the
+        // map back, such as that of edgescroll. That is undone too: edgescroll would move it away again.
+        if (key_x && !key_y && *window_y == old_within_map.y)
+            *window_y = old_df_camera.y;
+        if (key_y && !key_x && *window_x == old_within_map.x)
+            *window_x = old_df_camera.x;
+        const df::coord2d df_moved = df_camera_now() - old_df_camera;
+        // Any other move along that axis is of a click that centered a place.
+        const bool centered = (df_moved.x && !key_x) || (df_moved.y && !key_y);
         std::lock_guard<std::mutex> lock(key_mtx);
         for (const auto &k : df_scroll_keys) {
             if (!keys.count(k.key))
