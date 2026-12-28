@@ -398,13 +398,14 @@ public:
 
 // Whether these keys only repeat a scroll that goes on. DF's own move is undone then, so the size of the viewport does not
 // matter, and waiting for the main thread at each repeat would slow the game down. At the last column or row it does
-// matter: DF would stop a tile too early there, and that would end the scroll. With a mouse button it does too: DF can
-// center a place that was clicked.
+// matter: DF would stop a tile too early there, and that would end the scroll. With the middle of the view before the first
+// column or row it does too: DF puts the camera back on the map, and would do so a tile too far off. And with a mouse
+// button: DF can center a place that was clicked.
 bool only_repeats_scroll(const std::set<df::interface_key> &keys) {
     if (enabler->mouse_lbut || enabler->mouse_rbut)
         return false;
     const df::coord2d middle = df_camera_now() + df::coord2d(gps->main_viewport->dim_x / 2, gps->main_viewport->dim_y / 2);
-    if (middle.x >= world->map.x_count - 1 || middle.y >= world->map.y_count - 1)
+    if (middle.x < 0 || middle.y < 0 || middle.x >= world->map.x_count - 1 || middle.y >= world->map.y_count - 1)
         return false;
     std::lock_guard<std::mutex> lock(key_mtx);
     bool repeats = false;
@@ -565,13 +566,22 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
                 [&](const df_scroll_key &k) { return k.along_x() == along_x && keys.count(k.key); });
         };
         const bool key_x = has_key(true), key_y = has_key(false);
-        // A key moves the camera along its own axis. Along the other one, DF then only puts a camera that was too far off the
-        // map back, such as that of edgescroll. That is undone too: edgescroll would move it away again.
+        // With a move, DF also puts a camera that was too far off the map back, along both axes. One tile too far is where
+        // edgescroll holds it, and would move it to again: that stays. From further off, the move starts on the map.
+        df::coord2d start = old_df_camera;
+        const bool df_camera_moved = df_camera_now() != old_df_camera;
+        if (df_camera_moved) {
+            if (std::abs(start.x - old_within_map.x) > 1)
+                start.x = old_within_map.x;
+            if (std::abs(start.y - old_within_map.y) > 1)
+                start.y = old_within_map.y;
+        }
+        // A key moves the camera along its own axis, so along the other one it was only put back.
         if (key_x && !key_y && *window_y == old_within_map.y)
-            *window_y = old_df_camera.y;
+            *window_y = start.y;
         if (key_y && !key_x && *window_x == old_within_map.x)
-            *window_x = old_df_camera.x;
-        const df::coord2d df_moved = df_camera_now() - old_df_camera;
+            *window_x = start.x;
+        const df::coord2d df_moved = df_camera_now() - start;
         // Any other move along that axis is of a click that centered a place.
         const bool centered = (df_moved.x && !key_x) || (df_moved.y && !key_y);
         std::lock_guard<std::mutex> lock(key_mtx);
@@ -580,14 +590,14 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
                 continue;
             if (k.along_x()) {
                 if (take_over_key(k, df_moved.x) && !centered)
-                    *window_x = old_df_camera.x;
+                    *window_x = start.x;
             } else {
                 if (take_over_key(k, df_moved.y) && !centered)
-                    *window_y = old_df_camera.y;
+                    *window_y = start.y;
             }
         }
         // All undone: same minimap.
-        if ((df_moved.x || df_moved.y) && df_camera_now() == old_df_camera) {
+        if (df_camera_moved && df_camera_now() == old_df_camera) {
             game->minimap.update = update;
             game->minimap.mustmake = mustmake;
         }
