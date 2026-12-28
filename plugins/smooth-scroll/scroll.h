@@ -183,8 +183,8 @@ struct virtual_camera {
     // new_speed is how fast the held keys scroll, in tiles per ms: below 0 for left or up, and 0
     // along an axis without a held key.
     // min_df_camera and max_df_camera are the lowest and highest places on the map that DF lets its
-    // camera be. The first or last tile of the map is then in the middle of what DF fills. For example,
-    // along x that is -12 and 179 for a map of 192 tiles and a fill of 25.
+    // camera be. The first or last tile of the map is then in the middle of the window. For example,
+    // along x that is -12 and 179 for a map of 192 tiles and a window that 25 tiles fit in.
     void move(DFHack::Coord2d<float> new_speed, uint32_t elapsed_ms, df::coord2d min_df_camera, df::coord2d max_df_camera) {
         if (new_speed.x != 0)
             speed.x = new_speed.x;

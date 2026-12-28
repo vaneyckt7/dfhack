@@ -17,7 +17,8 @@
 //
 // What runs, in order (on_sdl_event and the feed hook only on input):
 //   on_sdl_event          notes which keys go down and up
-//   logic hook            DF finds the tile for the hover text
+//   logic hook            DF finds the tile for the hover text, and centers the unit that it follows or the place
+//                         of an announcement
 //   feed hook             undoes DF's move of its camera for a held key and notes its direction
 //   render hook           moves the virtual camera on, and DF's camera with it; then DF fills the
 //                         viewports
@@ -30,6 +31,12 @@
 // The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
 // which DFHack calls the render thread. While DF's own logic, feed and render run, the mouse is
 // shifted too, so that DF takes it to be over the tile that is drawn under it.
+//
+// DF also uses the size of its main viewport to center a place and to stop at the ends of the map. With the extra
+// tiles its camera would end elsewhere, so in feed it gets the size without them (without_extra_tiles), and after
+// logic its camera is put right if it follows a unit (center_followed) or showed the place of an announcement
+// (center_announced). DFHack and its tools get the size without the extra tiles too (window_dims), except while
+// they draw on the map.
 //
 // Other plugins that draw on the map only need to use the renderer's origin: it stays shifted from
 // the main viewport's draw until DF draws the interface, so whatever is placed from it in between
@@ -45,6 +52,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include "Core.h"
@@ -53,11 +61,16 @@
 #include "PluginManager.h"
 #include "VTableInterpose.h"
 #include "modules/DFSDL.h"
+#include "modules/Gui.h"
+#include "modules/Items.h"
 #include "modules/Screen.h"
+#include "modules/Units.h"
 
 #include <SDL_events.h>
 #include <SDL_render.h>
 
+#include "df/announcement_type.h"
+#include "df/coord.h"
 #include "df/coord2d.h"
 #include "df/d_init.h"
 #include "df/enabler.h"
@@ -68,7 +81,12 @@
 #include "df/graphic_map_portst.h"
 #include "df/graphic_viewportst.h"
 #include "df/interface_key.h"
+#include "df/item.h"
+#include "df/plotinfost.h"
 #include "df/renderer_2d_base.h"
+#include "df/report.h"
+#include "df/ui_sidebar_mode.h"
+#include "df/unit.h"
 #include "df/viewscreen_dwarfmodest.h"
 #include "df/world.h"
 #include "df/zoom_commands.h"
@@ -80,11 +98,14 @@ using namespace DFHack;
 DFHACK_PLUGIN("smooth-scroll");
 DFHACK_PLUGIN_IS_ENABLED(is_enabled);
 
+REQUIRE_GLOBAL(cur_year_tick);
+REQUIRE_GLOBAL(cursor);
 REQUIRE_GLOBAL(d_init);
 REQUIRE_GLOBAL(enabler);
 REQUIRE_GLOBAL(game);
 REQUIRE_GLOBAL(gamemode);
 REQUIRE_GLOBAL(gps);
+REQUIRE_GLOBAL(plotinfo);
 REQUIRE_GLOBAL(window_x);
 REQUIRE_GLOBAL(window_y);
 REQUIRE_GLOBAL(window_z);
@@ -107,8 +128,6 @@ uint32_t frame_ms = 0; // when the virtual camera last moved on
 DFHack::Coord2d<int32_t> shift(0, 0);
 // Whether DF's viewports have the extra tiles, or get them now.
 std::atomic<bool> has_extra_tiles = false;
-// How many requests for new viewports the main thread took: a zoom is one, a resize is not.
-std::atomic<int> requests_taken = 0;
 // The size of DF's window in pixels, while DF takes it to be one tile larger.
 std::optional<DFHack::Coord2d<int32_t>> window_px;
 // The origin as DF set it, while the renderer has the shifted one; empty when it is not shifted.
@@ -226,9 +245,9 @@ void before_fill() {
             tiles_per_ms * float(held.speed_factor(smooth_scroll::left, smooth_scroll::right)),
             tiles_per_ms * float(held.speed_factor(smooth_scroll::up, smooth_scroll::down))};
     }
-    // DF keeps the tile in the middle of its viewport on the map. Its camera is the top left tile, so its
-    // limits are the first and last tile of the map, minus the way to the middle.
-    const df::coord2d to_middle(main->dim_x / 2, main->dim_y / 2);
+    // DF keeps the tile in the middle of its window on the map. Its camera is the top left tile, so its
+    // limits are the first and last tile of the map, minus the way to the middle. The extra tiles do not count.
+    const df::coord2d to_middle((main->dim_x - 1) / 2, (main->dim_y - 1) / 2);
     const df::coord2d first_tile(0, 0);
     const df::coord2d last_tile(world->map.x_count - 1, world->map.y_count - 1);
     virtual_camera.move(new_speed, ms, first_tile - to_middle, last_tile - to_middle);
@@ -337,54 +356,218 @@ bool take_over_key(const df_scroll_key &k, int32_t df_moved) {
     return held.start_scroll(k.dir, k.fast) && std::abs(df_moved) <= df_key_step(k);
 }
 
-// When DF zooms, it moves its camera to keep the same tile in the middle of the window. It takes the old middle from its
-// viewport, with the extra tiles, but the new one from its window, so its camera can be a tile too far. This does the same
-// with the size of the window only.
-void keep_middle(df::coord2d old_df_camera, int32_t old_zoom_factor) {
-    std::lock_guard<std::mutex> lock(mtx);
-    const auto window = window_px.value_or(DFHack::Coord2d<int32_t>(gps->screen_pixel_x, gps->screen_pixel_y));
-    const auto to_middle = [window](int32_t viewport_zoom_factor) {
-        const int32_t tile_px = viewport_zoom_factor / 4;
-        const auto tiles = [tile_px](int32_t px) { return (px + tile_px - 1) / tile_px; }; // also those partly in the window
-        return df::coord2d(tiles(window.x) / 2, tiles(window.y) / 2);
-    };
-    const df::coord2d new_df_camera = old_df_camera + to_middle(old_zoom_factor) - to_middle(gps->viewport_zoom_factor);
-    *window_x = new_df_camera.x;
-    *window_y = new_df_camera.y;
+// Whether the main thread is not drawing, and cannot start to before this call from the simulation thread returns. To draw
+// a frame it first sends a render command and waits until the simulation thread has done that; only after the draw it
+// takes the frame off outstanding_gframes.
+bool main_thread_waits() {
+    if (std::atomic_ref<float>(enabler->outstanding_gframes) < 1)
+        return true;
+    auto &to_simulation = enabler->async_tobox;
+    std::lock_guard<std::mutex> lock(to_simulation.mtx);
+    return std::any_of(to_simulation.vals.begin(), to_simulation.vals.end(), [](const auto &command) {
+        using commands = std::decay_t<decltype(command.cmd)>;
+        return command.cmd == commands::render || command.cmd == commands::pause;
+    });
 }
+
+// While this exists, DF's main viewport has the size that it has without the extra tiles. The main thread draws with that
+// size too, so this first waits until it is done with that. It never waits for us while it draws.
+class without_extra_tiles {
+    df::graphic_viewportst *main = nullptr;
+
+public:
+    explicit without_extra_tiles(bool wanted) {
+        if (!wanted)
+            return;
+        while (!main_thread_waits())
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        main = gps->main_viewport;
+        --main->dim_x;
+        --main->dim_y;
+    }
+    ~without_extra_tiles() {
+        if (!main)
+            return;
+        // As the lower ones, which kept the extra tiles: DF can have made new viewports in between.
+        main->dim_x = gps->lower_viewport[0]->dim_x;
+        main->dim_y = gps->lower_viewport[0]->dim_y;
+    }
+    without_extra_tiles(const without_extra_tiles &) = delete;
+    without_extra_tiles &operator=(const without_extra_tiles &) = delete;
+};
+
+// Whether these keys only repeat a scroll that goes on. DF's own move is undone then, so the size of the viewport does not
+// matter, and waiting for the main thread at each repeat would slow the game down. At the last column or row it does
+// matter: DF would stop a tile too early there, and that would end the scroll. With a mouse button it does too: DF can
+// center a place that was clicked.
+bool only_repeats_scroll(const std::set<df::interface_key> &keys) {
+    if (enabler->mouse_lbut || enabler->mouse_rbut)
+        return false;
+    const df::coord2d middle = df_camera_now() + df::coord2d(gps->main_viewport->dim_x / 2, gps->main_viewport->dim_y / 2);
+    if (middle.x >= world->map.x_count - 1 || middle.y >= world->map.y_count - 1)
+        return false;
+    std::lock_guard<std::mutex> lock(key_mtx);
+    bool repeats = false;
+    for (const auto &k : df_scroll_keys) {
+        if (!keys.count(k.key))
+            continue;
+        if (!held.scroll_keys[k.dir].code)
+            return false;
+        repeats = true;
+    }
+    return repeats;
+}
+
+// Whether a mouse button was clicked on an extra tile, which only shows during a scroll. DF ignores the click if its
+// viewport does not have that tile. Call while DF has the virtual mouse.
+bool clicked_extra_tile() {
+    if (!enabler->mouse_lbut && !enabler->mouse_rbut)
+        return false;
+    const int32_t tile_px = gps->viewport_zoom_factor / 4;
+    return gps->precise_mouse_x / tile_px >= gps->main_viewport->dim_x - 1 ||
+           gps->precise_mouse_y / tile_px >= gps->main_viewport->dim_y - 1;
+}
+
+// DF centers the unit or item that it follows at the end of each tick, for a viewport with the extra tiles. In some
+// sizes its camera then ends a tile too far left or up. This puts it where it is without the extra tiles. Call after a
+// tick. It only moves a camera that is where DF puts it.
+void center_followed() {
+    if (!active())
+        return;
+    df::coord place;
+    if (auto *item = plotinfo->follow_item == -1 ? nullptr : df::item::find(plotinfo->follow_item)) // DF does this one last
+        place = Items::getPosition(item);
+    else if (auto *unit = plotinfo->follow_unit == -1 ? nullptr : df::unit::find(plotinfo->follow_unit))
+        place = Units::getPosition(unit);
+    if (!place.isValid())
+        return;
+    // DF leaves room on the right for a sheet of 46 text squares.
+    int32_t square_x = 0, square_y = 0;
+    enabler->renderer->get_current_interface_tile_dims(&square_x, &square_y);
+    const int32_t sheet = 46 * square_x / (gps->viewport_zoom_factor / 4);
+    // DF stops when the last tile of the map is in the middle.
+    const auto camera_for = [](int32_t middle, int32_t dim, int32_t map_size) {
+        return std::min(middle, map_size - (dim % 2)) - dim / 2;
+    };
+    const auto put_right = [&](int32_t &camera, int32_t middle, int32_t dim, int32_t map_size) {
+        if (camera == camera_for(middle, dim, map_size))
+            camera = camera_for(middle, dim - 1, map_size);
+    };
+    put_right(*window_x, place.x + sheet, gps->main_viewport->dim_x, world->map.x_count);
+    put_right(*window_y, place.y, gps->main_viewport->dim_y, world->map.y_count);
+}
+
+// Where DF moves its camera along one axis to show the place of an announcement: in steps of 10 tiles, until the place is
+// at least 5 tiles from the edges of the window.
+int32_t camera_that_shows(int32_t place, int32_t camera, int32_t dim, int32_t map_size) {
+    const auto steps = [](int32_t tiles) { return (tiles + 9) / 10 * 10; };
+    if (camera > place - 5)
+        camera -= steps(camera - (place - 5));
+    if (camera < place - dim + 5)
+        camera += steps(place - dim + 5 - camera);
+    return std::max(std::min(camera, map_size - (dim - dim / 2)), -(dim / 2));
+}
+
+// DF shows the place of some announcements during a tick, for a viewport with the extra tiles. Its camera can then end up
+// to 10 tiles from where it is without them. This does the same moves again from the old camera, for the size without them.
+// It only moves a camera that is where those moves put it with the extra tiles.
+void center_announced(df::coord2d old_df_camera, int32_t first_new_report) {
+    const int32_t dim_x = gps->main_viewport->dim_x, dim_y = gps->main_viewport->dim_y;
+    const auto &map = world->map;
+    df::coord2d with_extra_tiles = old_df_camera, without = old_df_camera;
+    df::coord last_place;
+    const auto show = [&](df::coord place) {
+        with_extra_tiles.x = camera_that_shows(place.x, with_extra_tiles.x, dim_x, map.x_count);
+        with_extra_tiles.y = camera_that_shows(place.y, with_extra_tiles.y, dim_y, map.y_count);
+        without.x = camera_that_shows(place.x, without.x, dim_x - 1, map.x_count);
+        without.y = camera_that_shows(place.y, without.y, dim_y - 1, map.y_count);
+        last_place = place;
+    };
+    for (const auto *report : world->status.reports)
+        if (report->id >= first_new_report && report->pos.isValid() &&
+                (report->type == df::announcement_type::UNDEAD_ATTACK || // DF always shows this one
+                 d_init->announcements.flags[report->type].bits.RECENTER))
+            show(report->pos);
+    if (last_place.y != cursor->y || last_place.z != cursor->z) {
+        // DF makes no new report if there is one with the same text: it counts a repeat there, and the x of the place is lost.
+        // The place is mostly that of a unit, or else that of the first report.
+        df::coord repeated(-30000, cursor->y, cursor->z);
+        const auto check = [&](df::coord pos) {
+            if (pos.y == cursor->y && pos.z == cursor->z &&
+                    camera_that_shows(pos.x, with_extra_tiles.x, dim_x, map.x_count) == *window_x)
+                repeated = pos;
+        };
+        for (const auto *report : world->status.reports)
+            if (report->id < first_new_report)
+                check(report->pos);
+        for (const auto *unit : world->units.active)
+            check(unit->pos);
+        show(repeated);
+    }
+    if (*window_x == with_extra_tiles.x)
+        *window_x = without.x;
+    if (*window_y == with_extra_tiles.y)
+        *window_y = without.y;
+}
+
+// Whether DF draws the map screen now, and DFHack its overlays on it.
+bool drawing_map_screen = false;
+
+// What DFHack's getDwarfmodeViewDims returns: it is used both to draw on the map and to center a place.
+Gui::DwarfmodeDims window_dims();
+GUI_HOOK_CALLBACK(Gui::Hooks::dwarfmode_view_dims, view_dims_hook, window_dims);
+Gui::DwarfmodeDims window_dims() {
+    Gui::DwarfmodeDims dims = view_dims_hook.next()();
+    if (active() && !drawing_map_screen) {
+        // Not from the main viewport: that can already be without the extra tiles (without_extra_tiles).
+        dims.map_x2 = gps->lower_viewport[0]->dim_x - 2;
+        dims.map_y2 = gps->lower_viewport[0]->dim_y - 2;
+    }
+    return dims;
+}
+
+struct map_screen_hook : df::viewscreen_dwarfmodest {
+    typedef df::viewscreen_dwarfmodest interpose_base;
+    DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
+        drawing_map_screen = true;
+        INTERPOSE_NEXT(render)(curtick);
+        drawing_map_screen = false;
+    }
+};
+// Around the hook that draws DFHack's overlays, which has priority 100.
+IMPLEMENT_VMETHOD_INTERPOSE_PRIO(map_screen_hook, render, 200);
 
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
     DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
         if (!finish_viewports())
             return; // DF takes no input either until it has its new viewports
-        const int old_requests_taken = requests_taken;
         const std::set<df::interface_key> keys = *input;
         const df::coord2d old_df_camera = df_camera_now();
-        const int32_t old_zoom_factor = gps->viewport_zoom_factor;
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
         {
             mouse_on_map mouse;
+            without_extra_tiles normal_size(active() && !only_repeats_scroll(keys) && !clicked_extra_tile());
             INTERPOSE_NEXT(feed)(input);
         }
         if (!active())
             return;
-        // For a zoom, DF asks the main thread for new viewports. That may be done by now. It counts the request before it
-        // clears it, so look in the other order.
-        if (gps->main_thread_requesting_reshape || requests_taken != old_requests_taken) {
-            keep_middle(old_df_camera, old_zoom_factor);
-            return;
-        }
         const df::coord2d df_moved = df_camera_now() - old_df_camera;
+        const auto has_key = [&](bool along_x) {
+            return std::any_of(std::begin(df_scroll_keys), std::end(df_scroll_keys),
+                [&](const df_scroll_key &k) { return k.along_x() == along_x && keys.count(k.key); });
+        };
+        // A key only moves the camera along its own axis. A move along the other one is of a click that centered a place.
+        const bool centered = (df_moved.x && !has_key(true)) || (df_moved.y && !has_key(false));
         std::lock_guard<std::mutex> lock(key_mtx);
         for (const auto &k : df_scroll_keys) {
             if (!keys.count(k.key))
                 continue;
             if (k.along_x()) {
-                if (take_over_key(k, df_moved.x))
+                if (take_over_key(k, df_moved.x) && !centered)
                     *window_x = old_df_camera.x;
             } else {
-                if (take_over_key(k, df_moved.y))
+                if (take_over_key(k, df_moved.y) && !centered)
                     *window_y = old_df_camera.y;
             }
         }
@@ -395,8 +578,22 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         }
     }
     DEFINE_VMETHOD_INTERPOSE(void, logic, ()) { // DF finds the tile for the hover text here
-        mouse_on_map mouse;
-        INTERPOSE_NEXT(logic)();
+        const bool was_active = active(); // the main thread can make viewports with the extra tiles during logic
+        const int32_t old_tick = *cur_year_tick;
+        const df::coord2d old_df_camera = df_camera_now();
+        const int32_t first_new_report = world->status.next_report_id;
+        // DF puts the place of an announcement that it shows in its cursor, and then clears only x. So z tells whether it did.
+        if (was_active && cursor->x == -30000)
+            cursor->z = -30000;
+        {
+            mouse_on_map mouse;
+            INTERPOSE_NEXT(logic)();
+        }
+        if (was_active && active() && cursor->x == -30000 && cursor->z != -30000)
+            center_announced(old_df_camera, first_new_report);
+        // DF does not follow while paused or in another mode, such as squads. Something else can move the camera then.
+        if (*cur_year_tick != old_tick && plotinfo->main.mode == df::ui_sidebar_mode::Default)
+            center_followed();
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
         finish_viewports();
@@ -477,8 +674,6 @@ struct renderer_hook : df::renderer_2d_base {
         {
             std::lock_guard<std::mutex> lock(mtx);
             add_extra_tiles(nfactor);
-            if (gps->main_thread_requesting_reshape)
-                ++requests_taken;
         }
         INTERPOSE_NEXT(set_viewport_zoom_factor)(nfactor);
     }
@@ -527,6 +722,8 @@ template <class Condition> void wait_while(Condition condition) {
 bool hooks_applied = false;
 
 void remove_hooks() {
+    view_dims_hook.disable();
+    INTERPOSE_HOOK(map_screen_hook, render).remove();
     INTERPOSE_HOOK(dwarfmode_hook, render).remove();
     INTERPOSE_HOOK(dwarfmode_hook, logic).remove();
     INTERPOSE_HOOK(dwarfmode_hook, feed).remove();
@@ -572,7 +769,8 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
     if (enable && !hooks_applied) {
         // The hooks stay in place while disabled and only pass through, so turning the
         // plugin off never patches a vtable the render thread may be running.
-        if (!INTERPOSE_HOOK(dwarfmode_hook, render).apply() ||
+        if (!INTERPOSE_HOOK(map_screen_hook, render).apply() ||
+            !INTERPOSE_HOOK(dwarfmode_hook, render).apply() ||
             !INTERPOSE_HOOK(dwarfmode_hook, logic).apply() ||
             !INTERPOSE_HOOK(dwarfmode_hook, feed).apply() ||
             !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply() ||
@@ -586,6 +784,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
             remove_hooks();
             return CR_FAILURE;
         }
+        view_dims_hook.enable();
         hooks_applied = true;
     }
     {

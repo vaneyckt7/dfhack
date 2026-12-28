@@ -13,8 +13,7 @@ the speed.
 Only held camera keys scroll smoothly. Anything else that moves the camera, such as
 following a unit, dragging the map or a click that jumps to a place, works as it does
 without this plugin. So do DF's separate keys for diagonal camera moves, which are not
-bound by default. One thing differs: in some window sizes, a place or unit that the camera
-is centered on is one tile further to the right or down.
+bound by default.
 
 The plugin does nothing in text (ASCII) mode or in adventure mode. Creatures that
 `smooth-movement` animates move along with the map.
