@@ -130,11 +130,11 @@ static void scroll_dwarfmode(int xdiff, int ydiff) {
     int width = dims.map_x2 - dims.map_x1 + 1;
     int height = dims.map_y2 - dims.map_y1 + 1;
 
-    // Ensure the map doesn't go fully off-screen
+    // Ensure the map doesn't go fully off-screen: these are DF's own limits for its camera keys
     int min_x = -width / 2;
     int min_y = -height / 2;
-    int max_x = world->map.x_count - (width / 2);
-    int max_y = world->map.y_count - (height / 2);
+    int max_x = world->map.x_count - (width + 1) / 2;
+    int max_y = world->map.y_count - (height + 1) / 2;
     apply_scroll(window_x, xdiff * std::max(1, map_scroll_pixels / tilesize), min_x, max_x);
     apply_scroll(window_y, ydiff * std::max(1, map_scroll_pixels / tilesize), min_y, max_y);
 
