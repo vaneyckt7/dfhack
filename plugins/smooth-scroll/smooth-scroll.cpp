@@ -29,14 +29,14 @@
 //   resize, grid_resize, zoom          DF makes them in these, or else in its main loop, which then calls
 //   tidy_tile_cache                    this: the first to run after that puts the size of the window back
 // The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
-// which DFHack calls the render thread. While DF's own logic, feed and render run, the mouse is
-// shifted too, so that DF takes it to be over the tile that is drawn under it.
+// which DFHack calls the render thread. During logic, feed and render the mouse is shifted too, so
+// that DF and DFHack's overlays take it to be over the tile that is drawn under it.
 //
 // DF also uses the size of its main viewport to center a place and to stop at the ends of the map. With the extra
-// tiles its camera would end elsewhere, so in feed it gets the size without them (without_extra_tiles), and after
-// logic its camera is put right if it follows a unit (center_followed) or showed the place of an announcement
-// (center_announced). DFHack and its tools get the size without the extra tiles too (window_dims), except while
-// they draw on the map.
+// tiles its camera would end elsewhere, so in feed it gets the size without them where that matters
+// (without_extra_tiles), and after logic its camera is put right if it follows a unit (center_followed) or showed the
+// place of an announcement (center_announced). DFHack and its tools get the size without the extra tiles too
+// (window_dims), except while they draw on the map.
 //
 // Other plugins that draw on the map only need to use the renderer's origin: it stays shifted from
 // the main viewport's draw until DF draws the interface, so whatever is placed from it in between
@@ -561,8 +561,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         const std::set<df::interface_key> keys = *input;
         const df::coord2d old_df_camera = df_camera_now();
         const df::coord2d key_step = df_key_step(keys);
-        const df::coord2d old_within_map = active() ?
-            smooth_scroll::within_map(old_df_camera, dim_without_extra_tiles(), map_size()) : old_df_camera;
+        const df::coord2d old_within_map = smooth_scroll::within_map(old_df_camera, dim_without_extra_tiles(), map_size());
         df::coord2d key_camera; // where the scroll keys take DF's camera
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
         {

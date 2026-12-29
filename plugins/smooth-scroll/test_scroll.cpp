@@ -439,6 +439,8 @@ void test_camera_limits() {
     // Each axis has its own size.
     const df::coord2d far_off = within_map(df::coord2d(1000, -1000), df::coord2d(25, 30), df::coord2d(192, 96));
     assert(far_off.x == 179 && far_off.y == -15);
+    const df::coord2d other_corner = within_map(df::coord2d(-1000, 1000), df::coord2d(25, 30), df::coord2d(192, 96));
+    assert(other_corner.x == -12 && other_corner.y == 81);
 }
 
 // For an announcement the camera moves in steps of 10 tiles, until the place is 5 tiles from the edges.
@@ -448,6 +450,8 @@ void test_announcement() {
     assert(camera_that_shows(70, 50, 25, 192) == 50 && camera_that_shows(71, 50, 25, 192) == 60);
     assert(camera_that_shows(71, 50, 26, 192) == 50 && camera_that_shows(72, 50, 26, 192) == 60);
     assert(camera_that_shows(100, 50, 25, 192) == 80);
+    // In a small window it can step back and then forward again.
+    assert(camera_that_shows(60, 100, 14, 192) == 60);
     // At the ends of the map DF's limits hold.
     assert(camera_that_shows(0, 3, 25, 192) == -7 && camera_that_shows(0, 60, 25, 192) == -10);
     assert(camera_that_shows(191, 170, 25, 192) == 179);
