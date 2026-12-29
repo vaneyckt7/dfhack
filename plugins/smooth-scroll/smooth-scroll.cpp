@@ -46,7 +46,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -151,6 +150,14 @@ bool active() { return has_extra_tiles && needs_extra_tiles(); }
 
 df::coord2d df_camera_now() { return df::coord2d(*window_x, *window_y); }
 
+df::coord2d map_size() { return df::coord2d(world->map.x_count, world->map.y_count); }
+
+// How many tiles DF's viewports have without the extra tiles; only for viewports that have them. Not from the main
+// viewport: that can already be without them (without_extra_tiles).
+df::coord2d dim_without_extra_tiles() {
+    return df::coord2d(gps->lower_viewport[0]->dim_x - 1, gps->lower_viewport[0]->dim_y - 1);
+}
+
 // Puts the size of DF's window back, once DF made its viewports. Call with mtx held.
 void restore_window_px() {
     if (!window_px)
@@ -226,8 +233,7 @@ void restore_df_origin(df::renderer_2d_base *r) {
 // its fill, so moving the cameras here once a frame is enough.
 void before_fill() {
     auto *r = virtual_cast<df::renderer_2d_base>(enabler->renderer);
-    const df::graphic_viewportst *main = gps->main_viewport;
-    if (!r || !main)
+    if (!r)
         return;
 
     std::lock_guard<std::mutex> lock(mtx);
@@ -245,9 +251,10 @@ void before_fill() {
             tiles_per_ms * float(held.speed_factor(smooth_scroll::left, smooth_scroll::right)),
             tiles_per_ms * float(held.speed_factor(smooth_scroll::up, smooth_scroll::down))};
     }
-    // The limits of within_map, for the size without the extra tiles.
-    const df::coord2d min_df_camera(-((main->dim_x - 1) / 2), -((main->dim_y - 1) / 2));
-    const df::coord2d max_df_camera(world->map.x_count - main->dim_x / 2, world->map.y_count - main->dim_y / 2);
+    // Far off the map on both sides: gives the limits.
+    const auto dim = dim_without_extra_tiles();
+    const auto min_df_camera = smooth_scroll::within_map(df::coord2d(-30000, -30000), dim, map_size());
+    const auto max_df_camera = smooth_scroll::within_map(df::coord2d(30000, 30000), dim, map_size());
     virtual_camera.move(new_speed, ms, min_df_camera, max_df_camera);
     const df::coord2d new_df_camera = virtual_camera.df_camera();
     *window_x = new_df_camera.x;
@@ -409,7 +416,8 @@ public:
 bool only_repeats_scroll(const std::set<df::interface_key> &keys) {
     if (enabler->mouse_lbut || enabler->mouse_rbut)
         return false;
-    const df::coord2d middle = df_camera_now() + df::coord2d(gps->main_viewport->dim_x / 2, gps->main_viewport->dim_y / 2);
+    const df::coord2d dim = dim_without_extra_tiles();
+    const df::coord2d middle = df_camera_now() + df::coord2d(dim.x / 2, dim.y / 2);
     if (middle.x < 0 || middle.y < 0 || middle.x >= world->map.x_count - 1 || middle.y >= world->map.y_count - 1)
         return false;
     std::lock_guard<std::mutex> lock(key_mtx);
@@ -447,38 +455,12 @@ void center_followed() {
     int32_t square_x = 0, square_y = 0;
     enabler->renderer->get_current_interface_tile_dims(&square_x, &square_y);
     const int32_t sheet = 46 * square_x / (gps->viewport_zoom_factor / 4);
-    // DF stops at the limits of within_map.
-    const auto camera_for = [](int32_t middle, int32_t dim, int32_t map_size) {
-        return std::min(middle, map_size - (dim % 2)) - dim / 2;
-    };
-    const auto put_right = [&](int32_t &camera, int32_t middle, int32_t dim, int32_t map_size) {
-        if (camera == camera_for(middle, dim, map_size))
-            camera = camera_for(middle, dim - 1, map_size);
+    const auto put_right = [](int32_t &camera, int32_t middle, int32_t dim, int32_t map_size) {
+        if (camera == smooth_scroll::within_map(middle - dim / 2, dim, map_size))
+            camera = smooth_scroll::within_map(middle - (dim - 1) / 2, dim - 1, map_size);
     };
     put_right(*window_x, place.x + sheet, gps->main_viewport->dim_x, world->map.x_count);
     put_right(*window_y, place.y, gps->main_viewport->dim_y, world->map.y_count);
-}
-
-// The nearest camera along one axis that is within DF's limits: about half of the window can be off the map. For a map of
-// 192 tiles that is -12 to 179 in a window of 25 tiles, and -15 to 177 in one of 30.
-int32_t within_map(int32_t camera, int32_t dim, int32_t map_size) {
-    return std::max(std::min(camera, map_size - (dim - dim / 2)), -(dim / 2));
-}
-
-df::coord2d within_map(df::coord2d camera) {
-    return df::coord2d(within_map(camera.x, gps->main_viewport->dim_x, world->map.x_count),
-                       within_map(camera.y, gps->main_viewport->dim_y, world->map.y_count));
-}
-
-// Where DF moves its camera along one axis to show the place of an announcement: in steps of 10 tiles, until the place is
-// at least 5 tiles from the edges of the window.
-int32_t camera_that_shows(int32_t place, int32_t camera, int32_t dim, int32_t map_size) {
-    const auto steps = [](int32_t tiles) { return (tiles + 9) / 10 * 10; };
-    if (camera > place - 5)
-        camera -= steps(camera - (place - 5));
-    if (camera < place - dim + 5)
-        camera += steps(place - dim + 5 - camera);
-    return within_map(camera, dim, map_size);
 }
 
 // DF shows the place of some announcements during a tick, for a viewport with the extra tiles. Its camera can then end up
@@ -490,10 +472,10 @@ void center_announced(df::coord2d old_df_camera, int32_t first_new_report) {
     df::coord2d with_extra_tiles = old_df_camera, without = old_df_camera;
     df::coord last_place;
     const auto show = [&](df::coord place) {
-        with_extra_tiles.x = camera_that_shows(place.x, with_extra_tiles.x, dim_x, map.x_count);
-        with_extra_tiles.y = camera_that_shows(place.y, with_extra_tiles.y, dim_y, map.y_count);
-        without.x = camera_that_shows(place.x, without.x, dim_x - 1, map.x_count);
-        without.y = camera_that_shows(place.y, without.y, dim_y - 1, map.y_count);
+        with_extra_tiles.x = smooth_scroll::camera_that_shows(place.x, with_extra_tiles.x, dim_x, map.x_count);
+        with_extra_tiles.y = smooth_scroll::camera_that_shows(place.y, with_extra_tiles.y, dim_y, map.y_count);
+        without.x = smooth_scroll::camera_that_shows(place.x, without.x, dim_x - 1, map.x_count);
+        without.y = smooth_scroll::camera_that_shows(place.y, without.y, dim_y - 1, map.y_count);
         last_place = place;
     };
     for (const auto *report : world->status.reports)
@@ -507,7 +489,7 @@ void center_announced(df::coord2d old_df_camera, int32_t first_new_report) {
         df::coord repeated(-30000, cursor->y, cursor->z);
         const auto check = [&](df::coord pos) {
             if (pos.y == cursor->y && pos.z == cursor->z &&
-                    camera_that_shows(pos.x, with_extra_tiles.x, dim_x, map.x_count) == *window_x)
+                    smooth_scroll::camera_that_shows(pos.x, with_extra_tiles.x, dim_x, map.x_count) == *window_x)
                 repeated = pos;
         };
         for (const auto *report : world->status.reports)
@@ -532,9 +514,8 @@ GUI_HOOK_CALLBACK(Gui::Hooks::dwarfmode_view_dims, view_dims_hook, window_dims);
 Gui::DwarfmodeDims window_dims() {
     Gui::DwarfmodeDims dims = view_dims_hook.next()();
     if (active() && !drawing_map_screen) {
-        // Not from the main viewport: that can already be without the extra tiles (without_extra_tiles).
-        dims.map_x2 = gps->lower_viewport[0]->dim_x - 2;
-        dims.map_y2 = gps->lower_viewport[0]->dim_y - 2;
+        dims.map_x2 = dim_without_extra_tiles().x - 1;
+        dims.map_y2 = dim_without_extra_tiles().y - 1;
     }
     return dims;
 }
@@ -558,27 +539,21 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         const std::set<df::interface_key> keys = *input;
         const df::coord2d old_df_camera = df_camera_now();
         const df::coord2d key_step = df_key_step(keys);
-        df::coord2d old_within_map, key_camera; // key_camera: where the scroll keys take DF's camera
+        const df::coord2d old_within_map = smooth_scroll::within_map(old_df_camera, dim_without_extra_tiles(), map_size());
+        df::coord2d key_camera; // where the scroll keys take DF's camera
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
         {
             mouse_on_map mouse;
             without_extra_tiles normal_size(active() && !only_repeats_scroll(keys) && !clicked_extra_tile());
-            old_within_map = within_map(old_df_camera);
-            key_camera = within_map(old_df_camera + key_step);
+            const df::coord2d dim(gps->main_viewport->dim_x, gps->main_viewport->dim_y);
+            key_camera = smooth_scroll::within_map(old_df_camera + key_step, dim, map_size());
             INTERPOSE_NEXT(feed)(input);
         }
         if (!active() || (!key_step.x && !key_step.y))
             return;
-        // With a move, DF also puts a camera that was too far off the map back, along both axes. One tile too far is where
-        // edgescroll holds it, and would move it to again: that stays. From further off, the move starts on the map.
-        df::coord2d start = old_df_camera;
+        // With a move, DF also puts a camera that was too far off the map back, along both axes: the move starts there.
         const bool df_camera_moved = df_camera_now() != old_df_camera;
-        if (df_camera_moved) {
-            if (std::abs(start.x - old_within_map.x) > 1)
-                start.x = old_within_map.x;
-            if (std::abs(start.y - old_within_map.y) > 1)
-                start.y = old_within_map.y;
-        }
+        const df::coord2d start = df_camera_moved ? old_within_map : old_df_camera;
         const df::coord2d df_moved = df_camera_now() - start;
         // If DF's camera is anywhere else, a click or a hotkey in the same feed centered a place, or it was a zoom: that
         // stays.
@@ -748,20 +723,24 @@ template <class Condition> void wait_while(Condition condition) {
 
 bool hooks_applied = false;
 
-void remove_hooks() {
-    view_dims_hook.disable();
-    INTERPOSE_HOOK(map_screen_hook, render).remove();
-    INTERPOSE_HOOK(dwarfmode_hook, render).remove();
-    INTERPOSE_HOOK(dwarfmode_hook, logic).remove();
-    INTERPOSE_HOOK(dwarfmode_hook, feed).remove();
-    INTERPOSE_HOOK(renderer_hook, update_full_viewport).remove();
-    INTERPOSE_HOOK(renderer_hook, update_all).remove();
-    INTERPOSE_HOOK(renderer_hook, set_viewport_zoom_factor).remove();
-    INTERPOSE_HOOK(renderer_hook, resize).remove();
-    INTERPOSE_HOOK(renderer_hook, grid_resize).remove();
-    INTERPOSE_HOOK(renderer_hook, zoom).remove();
-    INTERPOSE_HOOK(renderer_hook, tidy_tile_cache).remove();
-    hooks_applied = false;
+// Returns whether all hooks are on or off now, as asked.
+bool set_hooks(bool on) {
+    hooks_applied = on;
+    if (on)
+        view_dims_hook.enable();
+    else
+        view_dims_hook.disable();
+    return INTERPOSE_HOOK(map_screen_hook, render).apply(on) &&
+           INTERPOSE_HOOK(dwarfmode_hook, render).apply(on) &&
+           INTERPOSE_HOOK(dwarfmode_hook, logic).apply(on) &&
+           INTERPOSE_HOOK(dwarfmode_hook, feed).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, update_all).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, set_viewport_zoom_factor).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, resize).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, grid_resize).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, zoom).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, tidy_tile_cache).apply(on);
 }
 
 command_result smooth_scroll_command(color_ostream &out, std::vector<std::string> &params) {
@@ -796,23 +775,11 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
     if (enable && !hooks_applied) {
         // The hooks stay in place while disabled and only pass through, so turning the
         // plugin off never patches a vtable the render thread may be running.
-        if (!INTERPOSE_HOOK(map_screen_hook, render).apply() ||
-            !INTERPOSE_HOOK(dwarfmode_hook, render).apply() ||
-            !INTERPOSE_HOOK(dwarfmode_hook, logic).apply() ||
-            !INTERPOSE_HOOK(dwarfmode_hook, feed).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, update_full_viewport).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, update_all).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, set_viewport_zoom_factor).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, resize).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, grid_resize).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, zoom).apply() ||
-            !INTERPOSE_HOOK(renderer_hook, tidy_tile_cache).apply()) {
+        if (!set_hooks(true)) {
             out.printerr("smooth-scroll: could not hook the map screen and the 2D renderer\n");
-            remove_hooks();
+            set_hooks(false);
             return CR_FAILURE;
         }
-        view_dims_hook.enable();
-        hooks_applied = true;
     }
     {
         std::lock_guard<std::mutex> lock(mtx);
@@ -830,7 +797,7 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
         del(on_sdl_event, nullptr);
     // A frame that is being drawn still needs the update_all hook to put DF's origin back.
     wait_while([] { return df_origin.has_value(); });
-    remove_hooks();
+    set_hooks(false);
     // No new map draw or resize comes here now, but one that already did must finish before the code is gone.
     wait_while([] {
         std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);

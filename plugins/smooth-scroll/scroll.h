@@ -26,6 +26,7 @@
 // In this file:
 //   held_keys       in which directions the player is scrolling now
 //   virtual_camera  where the virtual camera is, and how it scrolls and catches up
+//   within_map, camera_that_shows  where DF lets its camera be, and where it puts that for an announcement
 //   minimap_redraw  when to have DF redraw the minimap during a scroll
 
 #include <algorithm>
@@ -247,6 +248,27 @@ struct virtual_camera {
         return {px(df_camera().x - pos.x), px(df_camera().y - pos.y)};
     }
 };
+
+// The nearest camera along one axis that is within DF's limits: about half of the window can be off the map. For a map of
+// 192 tiles that is -12 to 179 in a window of 25 tiles, and -15 to 177 in one of 30.
+inline int32_t within_map(int32_t camera, int32_t dim, int32_t map_size) {
+    return std::max(std::min(camera, map_size - (dim - dim / 2)), -(dim / 2));
+}
+
+inline df::coord2d within_map(df::coord2d camera, df::coord2d dim, df::coord2d map_size) {
+    return df::coord2d(within_map(camera.x, dim.x, map_size.x), within_map(camera.y, dim.y, map_size.y));
+}
+
+// Where DF moves its camera along one axis to show the place of an announcement: in steps of 10 tiles, until the place is
+// at least 5 tiles from the edges of the window.
+inline int32_t camera_that_shows(int32_t place, int32_t camera, int32_t dim, int32_t map_size) {
+    const auto steps = [](int32_t tiles) { return (tiles + 9) / 10 * 10; };
+    if (camera > place - 5)
+        camera -= steps(camera - (place - 5));
+    if (camera < place - dim + 5)
+        camera += steps(place - dim + 5 - camera);
+    return within_map(camera, dim, map_size);
+}
 
 // When to have DF redraw the minimap, which shows a box where DF's camera is. A redraw takes about
 // 3 ms (measured under Wine), far more than the rest of the plugin, so doing it for every tile

@@ -428,9 +428,36 @@ void test_keys_that_count() {
     }
 }
 
+// DF lets about half of the window be off the map: measured in DF, for windows with odd and even numbers of tiles.
+void test_camera_limits() {
+    const auto limits = [](int32_t dim) {
+        return std::pair(within_map(-1000, dim, 192), within_map(1000, dim, 192));
+    };
+    assert(limits(25) == std::pair(-12, 179));
+    assert(limits(30) == std::pair(-15, 177));
+    assert(within_map(-12, 25, 192) == -12 && within_map(179, 25, 192) == 179 && within_map(60, 25, 192) == 60);
+    // Each axis has its own size.
+    const df::coord2d far_off = within_map(df::coord2d(1000, -1000), df::coord2d(25, 30), df::coord2d(192, 96));
+    assert(far_off.x == 179 && far_off.y == -15);
+}
+
+// For an announcement the camera moves in steps of 10 tiles, until the place is 5 tiles from the edges.
+void test_announcement() {
+    assert(camera_that_shows(60, 50, 25, 192) == 50); // in view already
+    assert(camera_that_shows(55, 50, 25, 192) == 50 && camera_that_shows(54, 50, 25, 192) == 40);
+    assert(camera_that_shows(70, 50, 25, 192) == 50 && camera_that_shows(71, 50, 25, 192) == 60);
+    assert(camera_that_shows(71, 50, 26, 192) == 50 && camera_that_shows(72, 50, 26, 192) == 60);
+    assert(camera_that_shows(100, 50, 25, 192) == 80);
+    // At the ends of the map DF's limits hold.
+    assert(camera_that_shows(0, 3, 25, 192) == -7 && camera_that_shows(0, 60, 25, 192) == -10);
+    assert(camera_that_shows(191, 170, 25, 192) == 179);
+}
+
 } // namespace
 
 int main() {
+    test_camera_limits();
+    test_announcement();
     test_held_key_moves_the_map();
     test_turning_back();
     test_map_edge();
