@@ -2751,7 +2751,7 @@ df::coord Gui::getViewportPos()
 df::coord Gui::getCursorPos()
 {
     using df::global::cursor;
-    if (World::isAdventureMode())
+    if (gamemode && *gamemode == game_mode::ADVENTURE)
     {
         if (!game)
             return df::coord();
@@ -2944,7 +2944,7 @@ bool Gui::setViewCoords(const int32_t x, const int32_t y, const int32_t z)
 bool Gui::getCursorCoords(int32_t &x, int32_t &y, int32_t &z)
 {
     using df::global::cursor;
-    bool is_adv = World::isAdventureMode();
+    bool is_adv = gamemode && *gamemode == game_mode::ADVENTURE;
     if (is_adv || !cursor)
     {
         df::coord p;
@@ -2972,7 +2972,7 @@ bool Gui::getCursorCoords(df::coord &pos)
 bool Gui::setCursorCoords(const int32_t x, const int32_t y, const int32_t z)
 {
     using df::global::cursor;
-    if (World::isAdventureMode())
+    if (gamemode && *gamemode == game_mode::ADVENTURE)
     {
         if (!game)
             return false;
