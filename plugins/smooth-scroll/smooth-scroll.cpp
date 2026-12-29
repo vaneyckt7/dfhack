@@ -575,7 +575,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         // With a move, DF also puts a camera that was too far off the map back, along both axes: the move starts there.
         const bool df_camera_moved = df_camera_now() != old_df_camera;
         const df::coord2d start = df_camera_moved ? old_within_map : old_df_camera;
-        const df::coord2d df_moved = df_camera_now() - start;
+        const df::coord2d df_moved = df_camera_now() - old_df_camera;
         // If DF's camera is anywhere else, a click or a hotkey in the same feed centered a place, or it was a zoom: that
         // stays.
         const bool only_keys_moved = df_camera_moved && df_camera_now() == key_camera;
