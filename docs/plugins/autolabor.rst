@@ -121,6 +121,9 @@ Advanced usage
     Turn off autolabor for a specific labor.
 ``autolabor reset-all|<labor> reset``
     Return a labor (or all labors) to the default handling.
+``autolabor haulpct <percentage>``
+    Set the percentage (0-100) of working dwarves that become haulers. The
+    default is 33. Idle dwarves become haulers whatever the percentage is.
 ``autolabor mode [legacy|modern|monitor]``
     Show or change which engine runs when the plugin is enabled. Monitor
     mode performs no labor management; it only watches the job board and

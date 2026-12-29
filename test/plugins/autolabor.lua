@@ -7,6 +7,7 @@ config.wrapper = function(test_fn)
     return dfhack.with_finalize(function()
         dfhack.run_command_silent('autolabor', 'MINE', 'reset')
         dfhack.run_command_silent('autolabor', 'disable')
+        dfhack.persistent.deleteSiteData('autolabor/haulpct')
     end, test_fn)
 end
 
@@ -27,6 +28,18 @@ function test.set_labor_mode()
     expect.str_find('MINE.-haulers', output)
     output = dfhack.run_command_silent('autolabor', 'MINE', 'reset')
     expect.str_find('MINE.-minimum', output)
+end
+
+function test.haulpct()
+    dfhack.run_command_silent('autolabor', 'enable')
+    for _, pct in ipairs{'-1', '101', 'x'} do
+        expect.str_find('Syntax', dfhack.run_command_silent('autolabor', 'haulpct', pct))
+    end
+    expect.nil_(dfhack.persistent.getSiteDataString('autolabor/haulpct'))
+    for _, pct in ipairs{'0', '100'} do
+        expect.str_find('Hauler percentage: ' .. pct .. '%%', dfhack.run_command_silent('autolabor', 'haulpct', pct))
+    end
+    expect.ne(nil, dfhack.persistent.getSiteDataString('autolabor/haulpct'))
 end
 
 function test.unknown_labor_errors()
