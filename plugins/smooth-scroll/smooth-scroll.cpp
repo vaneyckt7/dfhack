@@ -363,12 +363,13 @@ df::coord2d df_key_step(const std::set<df::interface_key> &keys) {
     return step;
 }
 
-// DF got key k and moved its camera by `df_moved` tiles along its axis. Notes whether k is held, and returns that.
+// DF got key k and moved its camera by `df_moved` tiles along its axis. Notes whether k is held. Returns false if DF's move
+// stays: nobody holds k.
 // before_fill then moves the virtual camera instead. Call with key_mtx held.
 bool take_over_key(const df_scroll_key &k, int32_t df_moved) {
     if (!df_moved) { // a menu took the key, or the map ends here: the virtual camera stops too
         held.stop_scroll(k.dir);
-        return false;
+        return true;
     }
     return held.start_scroll(k.dir, k.fast);
 }
@@ -572,14 +573,13 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         }
         if (!active() || (!key_step.x && !key_step.y))
             return;
-        // With a move, DF also puts a camera that was too far off the map back, along both axes: the move starts there.
         const bool df_camera_moved = df_camera_now() != old_df_camera;
-        const df::coord2d start = df_camera_moved ? old_within_map : old_df_camera;
         const df::coord2d df_moved = df_camera_now() - old_df_camera;
         // If DF's camera is anywhere else, a click or a hotkey in the same feed centered a place, or it was a zoom: that
         // stays.
-        const bool only_keys_moved = df_camera_moved && df_camera_now() == key_camera;
-        // Along an axis without a key, the camera was only put back.
+        const bool at_key_camera = df_camera_now() == key_camera;
+        // With a move, DF also puts a camera that was too far off the map back, along both axes: the move starts there. Along an
+        // axis without a key, the camera was only put back.
         bool undo_x = !key_step.x, undo_y = !key_step.y;
         std::lock_guard<std::mutex> lock(key_mtx);
         for (const auto &k : df_scroll_keys) {
@@ -590,12 +590,15 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             else
                 undo_y |= take_over_key(k, df_moved.y);
         }
-        if (only_keys_moved && undo_x)
-            *window_x = start.x;
-        if (only_keys_moved && undo_y)
-            *window_y = start.y;
-        // All undone: same minimap.
-        if (df_camera_moved && df_camera_now() == old_df_camera) {
+        if (at_key_camera && undo_x)
+            *window_x = old_within_map.x;
+        if (at_key_camera && undo_y)
+            *window_y = old_within_map.y;
+        // The minimap shows where the camera is. If DF's move is all undone, it stays as it was.
+        if (df_camera_now() != old_df_camera) {
+            game->minimap.update = 1;
+            game->minimap.mustmake = 1;
+        } else if (df_camera_moved) {
             game->minimap.update = update;
             game->minimap.mustmake = mustmake;
         }
