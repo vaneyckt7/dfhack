@@ -52,6 +52,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "Core.h"
@@ -279,19 +280,22 @@ void after_fill() {
         shift.y = 0;
 }
 
-// DF takes the mouse to be over the tile at its place in the arrays. While the picture is
-// drawn shifted, that is not the tile the player sees there, so DF gets a virtual mouse: its own
-// one, shifted back.
+// DF, and DFHack's overlays, take the mouse to be over the tile at its place in the arrays. While
+// the picture is drawn shifted, that is not the tile the player sees there, so they get a virtual
+// mouse: DF's own one, shifted back.
 // Not while the middle button drags the map: DF then moves its camera by the mouse, and the
 // shift, which follows from that camera, would keep it moving. Nor over the minimap (the 24 by
-// 16 text cells at the top right), which does not move with the virtual camera.
+// 16 text cells at the top right), which does not move with the virtual camera. Nor a second time,
+// when an overlay gets a key and passes it on to DF.
 class mouse_on_map {
+    static inline bool in_use = false;
+    const bool nested = std::exchange(in_use, true);
     int32_t df_mouse_x = gps->precise_mouse_x, df_mouse_y = gps->precise_mouse_y;
     int32_t virtual_mouse_x = df_mouse_x, virtual_mouse_y = df_mouse_y;
 
 public:
     mouse_on_map() {
-        if (!active() || df_mouse_x < 0 || df_mouse_y < 0 || enabler->mouse_mbut_down)
+        if (nested || !active() || df_mouse_x < 0 || df_mouse_y < 0 || enabler->mouse_mbut_down)
             return;
         if (gps->mouse_x >= gps->dimx - 24 && gps->mouse_y < 16)
             return;
@@ -302,6 +306,7 @@ public:
         gps->precise_mouse_y = virtual_mouse_y;
     }
     ~mouse_on_map() {
+        in_use = nested;
         if (gps->precise_mouse_x == virtual_mouse_x && gps->precise_mouse_y == virtual_mouse_y) {
             gps->precise_mouse_x = df_mouse_x;
             gps->precise_mouse_y = df_mouse_y;
@@ -368,10 +373,15 @@ bool take_over_key(const df_scroll_key &k, int32_t df_moved) {
     return held.start_scroll(k.dir, k.fast);
 }
 
+// Whether DF draws the map screen now, and DFHack its overlays on it.
+bool drawing_map_screen = false;
+
 // Whether the main thread is not drawing, and cannot start to before this call from the simulation thread returns. To draw
 // a frame it first sends a render command and waits until the simulation thread has done that; only after the draw it
 // takes the frame off outstanding_gframes.
 bool main_thread_waits() {
+    if (drawing_map_screen) // that command is being done, and an overlay passes a key on to DF
+        return true;
     if (std::atomic_ref<float>(enabler->outstanding_gframes) < 1)
         return true;
     auto &to_simulation = enabler->async_tobox;
@@ -505,9 +515,6 @@ void center_announced(df::coord2d old_df_camera, int32_t first_new_report) {
         *window_y = without.y;
 }
 
-// Whether DF draws the map screen now, and DFHack its overlays on it.
-bool drawing_map_screen = false;
-
 // What DFHack's getDwarfmodeViewDims returns: it is used both to draw on the map and to center a place.
 Gui::DwarfmodeDims window_dims();
 GUI_HOOK_CALLBACK(Gui::Hooks::dwarfmode_view_dims, view_dims_hook, window_dims);
@@ -520,15 +527,29 @@ Gui::DwarfmodeDims window_dims() {
     return dims;
 }
 
+// Around the hooks of DFHack's overlays, which have priority 100.
 struct map_screen_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
+    DEFINE_VMETHOD_INTERPOSE(void, feed, (std::set<df::interface_key> * input)) {
+        mouse_on_map mouse;
+        INTERPOSE_NEXT(feed)(input);
+    }
+    DEFINE_VMETHOD_INTERPOSE(void, logic, ()) { // DF finds the tile for the hover text here
+        mouse_on_map mouse;
+        INTERPOSE_NEXT(logic)();
+    }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
+        finish_viewports();
+        if (active())
+            before_fill();
+        mouse_on_map mouse; // after before_fill, which changes the shift
         drawing_map_screen = true;
         INTERPOSE_NEXT(render)(curtick);
         drawing_map_screen = false;
     }
 };
-// Around the hook that draws DFHack's overlays, which has priority 100.
+IMPLEMENT_VMETHOD_INTERPOSE_PRIO(map_screen_hook, feed, 200);
+IMPLEMENT_VMETHOD_INTERPOSE_PRIO(map_screen_hook, logic, 200);
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(map_screen_hook, render, 200);
 
 struct dwarfmode_hook : df::viewscreen_dwarfmodest {
@@ -539,11 +560,11 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         const std::set<df::interface_key> keys = *input;
         const df::coord2d old_df_camera = df_camera_now();
         const df::coord2d key_step = df_key_step(keys);
-        const df::coord2d old_within_map = smooth_scroll::within_map(old_df_camera, dim_without_extra_tiles(), map_size());
+        const df::coord2d old_within_map = active() ?
+            smooth_scroll::within_map(old_df_camera, dim_without_extra_tiles(), map_size()) : old_df_camera;
         df::coord2d key_camera; // where the scroll keys take DF's camera
         const auto update = game->minimap.update, mustmake = game->minimap.mustmake;
         {
-            mouse_on_map mouse;
             without_extra_tiles normal_size(active() && !only_repeats_scroll(keys) && !clicked_extra_tile());
             const df::coord2d dim(gps->main_viewport->dim_x, gps->main_viewport->dim_y);
             key_camera = smooth_scroll::within_map(old_df_camera + key_step, dim, map_size());
@@ -579,7 +600,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             game->minimap.mustmake = mustmake;
         }
     }
-    DEFINE_VMETHOD_INTERPOSE(void, logic, ()) { // DF finds the tile for the hover text here
+    DEFINE_VMETHOD_INTERPOSE(void, logic, ()) {
         const bool was_active = active(); // the main thread can make viewports with the extra tiles during logic
         const int32_t old_tick = *cur_year_tick;
         const df::coord2d old_df_camera = df_camera_now();
@@ -587,10 +608,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
         // DF puts the place of an announcement that it shows in its cursor, and then clears only x. So z tells whether it did.
         if (was_active && cursor->x == -30000)
             cursor->z = -30000;
-        {
-            mouse_on_map mouse;
-            INTERPOSE_NEXT(logic)();
-        }
+        INTERPOSE_NEXT(logic)();
         if (was_active && active() && cursor->x == -30000 && cursor->z != -30000)
             center_announced(old_df_camera, first_new_report);
         // DF does not follow while paused or in another mode, such as squads. Something else can move the camera then.
@@ -598,13 +616,7 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             center_followed();
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
-        finish_viewports();
-        if (active())
-            before_fill();
-        {
-            mouse_on_map mouse;
-            INTERPOSE_NEXT(render)(curtick);
-        }
+        INTERPOSE_NEXT(render)(curtick);
         if (active())
             after_fill();
     }
@@ -730,7 +742,9 @@ bool set_hooks(bool on) {
         view_dims_hook.enable();
     else
         view_dims_hook.disable();
-    return INTERPOSE_HOOK(map_screen_hook, render).apply(on) &&
+    return INTERPOSE_HOOK(map_screen_hook, feed).apply(on) &&
+           INTERPOSE_HOOK(map_screen_hook, logic).apply(on) &&
+           INTERPOSE_HOOK(map_screen_hook, render).apply(on) &&
            INTERPOSE_HOOK(dwarfmode_hook, render).apply(on) &&
            INTERPOSE_HOOK(dwarfmode_hook, logic).apply(on) &&
            INTERPOSE_HOOK(dwarfmode_hook, feed).apply(on) &&
