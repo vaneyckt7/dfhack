@@ -52,6 +52,49 @@ function test.status()
     expect.true_(seedwatch.parse_commandline())
 end
 
+-- returns the seed count that status prints for the given plant id, or nil if it is not listed
+local function get_status_count(id)
+    local count
+    mock.patch(seedwatch, 'print', function(line)
+        local num, name = tostring(line or ''):match('^%s*(%d+)/%S+ (.+)$')
+        if name == id then count = tonumber(num) end
+    end, function() seedwatch.parse_commandline('status') end)
+    return count
+end
+
+function test.status_lists_seedless_stock()
+    seedwatch.parse_commandline('all', '17')
+    -- find a watched type that status does not list, so there are no seeds, plants or growths of it
+    local plant
+    for idx in pairs(all_targets()) do
+        plant = df.global.world.raws.plants.all[idx]
+        if not get_status_count(plant.id) then break end
+        plant = nil
+    end
+    if not plant then return end
+
+    for _, other_id in ipairs{'PLANT', 'PLANT_GROWTH'} do
+        local item = (other_id == 'PLANT' and df.item_plantst or df.item_plant_growthst):new()
+        item.mat_type = plant.material_defs.type[df.plant_material_def.basic_mat]
+        item.mat_index = plant.index
+        local vec = df.global.world.items.other[other_id]
+        vec:insert('#', item)
+        dfhack.with_finalize(function()
+            vec:erase(#vec - 1)
+            item:delete()
+        end, function()
+            expect.eq(0, get_status_count(plant.id), other_id)
+            for _, flag in ipairs{'trader', 'hostile', 'rotten', 'removed', 'garbage_collect'} do
+                item.flags[flag] = true
+                expect.nil_(get_status_count(plant.id), other_id .. ' with flag ' .. flag)
+                item.flags[flag] = false
+            end
+            item.mat_type = 0
+            expect.nil_(get_status_count(plant.id), other_id .. ' not made of plant material')
+        end)
+    end
+end
+
 function test.help()
     expect.false_(seedwatch.parse_commandline('help'))
     expect.false_(seedwatch.parse_commandline('-h'))
