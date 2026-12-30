@@ -280,7 +280,6 @@ namespace DFHack
                 switch (rec.Event.KeyEvent.wVirtualKeyCode)
                 {
                 case VK_RETURN: // enter
-                    history.remove();
                     return raw_buffer.size();
                 case VK_BACK:   // backspace
                     if (raw_cursor > 0 && raw_buffer.size() > 0)
@@ -309,9 +308,10 @@ namespace DFHack
                     // up and down arrow: history
                     if (history.size() > 1)
                     {
-                        // Update the current history entry before to
-                        // overwrite it with tne next one.
-                        history[history_index] = raw_buffer;
+                        // Keep the line being typed. An edited older line is not
+                        // stored: the edit was never run.
+                        if (history_index == 0)
+                            history[0] = raw_buffer;
                         // Show the new entry
                         history_index += (rec.Event.KeyEvent.wVirtualKeyCode == VK_UP) ? 1 : -1;
                         if (history_index < 0)
@@ -369,6 +369,7 @@ namespace DFHack
             state = con_lineedit;
             this->prompt = prompt;
             count = prompt_loop(lock, ch);
+            ch.remove(); // the line being typed, which prompt_loop keeps in the history
             if(count > Console::FAILURE)
                 output = raw_buffer;
             state = con_unclaimed;

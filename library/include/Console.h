@@ -110,6 +110,8 @@ namespace  DFHack
         {
             history.pop_front();
         }
+        /// removes every line whose command is `die`, returns how many were removed
+        std::size_t removeDie();
         /// adds the current list of entries to the given vector
         void getEntries(std::vector<std::string> &entries)
         {
