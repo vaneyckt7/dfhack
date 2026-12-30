@@ -121,6 +121,7 @@ Template for new versions:
 - Tool pages now show the default aliases of each command (e.g. ``drain-aquifer`` for ``aquifer drain --all``), next to its keybindings
 - Lua API: documented the `repeat-util` module
 - Changelogs: external links in changelog entries now also work in the GitHub release notes (issue #1793)
+- `memory-research`: added steps for getting DFHack's names and types into Ghidra, and DF's global variable and class names into IDA
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
