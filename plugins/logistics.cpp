@@ -4,6 +4,7 @@
 #include "PluginLua.h"
 
 #include "modules/Buildings.h"
+#include "modules/Items.h"
 #include "modules/Job.h"
 #include "modules/Persistence.h"
 #include "modules/Units.h"
@@ -14,11 +15,18 @@
 #include "df/building_stockpilest.h"
 #include "df/building_tradedepotst.h"
 #include "df/caravan_state.h"
+#include "df/entity_position.h"
 #include "df/furniture_type.h"
 #include "df/general_ref_building_holderst.h"
+#include "df/historical_entity.h"
 #include "df/item.h"
 #include "df/plotinfost.h"
+#include "df/unit.h"
+#include "df/unit_preference.h"
+#include "df/unit_soul.h"
 #include "df/world.h"
+
+#include <algorithm>
 
 using std::string;
 using std::unordered_map;
@@ -270,11 +278,38 @@ public:
     const bool melt_masterworks;
 };
 
+// item preferences of the nobles that can issue mandates. a noble can ban the export of the items they like at any time.
+// this is the same list that the caravan script uses to hide "risky" items on its "bring item to depot" screen
+static vector<df::unit_preference *> get_risky_preferences() {
+    vector<df::unit_preference *> risky_preferences;
+    for (int32_t entity_id : {plotinfo->civ_id, plotinfo->group_id}) {
+        auto entity = df::historical_entity::find(entity_id);
+        if (!entity)
+            continue;
+        for (auto position : entity->positions.own) {
+            if (position->mandate_max <= 0)
+                continue;
+            vector<df::unit *> nobles;
+            Units::getUnitsByNobleRole(nobles, position->code);
+            for (auto noble : nobles) {
+                if (!noble->status.current_soul)
+                    continue;
+                for (auto preference : noble->status.current_soul->preferences) {
+                    if (preference->type == df::unitpref_type::LikeItem && preference->flags.bits.visible)
+                        risky_preferences.push_back(preference);
+                }
+            }
+        }
+    }
+    return risky_preferences;
+}
+
 class TradeStockProcessor: public StockProcessor {
 public:
-    TradeStockProcessor(int32_t stockpile_number, bool enabled, ProcessorStats& stats)
+    TradeStockProcessor(int32_t stockpile_number, bool enabled, ProcessorStats& stats,
+            const vector<df::unit_preference *> &risky_preferences)
             : StockProcessor("trade", stockpile_number, enabled && get_active_trade_depot(), stats),
-              depot(get_active_trade_depot()) { }
+              depot(get_active_trade_depot()), risky_preferences(risky_preferences) { }
 
     bool is_designated(color_ostream& out, df::item* item) override {
         auto ref = Items::getSpecificRef(item, df::specific_ref_type::JOB);
@@ -283,7 +318,7 @@ public:
     }
 
     bool can_designate(color_ostream& out, df::item* item) override {
-        return !item->flags.bits.forbid && Items::canTradeAnyWithContents(item);
+        return !item->flags.bits.forbid && Items::canTradeAnyWithContents(item) && !has_banned_or_risky(item);
     }
 
     bool designate(color_ostream& out, df::item* item) override {
@@ -294,6 +329,22 @@ public:
 
 private:
     df::building_tradedepotst * const depot;
+    const vector<df::unit_preference *> &risky_preferences;
+
+    // also checks the items inside the item
+    bool has_banned_or_risky(df::item *item) {
+        if (!Items::checkMandates(item))
+            return true;
+        for (auto preference : risky_preferences) {
+            if (preference->item_type == item->getType() &&
+                    (preference->item_subtype == -1 || preference->item_subtype == item->getSubtype()))
+                return true;
+        }
+        vector<df::item *> contents;
+        Items::getContainedItems(item, &contents);
+        return std::any_of(contents.begin(), contents.end(),
+                [&](df::item *contained_item) { return has_banned_or_risky(contained_item); });
+    }
 
     static df::building_tradedepotst * get_active_trade_depot() {
         // at least one non-tribute caravan must be approaching or ready to trade
@@ -526,7 +577,6 @@ static void scan_stockpile(color_ostream &out, df::building_stockpilest *bld,
     }
 }
 
-#include <df/unit.h>
 static void train_partials(color_ostream& out, int32_t& train_count) {
     for (auto unit : world->units.active) {
         if (!Units::isActive(unit) ||
@@ -555,6 +605,7 @@ static void do_cycle(color_ostream& out,
     ProcessorStats melt_stats, trade_stats, dump_stats, train_stats, forbid_stats, claim_stats;
     unordered_map<df::building_stockpilest *, PersistentDataItem> cache;
     validate_stockpile_configs(out, cache);
+    auto risky_preferences = get_risky_preferences();
 
     for (auto &entry : cache) {
         df::building_stockpilest *bld = entry.first;
@@ -570,7 +621,7 @@ static void do_cycle(color_ostream& out,
         bool claim = STOCKPILE_CONFIG_FORBID_CLAIM == c.get_int(STOCKPILE_CONFIG_FORBID);
 
         MeltStockProcessor melt_stock_processor(stockpile_number, melt, melt_stats, melt_masterworks);
-        TradeStockProcessor trade_stock_processor(stockpile_number, trade, trade_stats);
+        TradeStockProcessor trade_stock_processor(stockpile_number, trade, trade_stats, risky_preferences);
         DumpStockProcessor dump_stock_processor(stockpile_number, dump, dump_stats);
         TrainStockProcessor train_stock_processor(stockpile_number, train, train_stats);
         ForbidStockProcessor forbid_stock_processor(stockpile_number, forbid, forbid_stats);
@@ -610,11 +661,12 @@ static int logistics_getStockpileData(lua_State *L) {
     validate_stockpile_configs(*out, cache);
 
     ProcessorStats melt_stats, trade_stats, dump_stats, train_stats, forbid_stats, claim_stats;
+    auto risky_preferences = get_risky_preferences();
 
     for (auto bld : world->buildings.other.STOCKPILE) {
         int32_t stockpile_number = bld->stockpile_number;
         MeltStockProcessor melt_stock_processor(stockpile_number, false, melt_stats, false);
-        TradeStockProcessor trade_stock_processor(stockpile_number, false, trade_stats);
+        TradeStockProcessor trade_stock_processor(stockpile_number, false, trade_stats, risky_preferences);
         DumpStockProcessor dump_stock_processor(stockpile_number, false, dump_stats);
         TrainStockProcessor train_stock_processor(stockpile_number, false, train_stats);
         ForbidStockProcessor forbid_stock_processor(stockpile_number, false, forbid_stats);
