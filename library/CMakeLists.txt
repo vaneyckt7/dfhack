@@ -420,6 +420,11 @@ target_link_libraries(binpatch dfhack-md5)
 if(WIN32)
     set_target_properties(dfhack PROPERTIES COMPILE_FLAGS "/FI\"Export.h\"" )
     set_target_properties(dfhack-client PROPERTIES COMPILE_FLAGS "/FI\"Export.h\"" )
+    # let F5 in Visual Studio run the DF that DFHack is installed into
+    set_target_properties(dfhack PROPERTIES
+        VS_DEBUGGER_COMMAND "${CMAKE_INSTALL_PREFIX}/Dwarf Fortress.exe"
+        VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_INSTALL_PREFIX}")
+    set_property(DIRECTORY ${dfhack_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT dfhack)
 else()
     set_target_properties(dfhack PROPERTIES COMPILE_FLAGS "-include Export.h" )
     set_target_properties(dfhack-client PROPERTIES COMPILE_FLAGS "-include Export.h" )
