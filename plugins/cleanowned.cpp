@@ -44,6 +44,14 @@ DFhackCExport command_result plugin_shutdown ( color_ostream &out )
     return CR_OK;
 }
 
+// Whether a unit wears or carries the item, also inside a carried container such as a backpack
+static bool isHeldByUnit(df::item *item)
+{
+    while (auto container = Items::getContainer(item))
+        item = container;
+    return Items::getHolderUnit(item);
+}
+
 command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
 {
     if (!Core::getInstance().isMapLoaded() || !World::isFortressMode()) {
@@ -55,6 +63,8 @@ command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
     bool confiscate_all = false;
     bool dry_run = false;
     int wear_dump_level = 65536;
+    int scattered_dump_level = 0;
+    int stored_dump_level = 65536;
     bool nodump = false;
 
     for(std::size_t i = 0; i < parameters.size(); i++)
@@ -62,8 +72,15 @@ command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
         string & param = parameters[i];
         if(param == "dryrun")
             dry_run = true;
-        else if(param == "scattered")
+        else if(param == "scattered" || param == "scattered-x" || param == "scattered-X")
+        {
             dump_scattered = true;
+            scattered_dump_level = param == "scattered" ? 0 : param == "scattered-x" ? 1 : 2;
+        }
+        else if(param == "stored-x")
+            stored_dump_level = 1;
+        else if(param == "stored-X")
+            stored_dump_level = 2;
         else if(param == "all")
             confiscate_all = true;
         else if(param == "x")
@@ -121,7 +138,7 @@ command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
                     out.print("Confiscating a dropped item: \t");
                 }
             }
-            else if(dump_scattered)
+            else if(dump_scattered && item->getWear() >= scattered_dump_level)
             {
                 if (nodump)
                     out.print("Confiscating litter: \t");
@@ -133,7 +150,7 @@ command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
                 confiscate = true;
             }
         }
-        else if (item->getWear() >= wear_dump_level)
+        else if (item->getWear() >= wear_dump_level || (item->getWear() >= stored_dump_level && !isHeldByUnit(item)))
         {
             if (nodump)
                 out.print("Confiscating a worn item: \t");
