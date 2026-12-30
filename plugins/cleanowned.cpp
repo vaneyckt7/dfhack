@@ -98,6 +98,10 @@ command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
             out.print("Confiscating a rotten item: \t");
             confiscate = true;
         }
+        else if (item->flags.bits.on_ground && item->flags.bits.in_job)
+        {
+            // in use, not dropped: e.g. a meal that its owner is about to pick up and eat
+        }
         else if (item->flags.bits.on_ground)
         {
             df::item_type type = item->getType();
