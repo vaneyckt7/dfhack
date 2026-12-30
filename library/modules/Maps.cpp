@@ -43,6 +43,7 @@ distribution.
 #include "df/block_burrow_link.h"
 #include "df/block_burrow.h"
 #include "df/block_column_print_infost.h"
+#include "df/block_square_event_designation_priorityst.h"
 #include "df/block_square_event_grassst.h"
 #include "df/block_square_event_item_spatterst.h"
 #include "df/block_square_event_material_spatterst.h"
@@ -934,6 +935,22 @@ int32_t Maps::addItemSpatter (df::coord pos, df::item_type i_type, int16_t i_sub
     block->flags.bits.may_have_item_spatter = 1;
 
     return amount;
+}
+
+df::block_square_event_designation_priorityst *Maps::getPriorityEvent(df::map_block *block, bool create)
+{
+    vector<df::block_square_event_designation_priorityst*> events;
+    Maps::SortBlockEvents(block, 0, 0, 0, 0, 0, 0, 0, &events);
+    if (events.empty())
+    {
+        if (!create)
+            return NULL;
+
+        auto event = df::allocate<df::block_square_event_designation_priorityst>();
+        block->block_events.push_back((df::block_square_event*)event);
+        return event;
+    }
+    return events[0];
 }
 
 inline bool RemoveBlockEventInline(int32_t x, int32_t y, int32_t z, df::block_square_event * which)

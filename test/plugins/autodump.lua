@@ -67,6 +67,8 @@ function test.dump_moves_item_to_cursor()
 
     return dfhack.with_finalize(function()
         item.flags.dump = false
+        item.flags.forbid = false
+        dfhack.items.moveToGround(item, xyz2pos(ix, iy, iz))
         clear_cursor()
     end, function()
         set_cursor(x, y, z)
@@ -103,6 +105,12 @@ function test.conflicting_filters_is_wrong_usage()
     local output, status = dfhack.run_command_silent('autodump', 'visible', 'hidden')
     expect.eq(CR_WRONG_USAGE, status)
     expect.str_find("both hidden and visible", output)
+end
+
+function test.forbidden_and_include_forbidden_is_wrong_usage()
+    local output, status = dfhack.run_command_silent('autodump', 'forbidden', 'include-forbidden')
+    expect.eq(CR_WRONG_USAGE, status)
+    expect.str_find('not both', output)
 end
 
 function test.bad_option_is_wrong_usage()
@@ -143,5 +151,37 @@ function test.destroy_and_undestroy()
         -- undestroy restores the pre-destroy flags, including the dump
         -- flag we set ourselves
         expect.true_(item.flags.dump)
+    end)
+end
+
+function test.forbidden_filters()
+    local forbidden_item = find_dumpable_item()
+    expect.ne(nil, forbidden_item, 'test needs a dumpable item')
+    forbidden_item.flags.forbid = true
+    local unforbidden_item = find_dumpable_item()
+
+    local was_paused = dfhack.world.ReadPauseState()
+    return dfhack.with_finalize(function()
+        dfhack.run_command_silent('autodump', 'undestroy')
+        dfhack.world.SetPauseState(was_paused)
+        forbidden_item.flags.dump = false
+        forbidden_item.flags.forbid = false
+        if unforbidden_item then unforbidden_item.flags.dump = false end
+    end, function()
+        expect.ne(nil, unforbidden_item, 'test needs a second dumpable item')
+        forbidden_item.flags.dump = true
+        unforbidden_item.flags.dump = true
+        dfhack.world.SetPauseState(true)
+
+        local function expect_destroyed(option, forbidden, unforbidden)
+            local _, status = dfhack.run_command_silent('autodump', 'destroy', option)
+            expect.eq(CR_OK, status)
+            expect.eq(forbidden, forbidden_item.flags.garbage_collect)
+            expect.eq(unforbidden, unforbidden_item.flags.garbage_collect)
+            dfhack.run_command_silent('autodump', 'undestroy')
+        end
+        expect_destroyed(nil, false, true)
+        expect_destroyed('forbidden', true, false)
+        expect_destroyed('include-forbidden', true, true)
     end)
 end

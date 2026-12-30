@@ -285,6 +285,15 @@ void Core::cheap_tokenise(std::string const& input, std::vector<std::string>& ou
     }
 }
 
+size_t CommandHistory::removeDie()
+{
+    return std::erase_if(history, [](const std::string &command) {
+        std::vector<std::string> parts;
+        Core::cheap_tokenise(command, parts);
+        return !parts.empty() && parts[0] == "die";
+    });
+}
+
 struct IODATA
 {
     Core * core;
@@ -1006,6 +1015,7 @@ static void fIOthread(IODATA * iod)
         {
             // a proper, non-empty command was entered
             main_history.add(command);
+            main_history.removeDie(); // an accidental Up, Enter must not exit the game
             main_history.save(HISTORY_FILE);
         }
 
@@ -1418,6 +1428,18 @@ bool Core::InitSimulationThread()
     std::cerr << "Starting the TCP listener.\n";
     auto listen = ServerMain::listen(RemoteClient::GetDefaultPort());
     this->hotkey_mgr = new HotkeyManager();
+
+    // gui/launcher reads the console's history file and its old location directly, so remove `die` from the files
+    for (auto &file : {getConfigPath() / "dfhack.history", Filesystem::getInstallDir() / "dfhack.history"})
+    {
+        CommandHistory history;
+        history.load(file);
+        if (history.removeDie())
+        {
+            std::ofstream{file}; // empties the file, since save() skips an empty history
+            history.save(file);
+        }
+    }
 
     auto *temp = new IODATA;
     temp->core = this;

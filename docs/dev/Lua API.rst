@@ -604,7 +604,7 @@ Input & Output
 * ``dfhack.addCommandToHistory(history_id, history_filename, command)``
 
   Adds a command to the specified history and saves the updated history to the
-  specified file.
+  specified file. Lines whose command is `die` are not kept.
 
 * ``dfhack.interpreter([prompt[,history_filename[,env]]])``
 
@@ -3021,6 +3021,38 @@ Constructions module
   Properly inserts the given construction into the game. Returns false and fails
   to insert if there was already a construction at the position.
 
+Designations module
+-------------------
+
+* ``dfhack.designations.markPlant(plant[, priority])``
+
+  Designates a tree for felling or a shrub for gathering. ``priority`` is the
+  level that DF shows, from 1 (first) to 7 (last), and defaults to 4. Returns
+  *false* and changes nothing if the plant is already marked.
+
+* ``dfhack.designations.unmarkPlant(plant)``
+
+  Removes the designation and its priority, and cancels the job if there is one.
+  Returns *false* if the plant is not marked.
+
+* ``dfhack.designations.canMarkPlant(plant)``
+* ``dfhack.designations.canUnmarkPlant(plant)``
+
+  Return whether ``markPlant`` or ``unmarkPlant`` would change the plant.
+
+* ``dfhack.designations.isPlantMarked(plant)``
+
+  Returns whether the plant is designated or has a felling or gathering job.
+
+* ``dfhack.designations.getPlantPriority(plant)``
+
+  Returns the priority (1 to 7) of a marked plant, or 0 if the plant is not
+  marked or has no priority.
+
+* ``dfhack.designations.getPlantDesignationTile(plant)``
+
+  Returns the *x, y, z* of the tile that is designated for this plant.
+
 Kitchen module
 --------------
 
@@ -4351,6 +4383,16 @@ utils
 * ``utils.check_number(text)``
 
   A ``prompt_input`` ``checkfun`` that verifies a number input.
+
+* ``utils.df_expr_eval(expr)``
+
+  Evaluates the string ``expr`` as a Lua expression and returns its value or
+  values. The expression can use everything a script can, the fields of
+  ``df.global`` without that prefix (e.g. ``world``), and these names for what
+  is selected or shown in the UI: ``unit``, ``item``, ``job``, ``wsjob`` (or
+  ``workshop_job``), ``bld`` (or ``building``), ``plant``, and ``scr`` (or
+  ``screen``). Throws an error if ``expr`` is not a valid expression. Returns
+  nothing if ``expr`` is empty.
 
 argparse
 ========
@@ -6746,9 +6788,11 @@ The list choices may include the following attributes:
 
 The widget implements:
 
-* ``list:setChoices(choices[, selected])``
+* ``list:setChoices(choices[, selected[, keep_filter]])``
 
-  Resets the filter, and passes through to the inner list.
+  Resets the filter, and passes through to the inner list. If ``keep_filter`` is
+  true, the current filter is applied to the new choices instead, without calling
+  ``edit_on_change``. ``selected`` is an index in the *unfiltered* list.
 
 * ``list:getChoices()``
 
@@ -6929,6 +6973,138 @@ Example usage::
 
   local textures = require('gui.textures')
   local first_border_texpos = textures.tp_border_thin(1)
+
+gui.dialogs
+===========
+
+This module contains ready-made modal dialogs. Each function shows its dialog,
+returns the dialog's screen object right away, and reports what the player does
+through callbacks. All callbacks are optional. To write a series of dialogs
+without callbacks, see `gui.script`_.
+
+The functions share these parameters:
+
+:title: The title of the dialog.
+:text: The message, in any format that the ``text`` attribute of a
+    `Label class`_ widget accepts. Long lines are not wrapped.
+:tcolor: The pen for the message, or *nil* for the default color.
+:on_cancel: Called without arguments when the player closes the dialog with
+    :kbd:`Esc` or the right mouse button.
+:min_width: The minimum width of the dialog.
+
+* ``showMessage(title, text[, tcolor[, on_close]])``
+
+  Shows a message with an ``Ok`` button. ``on_close()`` is called when the
+  dialog closes, no matter how.
+
+* ``showYesNoPrompt(title, text[, tcolor[, on_accept[, on_cancel[, on_pause[, on_settings]]]]])``
+
+  Asks the player to confirm something. ``on_accept()`` is called when the
+  player chooses to proceed. If ``on_pause`` or ``on_settings`` is given, the
+  dialog also has a ``Pause this confirmation`` or ``Settings`` button that
+  closes the dialog and calls that function. ``on_accept`` and ``on_cancel``
+  are called just before the dialog closes.
+
+* ``showInputPrompt(title, text, tcolor, input[, on_input[, on_cancel[, min_width]]])``
+
+  Asks for a line of text. ``input`` is the initial text. ``on_input(text)`` is
+  called when the player presses :kbd:`Enter`.
+
+* ``showListPrompt(title, text, tcolor, choices[, on_select[, on_cancel[, min_width[, filter]]]])``
+
+  Asks the player to select from a list. ``choices`` has the same format as the
+  choices of the `List class`_. ``on_select(index, choice)`` is called for the
+  selected choice. If the choice is a table with an ``on_select`` field, then
+  ``choice.on_select(choice, index)`` is called as well. The callbacks get a copy
+  of the choice. A string choice becomes a table with the string in its ``text``
+  field. If ``filter`` is ``true``, the player can type to filter the list.
+
+Example usage::
+
+  local dialogs = require('gui.dialogs')
+  dialogs.showYesNoPrompt('Confirm', 'Really do it?', COLOR_YELLOW,
+      function() print('confirmed') end)
+
+gui.script
+==========
+
+This module runs a function as a coroutine that can wait for the player or for
+time to pass. This way, a series of dialogs can be written as straight-line code
+instead of nested callbacks. For example::
+
+  local script = require('gui.script')
+  script.start(function()
+      script.sleep(100, 'frames')
+      local ok, name = script.showInputPrompt('Name', 'Enter a name:', COLOR_WHITE, '')
+      if ok and script.showYesNoPrompt('Confirm', 'Use the name ' .. name .. '?') then
+          print(name)
+      end
+  end)
+
+* ``start(fn[, args...])``
+
+  Runs ``fn(args...)`` as a script. Returns when the script first waits or ends,
+  not when it is finished. Returns ``false`` if the script failed with an error
+  before that, and ``true`` otherwise.
+
+* ``in_script()``
+
+  Returns whether the calling code runs in a script.
+
+The remaining functions can only be called from a script:
+
+* ``sleep(time, mode)``
+
+  Waits for the given time and returns ``true``. The parameters are those of
+  ``dfhack.timeout``. Returns ``false`` without waiting if the timer cannot be
+  set because no world is loaded. If the map or world is unloaded during the
+  wait, the script never continues, unless ``mode`` is ``'frames'``.
+
+* ``showMessage(title, text[, tcolor])``
+* ``showYesNoPrompt(title, text[, tcolor])``
+* ``showInputPrompt(title, text, tcolor, input[, min_width])``
+* ``showListPrompt(title, text, tcolor, choices[, min_width[, filter]])``
+* ``showMaterialPrompt(title, prompt)``
+
+  Show a dialog and wait until it closes. Except for the material prompt, which
+  lets the player select a material, the parameters are those of the functions in
+  `gui.dialogs`_. ``showMessage`` returns *nil*. The others return ``false`` if
+  the player cancels, and otherwise ``true``, followed by the text for
+  ``showInputPrompt``, the index and the choice for ``showListPrompt``, or the
+  ``mat_type`` and ``mat_index`` for ``showMaterialPrompt`` (both -1 if the player
+  selects ``none``). If the dialog is dismissed in any other way, they return
+  *nil*.
+
+* ``wait()``
+
+  Waits until a callback created by ``mkresume`` or ``qresume`` is called, and
+  returns the values that were given to it.
+
+* ``mkresume([args...])``
+
+  Returns a callback that continues the script from its next ``wait()``. That
+  ``wait()`` returns ``args`` followed by the arguments of the callback. Of all
+  callbacks created for the same wait, only the first call continues the script.
+  Later calls have no effect, but print an error if the script is running or
+  waiting for something else by then. A call before the script reaches ``wait()``
+  is lost and also prints an error. ``sleep`` and the dialog functions call
+  ``wait()`` too, so create the callback after them, right before your own
+  ``wait()``.
+
+* ``qresume([args...])``
+
+  Like ``mkresume``, but prints no error if the script is waiting for something
+  else.
+
+``wait``, ``mkresume`` and ``qresume`` allow a script to wait for anything that
+takes a callback, such as your own dialogs::
+
+  MyDialog{
+      on_select=script.mkresume(true),
+      on_cancel=script.mkresume(false),
+      on_close=script.qresume(nil),
+  }:show()
+  local ok, selection = script.wait()
 
 
 .. _lua-plugins:
@@ -7331,7 +7507,8 @@ These events are straight from EventManager module. Each of them first needs
 to be enabled. See functions for more info. If you register a listener before
 the game is loaded, be aware that no events will be triggered immediately
 after loading, so you might need to add another event listener for when the
-game first loads in some cases.
+game first loads in some cases. If you enable an event later on, its first check
+can also report things that happened earlier.
 
 1. ``onBuildingCreatedDestroyed(building_id)``
 
@@ -7396,6 +7573,13 @@ game first loads in some cases.
 
   Called when a unit uses an interaction on another.
 
+14. ``onUnitNewActive(unit_id)``
+
+  Gets called when a unit becomes active, e.g., when it arrives on the map or is
+  born. It is called again if the unit becomes inactive (e.g., leaves the map)
+  and later becomes active again. Units that were already active when the map was
+  loaded are not reported.
+
 Functions
 ---------
 
@@ -7422,9 +7606,13 @@ Functions
 
 5. ``registerSidebar(shop_name,callback)``
 
-  Enable callback when sidebar for ``shop_name`` is drawn. Useful for custom workshop views,
-  e.g., using gui.dwarfmode lib. Also accepts a ``class`` instead of function as callback.
-  Best used with ``gui.dwarfmode`` class ``WorkshopOverlay``.
+  Enable callback when DF fills the task list of a ``shop_name`` workshop or furnace: on ``Add new task``, for each
+  submenu, and on ``Back``. Useful for custom workshop views. Also accepts a ``class`` derived from ``gui.Screen``
+  (e.g., ``gui.ZScreen``) instead of a function as callback. An instance is then created and shown, only on
+  ``Add new task``. Declare ``workshop`` in the ``ATTRS`` of the class to get the building. The instance can stay open
+  after the building is removed, and using ``workshop`` can then crash the game. Keep ``workshop.id`` in ``init``, and
+  get the building with ``df.building.find(id)`` later; it returns ``nil`` once the building is gone. The new instance
+  replaces the previous one if that is still open.
 
 Examples
 --------

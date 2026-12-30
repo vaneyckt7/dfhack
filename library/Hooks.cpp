@@ -3,15 +3,14 @@
 
 #include "modules/Textures.h"
 
-#include "df/gamest.h"
-#include "df/global_objects.h"
-
 #ifdef _WIN32
 #   define WIN32_LEAN_AND_MEAN
 #   include <Windows.h>
 #   include <libloaderapi.h>
 #else
 #   include <dlfcn.h>
+#   include <fstream>
+#   include <iterator>
 #endif
 
 static bool disabled = false;
@@ -45,6 +44,18 @@ DFhackCExport void dfhooks_preinit(std::filesystem::path dllpath)
     basepath = dllpath.parent_path();
 }
 
+// asks the OS instead of reading df::global::game, which is not usable if DFHack's symbols or structures don't match DF
+static std::string getCommandLine()
+{
+#ifdef _WIN32
+    return GetCommandLineA();
+#else
+    // the arguments are separated by NUL characters
+    std::ifstream cmdline("/proc/self/cmdline", std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(cmdline), {});
+#endif
+}
+
 // called from the main thread before the simulation thread is started
 // and the main event loop is initiated
 DFhackCExport void dfhooks_init() {
@@ -54,21 +65,17 @@ DFhackCExport void dfhooks_init() {
         return;
     }
 
-    // construct DFHack core instance
-    core_instance = std::make_unique<DFHack::Core>();
-
-    // we need to init DF globals before we can check the commandline
-    if (!core_instance->InitMainThread(std::filesystem::canonical(basepath)) || !df::global::game) {
-        // we don't set disabled to true here so symbol generation can work
+    if (getCommandLine().find("--disable-dfhack") != std::string::npos) {
+        fprintf(stderr, "dfhack: --disable-dfhack specified on commandline; disabling\n");
+        disabled = true;
         return;
     }
 
-    const std::string & cmdline = df::global::game->command_line.original;
-    if (cmdline.find("--disable-dfhack") != std::string::npos) {
-        fprintf(stderr, "dfhack: --disable-dfhack specified on commandline; disabling\n");
-        disabled = true;
-        core_instance->Shutdown();
-        core_instance.reset();
+    // construct DFHack core instance
+    core_instance = std::make_unique<DFHack::Core>();
+
+    if (!core_instance->InitMainThread(std::filesystem::canonical(basepath))) {
+        // we don't set disabled to true here so symbol generation can work
         return;
     }
 

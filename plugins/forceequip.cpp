@@ -402,10 +402,11 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
     }
 
     // Search for item(s)
-    // iterate over all items, process those where pos == pos_cursor
+    // iterate over the items on the map, process those where pos == pos_cursor
     int itemsEquipped = 0;
     int itemsFound = 0;
-    int numItems = world->items.all.size();        // Normally, we iterate through EVERY ITEM in the world.  This is expensive, but currently necessary.
+    auto &items = world->items.other.IN_PLAY;
+    int numItems = items.size();
     if (selected) { numItems = 1; }                // If the user wants to process only the selected item, then the loop is trivialized (only one pass is needed).
     for(int i=0; i< numItems; i++)
     {
@@ -421,7 +422,7 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
         else
         {
             // Lookup the current item in the world-space
-            currentItem = world->items.all[i];
+            currentItem = items[i];
             // Test the item's position
             DFCoord pos_item(currentItem->pos.x, currentItem->pos.y, currentItem->pos.z);
             if (pos_item != pos_cursor)

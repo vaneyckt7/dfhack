@@ -1293,6 +1293,7 @@ static CommandHistory * ensureCommandHistory(string id,
                                              string src_file) {
     if (!commandHistories.count(id)) {
         commandHistories[id].load(src_file.c_str());
+        commandHistories[id].removeDie();
     }
     return &commandHistories[id];
 }
@@ -1311,6 +1312,7 @@ static void addCommandToHistory(string id, string src_file,
                                 string command) {
     CommandHistory *history = ensureCommandHistory(id, src_file);
     history->add(command);
+    history->removeDie();
     history->save(std::filesystem::path{ src_file });
 }
 
@@ -3757,11 +3759,11 @@ static const luaL_Reg dfhack_filesystem_funcs[] = {
 /***** Designations module *****/
 
 static const LuaWrapper::FunctionReg dfhack_designations_module[] = {
-    WRAPM(Designations, markPlant),
     WRAPM(Designations, unmarkPlant),
     WRAPM(Designations, canMarkPlant),
     WRAPM(Designations, canUnmarkPlant),
     WRAPM(Designations, isPlantMarked),
+    WRAPM(Designations, getPlantPriority),
     {NULL, NULL}
 };
 
@@ -3770,7 +3772,18 @@ static int designations_getPlantDesignationTile(lua_State *state)
     return Lua::PushPosXYZ(state, Designations::getPlantDesignationTile(Lua::CheckDFObject<df::plant>(state, 1)));
 }
 
+static int designations_markPlant(lua_State *state)
+{
+    auto plant = Lua::CheckDFObject<df::plant>(state, 1);
+    luaL_argcheck(state, plant, 1, "plant expected");
+    int priority = luaL_optint(state, 2, 4);
+    luaL_argcheck(state, priority >= 1 && priority <= 7, 2, "priority must be between 1 and 7");
+    lua_pushboolean(state, Designations::markPlant(plant, priority));
+    return 1;
+}
+
 static const luaL_Reg dfhack_designations_funcs[] = {
+    {"markPlant", designations_markPlant},
     {"getPlantDesignationTile", designations_getPlantDesignationTile},
     {NULL, NULL}
 };

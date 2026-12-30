@@ -321,7 +321,9 @@ bool picked(const df::plant* plant, int32_t growth_subtype, int32_t growth_densi
 bool designate(color_ostream& out, const df::plant* plant, bool farming, bool dry_run) {
     TRACE(log, out).print("Attempting to designate {} at ({}, {}, {})\n", world->raws.plants.all[plant->material]->id, plant->pos.x, plant->pos.y, plant->pos.z);
 
-    auto mark = dry_run ? Designations::canMarkPlant : Designations::markPlant;
+    auto mark = [&](const df::plant* plant) {
+        return dry_run ? Designations::canMarkPlant(plant) : Designations::markPlant(plant);
+    };
 
     if (!farming) {
         bool istree = (tileMaterial(Maps::getTileBlock(plant->pos)->tiletype[plant->pos.x % 16][plant->pos.y % 16]) == tiletype_material::TREE);

@@ -425,6 +425,7 @@ namespace DFHack
                 if (enable_raw() == -1) return 0;
                 state = con_lineedit;
                 count = prompt_loop(lock,ch);
+                ch.remove(); // the line being typed, which prompt_loop keeps in the history
                 state = con_unclaimed;
                 disable_raw();
                 print("\n");
@@ -567,7 +568,6 @@ namespace DFHack
                 {
                 case 13:    // enter
                 case 10:
-                    history.remove();
                     return raw_buffer.size();
                 case 3:     // ctrl-c
                     return Console::RETRY;
@@ -649,9 +649,10 @@ namespace DFHack
                             /* up and down arrow: history */
                             if (history.size() > 1)
                             {
-                                /* Update the current history entry before to
-                                 * overwrite it with tne next one. */
-                                history[history_index] = toLocaleMB(raw_buffer);
+                                /* Keep the line being typed. An edited older line is not
+                                 * stored: the edit was never run. */
+                                if (history_index == 0)
+                                    history[0] = toLocaleMB(raw_buffer);
                                 /* Show the new entry */
                                 history_index += (seq[1] == 'A') ? 1 : -1;
                                 if (history_index < 0)

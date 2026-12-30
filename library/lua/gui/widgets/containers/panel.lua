@@ -494,6 +494,10 @@ end
 
 function Panel:onRenderFrame(dc, rect)
     Panel.super.onRenderFrame(self, dc, rect)
+    if self.drag_offset and not self.kbd_get_pos
+            and df.global.enabler.mouse_lbut_down == 0 then
+        Panel_end_drag(self, nil, true)
+    end
     if not self.frame_style then return end
     local inactive = self.parent_view and self.parent_view.hasFocus
             and not self.parent_view:hasFocus()
@@ -504,10 +508,6 @@ function Panel:onRenderFrame(dc, rect)
         local pos = self.kbd_get_pos()
         local pen = to_pen{fg=COLOR_GREEN, bg=COLOR_BLACK}
         dc:seek(pos.x, pos.y):pen(pen):char(string.char(0xDB))
-    end
-    if self.drag_offset and not self.kbd_get_pos
-            and df.global.enabler.mouse_lbut_down == 0 then
-        Panel_end_drag(self, nil, true)
     end
 end
 

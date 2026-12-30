@@ -85,10 +85,6 @@ set(MAIN_HEADERS
     include/VTableInterpose.h
 )
 
-set(MAIN_HEADERS_WINDOWS
-    include/wdirent.h
-)
-
 set(MAIN_SOURCES
     Core.cpp
     ColorText.cpp
@@ -136,7 +132,7 @@ set(MAIN_SOURCES_WINDOWS
 )
 
 if(WIN32)
-    source_group("Main\\Headers" FILES ${MAIN_HEADERS} ${MAIN_HEADERS_WINDOWS})
+    source_group("Main\\Headers" FILES ${MAIN_HEADERS})
     source_group("Main\\Sources" FILES ${MAIN_SOURCES} ${MAIN_SOURCES_WINDOWS})
 endif()
 
@@ -251,7 +247,6 @@ if(UNIX)
     endif()
 elseif(WIN32)
     list(APPEND PROJECT_SOURCES ${MAIN_SOURCES_WINDOWS})
-    list(APPEND PROJECT_HEADERS ${MAIN_HEADERS_WINDOWS})
 endif()
 
 # Protobuf

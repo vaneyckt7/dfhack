@@ -323,9 +323,8 @@ used regardless of whether you run Dwarf Fortress from its own app or DFHack's.
 
 - ``--disable-dfhack``: If set, then DFHack will be disabled for the session.
   You will have to restart Dwarf Fortress without specifying this option in
-  order to use DFHack. Note that even if DFHack is disabled, :file:`stdout.txt`
-  and :file:`stderr.txt` will still be redirected to :file:`stdout.log` and
-  :file:`stderr.log`, respectively.
+  order to use DFHack. DFHack will not initialize, not even to redirect standard
+  output or standard error, so this also works if DFHack crashes on startup.
 
 - ``--nosteam-dfhack``: If set, then the DFHack stub launcher will not execute
   when you launch DF from its own app in the Steam client. This will prevent

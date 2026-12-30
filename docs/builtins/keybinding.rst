@@ -22,6 +22,9 @@ Usage
     List bindings active for the key combination.
 ``keybinding clear <key> [<key>...]``
     Remove bindings for the specified keys.
+``keybinding clear-command "<cmdline>" ["<cmdline>" ...]``
+    Remove the bindings that run exactly the specified command lines, for all
+    keys and contexts.
 ``keybinding add <key> "<cmdline>" ["<cmdline>" ...]``
     Add bindings for the specified key.
 ``keybinding set <key> "<cmdline>" ["<cmdline>" ...]``
@@ -82,3 +85,7 @@ Bind Shift + the fifth mouse button to toggle the keyboard cursor in fort or
 adventure mode::
 
     keybinding add Shift-MOUSE5@dwarfmode|dungeonmode toggle-kbd-cursor
+
+Remove every binding that runs `gui/mass-remove`, whichever key it is on::
+
+    keybinding clear-command gui/mass-remove

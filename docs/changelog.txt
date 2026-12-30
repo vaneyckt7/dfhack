@@ -57,8 +57,11 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `autonestbox`: new ``create-zones`` command creates 1x1 pastures over nestboxes that aren't in a zone yet; add ``-z`` for only the current z-level
+- `autodump`: new ``include-forbidden`` option to dump or destroy forbidden and unforbidden items in one run (issue #4378)
 
 ## Fixes
+- `cleanowned`: no longer confiscates food on the floor that a dwarf is about to eat, or other floor items that are in use by a job (issue #1399)
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
 - `autochop`: clearing one burrow's settings no longer makes later burrows read or overwrite each other's settings (issue #5368)
 - `autochop`: burrow settings that older versions mixed up are repaired when the fort loads, so each burrow chops by the settings shown for it (issue #5368)
@@ -66,21 +69,54 @@ Template for new versions:
 - `prospector`: ``prospect -s trees`` now lists the wood in trees instead of a total of 0 when shrubs are not also shown (issue #5347)
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
+- Core: ``--disable-dfhack`` on the DF command line no longer crashes DF on startup, and now also works when DFHack itself would crash (issue #3802)
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- ``dfhack.designations.markPlant``, `autochop`, `getplants`: designated plants now get the default priority (4) instead of none (issue #1905)
+- ``dfhack.constructions.designateRemove``: the designation now gets the default priority (4), unless the tile already has a designation with a priority. A tile where a removal job is already waiting is left as it is, instead of getting a second job
+- `eventful`: ``registerSidebar`` with a class now shows the screen again when ``Add new task`` is clicked in a workshop, instead of raising an error
+- ``widgets.Panel``: dragging or resizing a panel that has no ``frame_style`` now ends when the mouse button is released, so `gui/launcher` in minimal mode no longer ignores the keyboard after a click on it (issue #5484)
 
 ## Misc Improvements
+- Linux: the ``dfhack`` launcher can now be started through a symlink in another folder (issue #1571)
+- `keybinding`: ``keybinding clear`` no longer crashes DF when given an unknown key
+
+## Misc Improvements
+- `keybinding`: new ``clear-command`` subcommand removes all bindings of a command line, whichever keys they are on (issue #2322)
+- `script`: new ``-d``/``--dir`` option that sets the directory to look for the file in (issue #3363)
+- `probe`: now shows the biome type of the tile, e.g. ``GRASSLAND_TEMPERATE`` (issue #3749)
+- `forceequip`: only looks through the items on the current map instead of every item in the world
+- DFHack console: editing a line from the history and then pressing Up or Down no longer overwrites that line in the history
+- DFHack console: a line that was typed but never run (for example because the game closed) no longer stays in the history after pressing Up or Down
+
+## Misc Improvements
+- `die`: no longer kept in the command history of the console and `gui/launcher`, so pressing Up and Enter can't exit the game by accident (issue #4712)
+- `buildingplan`: the "make top priority" button on planned buildings is now called "prioritize materials", since `prioritize` has a "Make top priority" toggle that does something else
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- Lua API: added documentation for the ``gui.dialogs`` and ``gui.script`` modules
+- `modding-guide`: explain how to refresh the cached help text after adding a script or changing its help during play (issue #2789)
+- `eventful-api`: documented the ``onUnitNewActive`` event
+- `suspendmanager`: explain why walls next to an isolated patch of floor can be built in an order that cuts off the others
+- `build-dependencies`: Git is now listed as required to build DFHack, and the Windows instructions include installing it (issue #3793)
+- Tool pages now show the default aliases of each command (e.g. ``drain-aquifer`` for ``aquifer drain --all``), next to its keybindings
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+- ``Designations::markPlant``: new optional ``priority`` argument (1-7, default 4)
+- ``Designations::getPlantPriority``: returns the priority of a marked plant
+- ``Maps::getPriorityEvent``: returns the block event that holds designation priorities
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``dfhack.designations.markPlant``: new optional ``priority`` argument (1-7, default 4)
+- ``dfhack.designations.getPlantPriority``: returns the priority of a marked plant
+- ``utils.df_expr_eval``: new function that evaluates a string as a Lua expression, with the same shortcuts as `lua` (e.g. ``unit``, ``world``)
+- ``widgets.FilteredList``: ``setChoices`` takes a new ``keep_filter`` argument that applies the current filter to the new choices instead of resetting it (issue #4983)
 
 ## Removed
+- ``wdirent.h``: removed this outdated header, which DFHack no longer includes anywhere. Plugins that need it can use ``std::filesystem`` instead.
 
 # 53.18-r1
 
