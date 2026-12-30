@@ -175,8 +175,6 @@ function test.import_export_reaction_condition()
                 "amount_total" : 1,
                 "frequency" : "Daily",
                 "id" : 0,
-                "is_active" : false,
-                "is_validated" : false,
                 "item_conditions" :
                 [
                     {
@@ -259,6 +257,85 @@ function test.import_invalid_reaction_conditions()
         ]
     ]], 'condition ignored for bad reagent name', 1)
     expect.eq(0, #get_last_order().item_conditions)
+end
+
+function test.import_ignores_status()
+    check_import_success([[
+        [
+            {
+                "amount_left" : 1,
+                "amount_total" : 1,
+                "frequency" : "Daily",
+                "id" : 0,
+                "is_active" : true,
+                "is_validated" : true,
+                "job" : "ConstructTable",
+                "material" : "INORGANIC:IRON"
+            }
+        ]
+    ]], 'active order', 1)
+    expect.false_(get_last_order().status.validated)
+    expect.false_(get_last_order().status.active)
+end
+
+function test.import_skips_missing_reaction()
+    check_import_success([[
+        [
+            {
+                "amount_left" : 1,
+                "amount_total" : 1,
+                "frequency" : "Daily",
+                "id" : 0,
+                "job" : "CustomReaction",
+                "reaction" : "NO_SUCH_REACTION"
+            },
+            {
+                "amount_left" : 1,
+                "amount_total" : 1,
+                "frequency" : "Daily",
+                "id" : 1,
+                "job" : "ConstructTable",
+                "material" : "INORGANIC:IRON",
+                "order_conditions" :
+                [
+                    {
+                        "condition" : "Completed",
+                        "order" : 0
+                    }
+                ]
+            }
+        ]
+    ]], 'order for a missing reaction', 1)
+    expect.eq(df.job_type.ConstructTable, get_last_order().job_type)
+    expect.eq(0, #get_last_order().order_conditions)
+end
+
+function test.import_skips_generated_reaction_with_other_name()
+    -- generated reactions of different worlds share codes, but not names; \x8d is an accented letter in DF's encoding
+    local reaction = df.global.world.raws.reactions.reactions[0]
+    local old_name, old_source_enid = reaction.name, reaction.source_enid
+    dfhack.with_finalize(
+        function() reaction.name, reaction.source_enid = old_name, old_source_enid end,
+        function()
+            reaction.name, reaction.source_enid = 'make \x8dlud chest', 0
+            check_import_success(([[
+                [
+                    {
+                        "amount_left" : 1,
+                        "amount_total" : 1,
+                        "frequency" : "Daily",
+                        "id" : 0,
+                        "job" : "CustomReaction",
+                        "reaction" : "%s"
+                    }
+                ]
+            ]]):format(reaction.code), 'generated reaction without a name', 1)
+            local _, exported = run_orders_export()
+            check_import_success(exported, 'generated reaction with the same name', 1)
+            check_import_success(exported:gsub('("name" : "[^"]*",)', '%1 // note'), 'generated reaction with a comment', 1)
+            reaction.name = 'make mat pump'
+            check_import_success(exported, 'generated reaction with another name', 0)
+        end)
 end
 
 function test.list()

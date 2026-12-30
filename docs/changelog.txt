@@ -70,6 +70,7 @@ Template for new versions:
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
+- `orders`: imported orders now always have to be validated by the manager again, and orders for reactions that don't exist in the current world (e.g. for another world's instruments) are skipped; exported files no longer contain the validated and active status (issue #4096)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
