@@ -130,6 +130,7 @@ Template for new versions:
 
 ## Misc Improvements
 - `filltraffic`: ``restrictliquids`` and ``restrictice`` can now also set a low or restricted traffic border around the liquid or ice
+- `compile`: new CMake option ``DFHACK_INSTALL_STEAM_APPID`` (off by default) installs ``steam_appid.txt`` files so DF and ``launchdf`` can connect to Steam when not started from the Steam client
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

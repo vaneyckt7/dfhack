@@ -641,6 +641,14 @@ if(DFHACK_INCLUDE_CORE)
         DESTINATION .)
 endif()
 
+option(DFHACK_INSTALL_STEAM_APPID "Install steam_appid.txt files so DF and launchdf can run with Steam features when not started from the Steam client. Useful for local testing, but must not be used in releases." OFF)
+if(DFHACK_INSTALL_STEAM_APPID)
+    file(WRITE "${CMAKE_BINARY_DIR}/steam_appid/df/steam_appid.txt" "975370")
+    file(WRITE "${CMAKE_BINARY_DIR}/steam_appid/dfhack/steam_appid.txt" "2346660")
+    install(FILES "${CMAKE_BINARY_DIR}/steam_appid/df/steam_appid.txt" DESTINATION .)
+    install(FILES "${CMAKE_BINARY_DIR}/steam_appid/dfhack/steam_appid.txt" DESTINATION ${DFHACK_DATA_DESTINATION})
+endif()
+
 # Store old build arch
 set(DFHACK_BUILD_ARCH_PREV "${DFHACK_BUILD_ARCH}" CACHE STRING "Previous build architecture" FORCE)
 

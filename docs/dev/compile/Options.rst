@@ -132,6 +132,41 @@ Usage::
     cmake .. -DBUILD_PLUGINS:bool=ON
     cmake .. -DBUILD_PLUGINS=1
 
+Steam app ID files
+==================
+When you start a local build directly or in a debugger instead of from the Steam
+client, DF cannot connect to Steam, and DFHack's ``launchdf`` closes and starts
+again through the client. A ``steam_appid.txt`` file with the app's ID prevents
+both while the Steam client is running. This option installs one for DF in the DF
+folder and one for DFHack in the ``hack`` folder.
+
+Steam looks for the file in the current folder, so start DF from the DF folder
+and ``launchdf`` from the ``hack`` folder. Delete both files before you test
+starting DF or DFHack from the Steam client.
+
+``launchdf`` is only built with ``-DBUILD_DFLAUNCH=1``, which needs the Steamworks
+SDK, and it expects DF and DFHack to be installed through Steam.
+
+Variable: ``DFHACK_INSTALL_STEAM_APPID``
+
+Usage::
+
+    cmake .. -DDFHACK_INSTALL_STEAM_APPID:bool=ON
+    cmake .. -DDFHACK_INSTALL_STEAM_APPID=1
+
+.. warning::
+
+    These files are only for development. Never turn this option on for a build
+    that you package or release. Turning it off again does not remove files that
+    are already installed: delete both ``steam_appid.txt`` files yourself.
+
+.. warning::
+
+    If your local build is in Steam's DF folder, ``launchdf`` treats it as a legacy
+    install. It changes ``dfhooks_dfhack.ini`` so that DF loads the DFHack that Steam
+    installed, and on Windows it offers to remove the old files. Choose Cancel, or it
+    deletes your build. Install your build again to make DF load it.
+
 .. _building-documentation:
 
 Documentation

@@ -47,6 +47,7 @@ build/dfhack-*.bz2
 build/*ninja*
 build/compile_commands.json
 build/dfhack_setarch.txt
+build/steam_appid
 build/ImportExecutables.cmake
 build/Testing
 build/_deps
