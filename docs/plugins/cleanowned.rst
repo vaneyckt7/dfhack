@@ -33,14 +33,27 @@ You can confiscate additional types of items by adding them to the commandline:
     Confiscate/dump items with wear level 'x' (lightly worn) and more.
 ``X``
     Confiscate/dump items with wear level 'X' (heavily worn) and more.
+``scattered-x``, ``scattered-X``
+    Like ``scattered``, but keep items on the floor that are less worn than 'x'
+    or 'X'. Food on the floor is included regardless of its wear level.
+``stored-x``, ``stored-X``
+    Confiscate/dump items with wear level 'x' or 'X' and more that are stored in
+    a cabinet, chest, or other container. Items that a unit wears or carries are
+    left alone.
 ``nodump``
     Cause dwarves to drop confiscated items, but don't mark them for dumping.
 
 Or you can confiscate all owned items by specifying ``all``.
 
-Example
--------
+To dump worn clothes in stockpiles, which nobody owns, see the ``--stockpiled``
+and ``--min-wear`` options of the `item` tool.
+
+Examples
+--------
 
 ``cleanowned scattered X``
     Confiscate and dump rotten and dropped food, garbage on the floors, and any
     worn items with 'X' damage and above.
+``cleanowned x scattered-X``
+    Confiscate and dump dropped food, items on the floor with 'X' damage and
+    above, and any other items with 'x' damage and above.
