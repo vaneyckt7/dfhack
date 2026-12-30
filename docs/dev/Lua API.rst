@@ -7495,7 +7495,8 @@ These events are straight from EventManager module. Each of them first needs
 to be enabled. See functions for more info. If you register a listener before
 the game is loaded, be aware that no events will be triggered immediately
 after loading, so you might need to add another event listener for when the
-game first loads in some cases.
+game first loads in some cases. If you enable an event later on, its first check
+can also report things that happened earlier.
 
 1. ``onBuildingCreatedDestroyed(building_id)``
 
@@ -7559,6 +7560,13 @@ game first loads in some cases.
 13. ``onInteraction(attackVerb, defendVerb, attackerId, defenderId, attackReportId, defendReportId)``
 
   Called when a unit uses an interaction on another.
+
+14. ``onUnitNewActive(unit_id)``
+
+  Gets called when a unit becomes active, e.g., when it arrives on the map or is
+  born. It is called again if the unit becomes inactive (e.g., leaves the map)
+  and later becomes active again. Units that were already active when the map was
+  loaded are not reported.
 
 Functions
 ---------
