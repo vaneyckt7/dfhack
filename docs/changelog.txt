@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `buildingplan`: new ``construction-materials`` command to set which materials all constructions are built from
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items

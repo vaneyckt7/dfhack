@@ -31,6 +31,30 @@ local function process_args(opts, args)
         })
 end
 
+local function set_construction_materials(names)
+    local Construction = df.building_type.Construction
+    local mat_by_lower_name = {}
+    -- the heat safety chosen for a kind of construction hides materials; none can be chosen for NONE
+    for mat in pairs(getMaterialFilter(Construction, df.construction_type.NONE, -1, 0)) do
+        mat_by_lower_name[dfhack.lowerCp437(mat)] = mat
+    end
+    local mats, unknown = {}, {}
+    for _, name in ipairs(names) do
+        local mat = mat_by_lower_name[dfhack.lowerCp437(name)]
+        table.insert(mat and mats or unknown, mat or name)
+    end
+    if #unknown > 0 then
+        qerror('not a construction material: ' .. table.concat(unknown, ', '))
+    end
+
+    for subtype = df.construction_type.Fortification, df.construction_type._last_item do
+        -- setMaterialFilter only adds material types, so clear the old ones first
+        setMaterialFilter(Construction, subtype, -1, 0, {})
+        setMaterialFilter(Construction, subtype, -1, 0, mats)
+    end
+    print('Constructions can now be built from: ' .. (#mats > 0 and table.concat(mats, ', ') or 'any material'))
+end
+
 function parse_commandline(...)
     local args, opts = {...}, {}
     local positionals = process_args(opts, args)
@@ -48,6 +72,8 @@ function parse_commandline(...)
         resetFilters()
     elseif command == 'ignore' and positionals then
         setIgnoreBurrow(positionals[1] or "")
+    elseif command == 'construction-materials' then
+        set_construction_materials(positionals)
     else
         return false
     end
