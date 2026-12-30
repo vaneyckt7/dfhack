@@ -104,6 +104,43 @@ function test.painting_trunk_removes_tree()
     end)
 end
 
+function test.direction()
+    local plant = find_plant(false)
+    if not plant then qerror('no shrub or sapling found on the map') end
+    local pos = xyz2pos(plant.pos.x, plant.pos.y, plant.pos.z)
+    local TRACK = {'shape FLOOR', 'material STONE', 'special TRACK'}
+    local WALL = {'shape WALL', 'material STONE', 'special SMOOTH'}
+    local function check(expected, spec, direction)
+        local options = copyall(spec)
+        table.insert(options, 'direction ' .. direction)
+        local _, status = paint_at(pos, options)
+        expect.eq(CR_OK, status)
+        expect.eq(expected, df.tiletype[dfhack.maps.getTileType(pos)], 'direction ' .. direction)
+    end
+    local orig_tt = dfhack.maps.getTileType(pos)
+    dfhack.with_finalize(function()
+        paint_at(pos, tiletype_spec(orig_tt))
+        reset_cursor()
+    end, function()
+        check('StoneFloorTrackNS', TRACK, 'ns')
+        check('StoneFloorTrackNS', TRACK, '-') -- there is no track without a direction
+        check('StoneWallSmoothRD2', WALL, 'SSE')
+        check('StoneWallSmoothUD', {}, 'N-S-----')
+        check('StoneWallSmoothUD', WALL, 'any') -- keeps the direction
+        check('StonePillar', WALL, '-')
+        expect.true_(tiletypes.tiletypes_setTile(pos, {direction='we'}))
+        expect.eq(df.tiletype.StoneWallSmoothLR, dfhack.maps.getTileType(pos))
+        expect.false_(tiletypes.tiletypes_setTile(pos, {direction='WEST'}))
+        expect.eq(df.tiletype.StoneWallSmoothLR, dfhack.maps.getTileType(pos))
+        check('TreeDeadBranchEW', {'shape BRANCH', 'material TREE', 'special DEAD'}, 'we')
+        check('TreeDeadBranchEW', {}, 'nse') -- only a living branch matches
+        check('TreeDeadTrunkPillar', {'shape WALL', 'material TREE', 'special SMOOTH_DEAD'}, '-')
+        check('TreeDeadTrunkThickN', {}, 'n')
+        check('StoneRamp', {'shape RAMP', 'material STONE', 'special NORMAL'}, '-')
+        check('StoneRamp', {}, 'ns') -- does not add a track
+    end)
+end
+
 function test.tiletypes_needs_console()
     local _, status = dfhack.run_command_silent('tiletypes')
     expect.eq(CR_NEEDS_CONSOLE, status)

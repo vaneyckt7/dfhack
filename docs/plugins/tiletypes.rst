@@ -71,6 +71,9 @@ Examples
     pause and undesignate adjacent tiles every time a new damp tile is
     "discovered".
 
+``tiletypes-command f any ; p any ; p s floor ; p sp track ; p dir ns``
+    Prepare to paint north-south tracks, preserving the material.
+
 Options
 -------
 
@@ -137,6 +140,16 @@ The options identify the property of the tile and the value of that property:
 ``a``, ``all [<shape>] [<material>] [<special>] [<variant>]``
     Set values for any or all of shape, material, special, and/or variant, in
     any order.
+``dir``, ``direction <direction>``
+    The sides that a track, smooth or constructed wall, river, brook, or tree
+    tile connects to or faces, as any of the letters ``N``, ``S``, ``W``, and
+    ``E``. Smooth and constructed walls can have a thick side, which is written
+    with a double letter, like ``SSE``. Use ``-`` for no direction (e.g. a
+    pillar), or ``any`` to clear the current setting. The direction that `probe`
+    prints for a tile also works here. Tiles that have no version with the
+    painted direction are not changed. Unless the tiles already have it, paint
+    the matching ``special`` too: ``track`` for tracks, ``normal`` for rivers, or
+    ``smooth`` for smooth and constructed walls and mushroom caps.
 ``d``, ``designated 0|1``
     Only useful for the filter, since you can't "paint" designations.
 ``h``, ``hidden 0|1``

@@ -101,6 +101,7 @@ Template for new versions:
 
 ## Misc Improvements
 - `dig`: ``digv``, ``digvx``, ``digl``, and ``diglx`` accept ``nosmooth`` to leave smoothed or engraved walls and floors, and fortifications, alone (issue #625)
+- `tiletypes`: new ``direction`` property for painting or filtering tracks, smooth walls, and other tiles by direction (also for ``tiletypes_setTile``)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

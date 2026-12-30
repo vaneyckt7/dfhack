@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <queue>
 #include <set>
 #include <sstream>
@@ -134,6 +135,7 @@ void help( color_ostream & out, std::vector<std::string> &commands, int start, i
             << " Special / sp: set special tile information" << std::endl
             << " Variant / var / v: set variant tile information" << std::endl
             << " All / a: set the four above at the same time (no ANY support)" << std::endl
+            << " Direction / dir: set direction of tracks, smooth walls, rivers, etc." << std::endl
             << " Designated / d: set designated flag (Only for filters)" << std::endl
             << " Hidden / h: set hidden flag" << std::endl
             << " Light / l: set light flag" << std::endl
@@ -180,6 +182,14 @@ void help( color_ostream & out, std::vector<std::string> &commands, int start, i
         {
             out << " " << ENUM_KEY_STR(tiletype_variant,i) << std::endl;
         }
+    }
+    else if (option == "direction" || option == "dir")
+    {
+        out << "Available directions:" << std::endl
+            << " ANY" << std::endl
+            << " any of the letters N, S, W and E, e.g. NS for a north-south track" << std::endl
+            << " a letter given twice is the thick side of a smooth wall, e.g. SSE" << std::endl
+            << " - for no direction, e.g. a pillar" << std::endl;
     }
     else if (option == "designated" || option == "d")
     {
@@ -240,6 +250,7 @@ struct TileType
     df::tiletype_material material;
     df::tiletype_special special;
     df::tiletype_variant variant;
+    std::optional<DFHack::TileDirection> direction;
     int dig;
     int hidden;
     int light;
@@ -261,6 +272,7 @@ struct TileType
         material = tiletype_material::NONE;
         special = tiletype_special::NONE;
         variant = tiletype_variant::NONE;
+        direction.reset();
         dig = -1;
         hidden = -1;
         light = -1;
@@ -274,7 +286,7 @@ struct TileType
 
     bool empty()
     {
-        return shape == -1 && material == -1 && special == -1 && variant == -1
+        return shape == -1 && material == -1 && special == -1 && variant == -1 && !direction
             && dig == -1 && hidden == -1 && light == -1 && subterranean == -1
             && skyview == -1 && aquifer == -1 && autocorrect == 0
             && stone_material == -1;
@@ -293,6 +305,7 @@ struct TileType
             rv &= (material == -1 || material == tileMaterial(source));
         rv &= (special == -1 || special == tileSpecial(source));
         rv &= (variant == -1 || variant == tileVariant(source));
+        rv &= (!direction || *direction == tileDirection(source));
         rv &= (dig == -1 || (dig != 0) == (des.bits.dig != tile_dig_designation::No));
         rv &= (hidden == -1 || (hidden != 0) == des.bits.hidden);
         rv &= (light == -1 || (light != 0) == des.bits.light);
@@ -356,6 +369,19 @@ std::ostream &operator<<(std::ostream &stream, const TileType &paint)
         }
 
         stream << ENUM_KEY_STR(tiletype_variant,paint.variant);
+        used = true;
+        needSpace = true;
+    }
+
+    if (paint.direction)
+    {
+        if (needSpace)
+        {
+            stream << " ";
+            needSpace = false;
+        }
+
+        stream << "DIRECTION " << paint.direction->getStr();
         used = true;
         needSpace = true;
     }
@@ -570,6 +596,15 @@ bool tryVariant(std::string value, TileType &paint)
     return false;
 }
 
+bool tryDirection(std::string value, TileType &paint)
+{
+    // also accept the 8 character form that probe prints, e.g. N-S-----
+    if (value.empty() || value.size() > 8 || value.find_first_not_of("NSWEnswe-") != std::string::npos)
+        return false;
+    paint.direction = DFHack::TileDirection(value.c_str());
+    return true;
+}
+
 bool processTileType(color_ostream & out, TileType &paint, std::vector<std::string> &params, int start, int end, bool isFilter)
 {
     if (start == end)
@@ -659,6 +694,22 @@ bool processTileType(color_ostream & out, TileType &paint, std::vector<std::stri
             {
                 out << "Unknown tile variant: " << value << std::endl;
             }
+        }
+    }
+    else if (option == "direction" || option == "dir")
+    {
+        if (value == "ANY")
+        {
+            paint.direction.reset();
+            found = true;
+        }
+        else if (tryDirection(value, paint))
+        {
+            found = true;
+        }
+        else
+        {
+            out << "Unknown tile direction: " << value << std::endl;
         }
     }
     else if (option == "designated" || option == "d")
@@ -900,14 +951,24 @@ static bool paintTileProcessing(MapExtras::Block* block, const df::coord2d& bloc
     }
     */
     // Remove direction from directionless tiles
-    DFHack::TileDirection direction = tileDirection(source);
-    if (!(material == tiletype_material::RIVER || shape == tiletype_shape::BROOK_BED || special == tiletype_special::TRACK || (shape == tiletype_shape::WALL && (material == tiletype_material::CONSTRUCTION || special == tiletype_special::SMOOTH))))
+    DFHack::TileDirection direction = target.direction.value_or(tileDirection(source));
+    if (!target.direction && !(material == tiletype_material::RIVER || shape == tiletype_shape::BROOK_BED || special == tiletype_special::TRACK || (shape == tiletype_shape::WALL && (material == tiletype_material::CONSTRUCTION || special == tiletype_special::SMOOTH))))
         direction.whole = 0;
 
-    df::tiletype type = DFHack::findTileType(shape, material, variant, special, direction);
+    df::tiletype type = DFHack::findTileType(shape, material, variant, special, direction, target.direction.has_value());
+    // dead tree tiles are DEAD or SMOOTH_DEAD, depending on their direction
+    const bool dead = special == tiletype_special::DEAD || special == tiletype_special::SMOOTH_DEAD;
+    if (target.direction && dead && tileSpecial(type) == tiletype_special::NONE)
+        type = DFHack::findTileType(shape, material, variant, special == tiletype_special::DEAD ? tiletype_special::SMOOTH_DEAD : tiletype_special::DEAD, direction, true);
     // hack for empty space
     if (shape == tiletype_shape::EMPTY && material == tiletype_material::AIR && variant == tiletype_variant::VAR_1 && special == tiletype_special::NORMAL && direction.whole == 0)
         type = tiletype::OpenSpace;
+
+    // no such tile has the requested direction, or only a living one for a dead tree, or only a track ramp for a plain ramp
+    if (target.direction && (type == tiletype::Void
+            || (material == tiletype_material::TREE && dead && tileSpecial(type) == tiletype_special::NONE)
+            || (special == tiletype_special::NONE && tileSpecial(type) == tiletype_special::TRACK)))
+        return false;
 
     // make sure it's not invalid
     if (type != tiletype::Void) {
@@ -969,6 +1030,7 @@ static bool autocorrectTile(MapExtras::Block* botBlock, MapExtras::Block* topBlo
     tiletype.material = tiletype_material::NONE;
     tiletype.variant = tiletype_variant::NONE;
     tiletype.special = tiletype_special::NONE;
+    tiletype.direction.reset();
     tiletype.stone_material = -1;
     tiletype.aquifer = -1;
     tiletype.dig = -1;
@@ -1568,6 +1630,18 @@ static int tiletypes_setTile(lua_State *L) {
         target.material  = (df::tiletype_material)lua_getintfield("material", target.material);
         target.special   = (df::tiletype_special)lua_getintfield("special", target.special);
         target.variant   = (df::tiletype_variant)lua_getintfield("variant", target.variant);
+
+        lua_getfield(L, 2, "direction");
+        if (!lua_isnil(L, -1)) {
+            const char *direction = lua_tostring(L, -1);
+            if (!direction || !tryDirection(direction, target)) {
+                out->printerr("Invalid direction: {}\n", direction ? direction : lua_typename(L, lua_type(L, -1)));
+                Lua::Push(L, false);
+                return 1;
+            }
+        }
+        lua_pop(L, 1);
+
         target.hidden         = lua_getintfield("hidden", target.hidden);
         target.light          = lua_getintfield("light", target.light);
         target.subterranean   = lua_getintfield("subterranean", target.subterranean);
