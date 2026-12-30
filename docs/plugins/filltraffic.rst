@@ -24,10 +24,19 @@ Usage
 
     filltraffic <designation> [<options>]
     alltraffic <designation>
-    restrictice
-    restrictliquids
+    restrictice [<border designation>]
+    restrictliquids [<border designation>]
 
 For ``filltraffic``, flood filling stops at walls and doors.
+
+``restrictliquids`` restricts the visible tiles with liquid, and ``restrictice``
+the tiles above visible ice. With a border designation of ``L`` or ``R``, they
+also set that traffic designation on the visible tiles around those tiles
+(including diagonally), so that dwarves keep a tile of distance. If a liquid is
+not covered by a floor, a bridge, or anything else that dwarves can walk on, the
+border is also set one z-level up, where the bank of a pool or river is. For
+ice, the border is only set around tiles above ice walls. Tiles that are already
+restricted stay restricted.
 
 Examples
 --------
@@ -35,6 +44,9 @@ Examples
 ``filltraffic H``
     When used in a room with doors, it will set traffic to HIGH in just that
     room.
+``restrictliquids L``
+    Restrict traffic on all visible tiles with liquid, and set the tiles around
+    them to LOW.
 
 Options
 -------
