@@ -487,10 +487,30 @@ enum circle_what
     circle_invert,
 };
 
+// Without the marker option, tiles that are already designated stay in the mode they are in.
+static void set_designation(MapExtras::MapCache &mc, const df::coord &pos, df::tile_designation des,
+    int32_t priority, bool marker)
+{
+    // look the block up once: digl x calls this up to three times per tile
+    auto block = mc.BlockAtTile(pos);
+    if (!block)
+        return;
+    auto occ = block->OccupancyAt(pos);
+    // smoothing and track designations share the bit and keep their mode
+    const bool smooth_or_track = des.bits.smooth || occ.bits.carve_track_north || occ.bits.carve_track_south ||
+        occ.bits.carve_track_east || occ.bits.carve_track_west;
+    if (!smooth_or_track && !(block->DesignationAt(pos).bits.dig && des.bits.dig))
+        occ.bits.dig_marked = false;
+    if (des.bits.dig && marker)
+        occ.bits.dig_marked = true;
+    block->setOccupancyAt(pos, occ);
+    block->setDesignationAt(pos, des, priority);
+}
+
 bool dig (MapExtras::MapCache & MCache,
     circle_what what,
     df::tile_dig_designation type,
-    int32_t priority,
+    int32_t priority, bool marker,
     int32_t x, int32_t y, int32_t z,
     int x_max, int y_max
     )
@@ -569,36 +589,21 @@ bool dig (MapExtras::MapCache & MCache,
         break;
     }
     //std::cerr << "allowing tt" << (int)tt << "\n";
-    MCache.setDesignationAt(at,des,priority);
-    return true;
-};
-
-bool lineX (MapExtras::MapCache & MCache,
-    circle_what what,
-    df::tile_dig_designation type,
-    int32_t priority,
-    int32_t y1, int32_t y2, int32_t x, int32_t z,
-    int x_max, int y_max
-    )
-{
-    for(int32_t y = y1; y <= y2; y++)
-    {
-        dig(MCache, what, type, priority, x,y,z, x_max, y_max);
-    }
+    set_designation(MCache, at, des, priority, marker);
     return true;
 };
 
 bool lineY (MapExtras::MapCache & MCache,
     circle_what what,
     df::tile_dig_designation type,
-    int32_t priority,
+    int32_t priority, bool marker,
     int32_t x1, int32_t x2, int32_t y, int32_t z,
     int x_max, int y_max
     )
 {
     for(int32_t x = x1; x <= x2; x++)
     {
-        dig(MCache, what, type, priority, x,y,z, x_max, y_max);
+        dig(MCache, what, type, priority, marker, x,y,z, x_max, y_max);
     }
     return true;
 };
@@ -635,9 +640,9 @@ int32_t parse_priority(color_ostream &out, vector<string> &parameters)
     return default_priority;
 }
 
-string forward_priority(color_ostream &out, vector<string> &parameters)
+static bool parse_marker(vector<string> &parameters)
 {
-    return string("-p") + int_to_string(parse_priority(out, parameters) / 1000);
+    return std::erase_if(parameters, [](const string &s) { return s == "-m" || s == "--marker"; }) > 0;
 }
 
 command_result digcircle (color_ostream &out, vector <string> & parameters)
@@ -648,6 +653,7 @@ command_result digcircle (color_ostream &out, vector <string> & parameters)
     static int diameter = 0;
     auto saved_d = diameter;
     bool force_help = false;
+    bool marker = parse_marker(parameters);
     int32_t priority = parse_priority(out, parameters);
 
     for(size_t i = 0; i < parameters.size();i++)
@@ -729,6 +735,7 @@ command_result digcircle (color_ostream &out, vector <string> & parameters)
             "\n"
             "      # = diameter in tiles (default = 0)\n"
             "   -p # = designation priority (default = 4)\n"
+            "     -m = designate in marker (blueprint) mode\n"
             "\n"
             "After you have set the options, the command called with no options\n"
             "repeats with the last selected parameters:\n"
@@ -761,12 +768,12 @@ command_result digcircle (color_ostream &out, vector <string> & parameters)
         // paint center
         if(filled)
         {
-            lineY(MCache, what, type, priority, cx - r, cx + r, cy, cz, x_max, y_max);
+            lineY(MCache, what, type, priority, marker, cx - r, cx + r, cy, cz, x_max, y_max);
         }
         else
         {
-            dig(MCache, what, type, priority, cx - r, cy, cz, x_max, y_max);
-            dig(MCache, what, type, priority, cx + r, cy, cz, x_max, y_max);
+            dig(MCache, what, type, priority, marker, cx - r, cy, cz, x_max, y_max);
+            dig(MCache, what, type, priority, marker, cx + r, cy, cz, x_max, y_max);
         }
         adjust = false;
         iter = 2;
@@ -798,24 +805,24 @@ command_result digcircle (color_ostream &out, vector <string> & parameters)
         // paint
         if(filled || iter == diameter - 1)
         {
-            lineY(MCache, what, type, priority, left, right, top, cz, x_max, y_max);
-            lineY(MCache, what, type, priority, left, right, bottom, cz, x_max, y_max);
+            lineY(MCache, what, type, priority, marker, left, right, top, cz, x_max, y_max);
+            lineY(MCache, what, type, priority, marker, left, right, bottom, cz, x_max, y_max);
         }
         else
         {
-            dig(MCache, what, type, priority, left, top, cz, x_max, y_max);
-            dig(MCache, what, type, priority, left, bottom, cz, x_max, y_max);
-            dig(MCache, what, type, priority, right, top, cz, x_max, y_max);
-            dig(MCache, what, type, priority, right, bottom, cz, x_max, y_max);
+            dig(MCache, what, type, priority, marker, left, top, cz, x_max, y_max);
+            dig(MCache, what, type, priority, marker, left, bottom, cz, x_max, y_max);
+            dig(MCache, what, type, priority, marker, right, top, cz, x_max, y_max);
+            dig(MCache, what, type, priority, marker, right, bottom, cz, x_max, y_max);
         }
         if(!filled && diff > 1)
         {
             int lright = cx + lastwhole;
             int lleft = cx - lastwhole + adjust;
-            lineY(MCache, what, type, priority, lleft + 1, left - 1, top + 1 , cz, x_max, y_max);
-            lineY(MCache, what, type, priority, right + 1, lright - 1, top + 1 , cz, x_max, y_max);
-            lineY(MCache, what, type, priority, lleft + 1, left - 1, bottom - 1 , cz, x_max, y_max);
-            lineY(MCache, what, type, priority, right + 1, lright - 1, bottom - 1 , cz, x_max, y_max);
+            lineY(MCache, what, type, priority, marker, lleft + 1, left - 1, top + 1 , cz, x_max, y_max);
+            lineY(MCache, what, type, priority, marker, right + 1, lright - 1, top + 1 , cz, x_max, y_max);
+            lineY(MCache, what, type, priority, marker, lleft + 1, left - 1, bottom - 1 , cz, x_max, y_max);
+            lineY(MCache, what, type, priority, marker, right + 1, lright - 1, bottom - 1 , cz, x_max, y_max);
         }
         lastwhole = whole;
     }
@@ -1185,13 +1192,14 @@ enum explo_what
     EXPLO_DESIGNATED,
 };
 
-bool stamp_pattern (uint32_t bx, uint32_t by, int z_level,
+bool stamp_pattern (MapExtras::MapCache & MCache, uint32_t bx, uint32_t by, int z_level,
     digmask & dm, explo_how how, explo_what what,
+    int32_t priority, bool marker, const std::unordered_set<df::coord> & dig_order_jobs,
     int x_max, int y_max
     )
 {
-    df::map_block * bl = Maps::getBlock(bx,by,z_level);
-    if(!bl)
+    auto bl = MCache.BlockAt(DFCoord(bx,by,z_level));
+    if(!bl || !bl->is_valid())
         return false;
     int x = 0,mx = 16;
     if(bx == 0)
@@ -1207,34 +1215,30 @@ bool stamp_pattern (uint32_t bx, uint32_t by, int z_level,
             my = 15;
         for(; y < my; y++)
         {
-            df::tile_designation & des = bl->designation[x][y];
-            df::tiletype tt = bl->tiletype[x][y];
+            DFCoord pos(bx*16 + x, by*16 + y, z_level);
+            df::tile_designation des = bl->DesignationAt(pos);
+            df::tiletype tt = bl->tiletypeAt(pos);
             // could be potentially used to locate hidden constructions?
             if(tileMaterial(tt) == tiletype_material::CONSTRUCTION && !des.bits.hidden)
                 continue;
             if(!isWallTerrain(tt) && !des.bits.hidden)
                 continue;
-            if(how == EXPLO_CLEAR)
+            if(how == EXPLO_CLEAR || (what == EXPLO_DESIGNATED && !dm[y][x]))
             {
+                // writing a tile also cancels its smoothing job, so skip tiles without a dig order
+                if(!des.bits.dig && !dig_order_jobs.contains(pos))
+                    continue;
                 des.bits.dig = tile_dig_designation::No;
+            }
+            else if(dm[y][x] && (what == EXPLO_ALL
+                || (des.bits.dig == tile_dig_designation::Default && what == EXPLO_DESIGNATED)
+                || (des.bits.hidden && what == EXPLO_HIDDEN)))
+                des.bits.dig = tile_dig_designation::Default;
+            else
                 continue;
-            }
-            if(dm[y][x])
-            {
-                if(what == EXPLO_ALL
-                    || (des.bits.dig == tile_dig_designation::Default && what == EXPLO_DESIGNATED)
-                    || (des.bits.hidden && what == EXPLO_HIDDEN))
-                {
-                    des.bits.dig = tile_dig_designation::Default;
-                }
-            }
-            else if(what == EXPLO_DESIGNATED)
-            {
-                des.bits.dig = tile_dig_designation::No;
-            }
+            set_designation(MCache, pos, des, priority, marker);
         }
     }
-    bl->flags.bits.designated = true;
     return true;
 };
 
@@ -1243,6 +1247,7 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
     bool force_help = false;
     static explo_how how = EXPLO_NOTHING;
     static explo_what what = EXPLO_HIDDEN;
+    bool marker = parse_marker(parameters);
     int32_t priority = parse_priority(out, parameters);
 
     for(size_t i = 0; i < parameters.size();i++)
@@ -1326,6 +1331,16 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
         out.printerr("Can't get view coords...\n");
         return CR_FAILURE;
     }
+    // the dig orders that DF has already turned into jobs; unlike fill_dig_jobs, with tree trunks and without fortifications
+    std::unordered_set<df::coord> dig_order_jobs;
+    for(auto link = world->jobs.list.next; link; link = link->next)
+    {
+        auto type = link->item->job_type;
+        if(ENUM_ATTR(job_type, is_designation, type) && type != job_type::CarveFortification
+            && ENUM_ATTR(job_type, type, type) != job_type_class::Carving)
+            dig_order_jobs.insert(link->item->pos);
+    }
+    MapExtras::MapCache mx;
     if(how == EXPLO_DIAG5)
     {
         int which;
@@ -1334,8 +1349,8 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
             for(uint32_t y = 0 ; y < y_max; y++)
             {
                 which = (4*x + y) % 5;
-                stamp_pattern(x,y_max - 1 - y, z_level, diag5[which],
-                    how, what, x_max, y_max);
+                stamp_pattern(mx, x,y_max - 1 - y, z_level, diag5[which],
+                    how, what, priority, marker, dig_order_jobs, x_max, y_max);
             }
         }
     }
@@ -1347,8 +1362,8 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
             for(uint32_t y = 0 ; y < y_max; y++)
             {
                 which = (4*x + 1000-y) % 5;
-                stamp_pattern(x,y_max - 1 - y, z_level, diag5r[which],
-                    how, what, x_max, y_max);
+                stamp_pattern(mx, x,y_max - 1 - y, z_level, diag5r[which],
+                    how, what, priority, marker, dig_order_jobs, x_max, y_max);
             }
         }
     }
@@ -1360,8 +1375,8 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
             which = x % 3;
             for(uint32_t y = 0 ; y < y_max; y++)
             {
-                stamp_pattern(x, y, z_level, ladder[which],
-                    how, what, x_max, y_max);
+                stamp_pattern(mx, x, y, z_level, ladder[which],
+                    how, what, priority, marker, dig_order_jobs, x_max, y_max);
             }
         }
     }
@@ -1373,8 +1388,8 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
             which = y % 3;
             for(uint32_t x = 0; x < x_max; x++)
             {
-                stamp_pattern(x, y, z_level, ladderr[which],
-                    how, what, x_max, y_max);
+                stamp_pattern(mx, x, y, z_level, ladderr[which],
+                    how, what, priority, marker, dig_order_jobs, x_max, y_max);
             }
         }
     }
@@ -1383,7 +1398,6 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
         // middle + recentering for the image
         int xmid = x_max * 8 - 8;
         int ymid = y_max * 8 - 8;
-        MapExtras::MapCache mx;
         for(int x = 0; x < 16; x++)
             for(int y = 0; y < 16; y++)
             {
@@ -1399,39 +1413,38 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
                 if(cross[y][x])
                 {
                     des.bits.dig = tile_dig_designation::Default;
-                    mx.setDesignationAt(pos,des,priority);
+                    set_designation(mx, pos, des, priority, marker);
                 }
             }
-        mx.WriteAll();
     }
     else for(uint32_t x = 0; x < x_max; x++)
     {
         for(uint32_t y = 0 ; y < y_max; y++)
         {
-            stamp_pattern(x, y, z_level, all_tiles,
-                how, what, x_max, y_max);
+            stamp_pattern(mx, x, y, z_level, all_tiles,
+                how, what, priority, marker, dig_order_jobs, x_max, y_max);
         }
     }
+    mx.WriteAll();
     return CR_OK;
 }
 
 command_result digvx (color_ostream &out, vector <string> & parameters)
 {
-    vector <string> lol;
-    lol.push_back("x");
-    lol.push_back(forward_priority(out, parameters));
-    return digv(out,lol);
+    parameters.insert(parameters.begin(), "x");
+    return digv(out, parameters);
 }
 
 command_result digv (color_ostream &out, vector <string> & parameters)
 {
     uint32_t x_max,y_max,z_max;
     bool updown = false;
+    bool marker = parse_marker(parameters);
     int32_t priority = parse_priority(out, parameters);
 
     for(size_t i = 0; i < parameters.size();i++)
     {
-        if(parameters.size() && parameters[0]=="x")
+        if(parameters[i]=="x")
             updown = true;
         else
             return CR_WRONG_USAGE;
@@ -1554,7 +1567,7 @@ command_result digv (color_ostream &out, vector <string> & parameters)
                         des_minus.bits.dig = tile_dig_designation::UpDownStair;
                     else
                         des_minus.bits.dig = tile_dig_designation::UpStair;
-                    MCache->setDesignationAt(current-1,des_minus,priority);
+                    set_designation(*MCache, current-1, des_minus, priority, marker);
 
                     des.bits.dig = tile_dig_designation::DownStair;
                 }
@@ -1566,7 +1579,7 @@ command_result digv (color_ostream &out, vector <string> & parameters)
                         des_plus.bits.dig = tile_dig_designation::UpDownStair;
                     else
                         des_plus.bits.dig = tile_dig_designation::DownStair;
-                    MCache->setDesignationAt(current+1,des_plus,priority);
+                    set_designation(*MCache, current+1, des_plus, priority, marker);
 
                     if(des.bits.dig == tile_dig_designation::DownStair)
                         des.bits.dig = tile_dig_designation::UpDownStair;
@@ -1576,7 +1589,7 @@ command_result digv (color_ostream &out, vector <string> & parameters)
             }
             if(des.bits.dig == tile_dig_designation::No)
                 des.bits.dig = tile_dig_designation::Default;
-            MCache->setDesignationAt(current,des,priority);
+            set_designation(*MCache, current, des, priority, marker);
         }
     }
     MCache->WriteAll();
@@ -1585,10 +1598,8 @@ command_result digv (color_ostream &out, vector <string> & parameters)
 
 command_result diglx (color_ostream &out, vector <string> & parameters)
 {
-    vector <string> lol;
-    lol.push_back("x");
-    lol.push_back(forward_priority(out, parameters));
-    return digl(out,lol);
+    parameters.insert(parameters.begin(), "x");
+    return digl(out, parameters);
 }
 
 // TODO:
@@ -1602,6 +1613,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
     uint32_t x_max,y_max,z_max;
     bool updown = false;
     bool undo = false;
+    bool marker = parse_marker(parameters);
     int32_t priority = parse_priority(out, parameters);
 
     for(size_t i = 0; i < parameters.size();i++)
@@ -1760,7 +1772,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
                     // undo mode: clear designation
                     if(undo)
                         des_minus.bits.dig = tile_dig_designation::No;
-                    MCache->setDesignationAt(current-1,des_minus,priority);
+                    set_designation(*MCache, current-1, des_minus, priority, marker);
 
                     des.bits.dig = tile_dig_designation::DownStair;
                 }
@@ -1775,7 +1787,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
                     // undo mode: clear designation
                     if(undo)
                         des_plus.bits.dig = tile_dig_designation::No;
-                    MCache->setDesignationAt(current+1,des_plus,priority);
+                    set_designation(*MCache, current+1, des_plus, priority, marker);
 
                     if(des.bits.dig == tile_dig_designation::DownStair)
                         des.bits.dig = tile_dig_designation::UpDownStair;
@@ -1788,7 +1800,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
             // undo mode: clear designation
             if(undo)
                 des.bits.dig = tile_dig_designation::No;
-            MCache->setDesignationAt(current,des,priority);
+            set_designation(*MCache, current, des, priority, marker);
         }
     }
     MCache->WriteAll();
@@ -1798,6 +1810,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
 command_result digtype (color_ostream &out, vector <string> & parameters)
 {
     //mostly copy-pasted from digv
+    bool marker = parse_marker(parameters);
     int32_t priority = parse_priority(out, parameters);
 
     if (!Maps::IsValid())
@@ -1921,8 +1934,8 @@ command_result digtype (color_ostream &out, vector <string> & parameters)
                 df::tile_occupancy occupancy = mCache->occupancyAt(current);
                 designation.bits.dig = baseDes.bits.dig;
                 occupancy.bits.dig_auto = baseOcc.bits.dig_auto;
-                mCache->setDesignationAt(current, designation, priority);
                 mCache->setOccupancyAt(current, occupancy);
+                set_designation(*mCache, current, designation, priority, marker);
             }
         }
     }
