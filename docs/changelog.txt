@@ -79,6 +79,7 @@ Template for new versions:
 - ``dfhack.constructions.designateRemove``: the designation now gets the default priority (4), unless the tile already has a designation with a priority. A tile where a removal job is already waiting is left as it is, instead of getting a second job
 - `eventful`: ``registerSidebar`` with a class now shows the screen again when ``Add new task`` is clicked in a workshop, instead of raising an error
 - ``widgets.Panel``: dragging or resizing a panel that has no ``frame_style`` now ends when the mouse button is released, so `gui/launcher` in minimal mode no longer ignores the keyboard after a click on it (issue #5484)
+- Core: on Linux, DFHack now starts when run in the background (``./dfhack &``), and no longer prints the ``help`` hint forever when its input ends (e.g. ``echo ls | ./dfhack``); the console then stops reading commands and later messages go to ``stderr.log``
 
 ## Misc Improvements
 - Linux: the ``dfhack`` launcher can now be started through a symlink in another folder (issue #1571)

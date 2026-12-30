@@ -428,7 +428,10 @@ the "Preferences" tab in `gui/control-panel` or on the commandline with
   of the in-game `gui/launcher`. When you change this setting, the new behavior
   will take effect the next time you start the game. If you are running the
   native Linux version of DF (and DFHack), the terminal that you run the game
-  from becomes the DFHack console and this setting has no effect.
+  from becomes the DFHack console and this setting has no effect. If you run the
+  game in the background (``./dfhack &``) or its input ends, that console stops:
+  DFHack writes its messages to ``stderr.log``, and you can still send commands
+  with ``dfhack-run``.
 
 - ``HIDE_ARMOK_TOOLS``: Whether to hide "armok" tools in command lists. Also
   known as "Mortal mode", this setting keeps god-mode tools out of sight and
