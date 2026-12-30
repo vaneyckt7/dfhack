@@ -259,6 +259,12 @@ static bool is_smooth_wall(const df::coord &pos) {
                 && tileShape(*tt) == df::tiletype_shape::WALL;
 }
 
+static bool is_smooth_or_fortification(const df::coord &pos) {
+    df::tiletype *tt = Maps::getTileType(pos);
+    return tt && (tileSpecial(*tt) == df::tiletype_special::SMOOTH
+                || tileShape(*tt) == df::tiletype_shape::FORTIFICATION);
+}
+
 static bool is_aquifer(int16_t x, int16_t y, int16_t z, df::tile_designation *des = NULL) {
     if (!des)
         des = Maps::getTileDesignation(x, y, z);
@@ -633,11 +639,6 @@ int32_t parse_priority(color_ostream &out, vector<string> &parameters)
     }
 
     return default_priority;
-}
-
-string forward_priority(color_ostream &out, vector<string> &parameters)
-{
-    return string("-p") + int_to_string(parse_priority(out, parameters) / 1000);
 }
 
 command_result digcircle (color_ostream &out, vector <string> & parameters)
@@ -1417,22 +1418,23 @@ command_result digexp (color_ostream &out, vector <string> & parameters)
 
 command_result digvx (color_ostream &out, vector <string> & parameters)
 {
-    vector <string> lol;
-    lol.push_back("x");
-    lol.push_back(forward_priority(out, parameters));
-    return digv(out,lol);
+    parameters.insert(parameters.begin(), "x");
+    return digv(out, parameters);
 }
 
 command_result digv (color_ostream &out, vector <string> & parameters)
 {
     uint32_t x_max,y_max,z_max;
     bool updown = false;
+    bool nosmooth = false;
     int32_t priority = parse_priority(out, parameters);
 
     for(size_t i = 0; i < parameters.size();i++)
     {
-        if(parameters.size() && parameters[0]=="x")
+        if(parameters[i]=="x")
             updown = true;
+        else if(parameters[i]=="nosmooth")
+            nosmooth = true;
         else
             return CR_WRONG_USAGE;
     }
@@ -1484,6 +1486,8 @@ command_result digv (color_ostream &out, vector <string> & parameters)
         tt = MCache->tiletypeAt(current);
         if(!DFHack::isWallTerrain(tt))
             continue;
+        if(nosmooth && is_smooth_or_fortification(current))
+            continue;
         if(vmat2!=veinmat)
             continue;
 
@@ -1498,14 +1502,14 @@ command_result digv (color_ostream &out, vector <string> & parameters)
         bool above = 0;
         if(updown)
         {
-            if(MCache->testCoord(current-1))
+            if(MCache->testCoord(current-1) && !(nosmooth && is_smooth_or_fortification(current-1)))
             {
                 below = 1;
                 des_minus = MCache->designationAt(current-1);
                 vmat_minus = MCache->veinMaterialAt(current-1);
             }
 
-            if(MCache->testCoord(current+1))
+            if(MCache->testCoord(current+1) && !(nosmooth && is_smooth_or_fortification(current+1)))
             {
                 above = 1;
                 des_plus = MCache->designationAt(current+1);
@@ -1585,10 +1589,8 @@ command_result digv (color_ostream &out, vector <string> & parameters)
 
 command_result diglx (color_ostream &out, vector <string> & parameters)
 {
-    vector <string> lol;
-    lol.push_back("x");
-    lol.push_back(forward_priority(out, parameters));
-    return digl(out,lol);
+    parameters.insert(parameters.begin(), "x");
+    return digl(out, parameters);
 }
 
 // TODO:
@@ -1602,6 +1604,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
     uint32_t x_max,y_max,z_max;
     bool updown = false;
     bool undo = false;
+    bool nosmooth = false;
     int32_t priority = parse_priority(out, parameters);
 
     for(size_t i = 0; i < parameters.size();i++)
@@ -1616,6 +1619,8 @@ command_result digl (color_ostream &out, vector <string> & parameters)
             out << "Removing dig designation." << std::endl;
             undo = true;
         }
+        else if(parameters[i]=="nosmooth")
+            nosmooth = true;
         else
             return CR_WRONG_USAGE;
     }
@@ -1669,6 +1674,8 @@ command_result digl (color_ostream &out, vector <string> & parameters)
         tt = MCache->tiletypeAt(current);
 
         if(!DFHack::isWallTerrain(tt))
+            continue;
+        if(nosmooth && is_smooth_or_fortification(current))
             continue;
         if(vmat2!=-1)
             continue;
@@ -1727,7 +1734,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
             {
                 bool below = 0;
                 bool above = 0;
-                if(MCache->testCoord(current-1))
+                if(MCache->testCoord(current-1) && !(nosmooth && is_smooth_or_fortification(current-1)))
                 {
                     //below = 1;
                     des_minus = MCache->designationAt(current-1);
@@ -1738,7 +1745,7 @@ command_result digl (color_ostream &out, vector <string> & parameters)
                         || tileMaterial(tt_minus)==tiletype_material::SOIL)
                         below = 1;
                 }
-                if(MCache->testCoord(current+1))
+                if(MCache->testCoord(current+1) && !(nosmooth && is_smooth_or_fortification(current+1)))
                 {
                     //above = 1;
                     des_plus = MCache->designationAt(current+1);
