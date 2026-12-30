@@ -102,6 +102,12 @@ Template for new versions:
 ## Misc Improvements
 - `dig`: ``digv``, ``digvx``, ``digl``, and ``diglx`` accept ``nosmooth`` to leave smoothed or engraved walls and floors, and fortifications, alone (issue #625)
 - `tiletypes`: new ``direction`` property for painting or filtering tracks, smooth walls, and other tiles by direction (also for ``tiletypes_setTile``)
+- `autobutcher`: ``target`` counts above 2147483647 no longer turn into a different number, which could mark all animals of a race for slaughter
+- `autobutcher`: commands from ``list_export`` now enable the plugin last, so the scan that runs then no longer marks animals by the old settings of the fort they are imported into
+- `autobutcher`: commands from ``list_export`` now keep paused races paused, and keep the plugin off if it was off in the exported fort
+
+## Misc Improvements
+- `autobutcher`: new ``maxmarked`` command limits how many animals can be waiting for slaughter at a time, so meat and skins don't rot when many animals grow up at once (issue #1450)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
