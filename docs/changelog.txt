@@ -153,6 +153,7 @@ Template for new versions:
 - ``Maps::getPriorityEvent``: returns the block event that holds designation priorities
 - ``EventManager``: ``ITEM_CREATED`` events (`eventful`: ``onItemCreated``) are now also sent for spider webs and for items brought by traders, migrants, and invaders; to skip those, check the item's ``foreign``, ``trader``, ``owned``, and ``spider_web`` flags
 - ``df`` bitfield types (e.g. ``df::job_material_category``) can now be compared with ``==`` and ``!=`` (issue #3079)
+- ``Screen::zoom``: available again (issue #3434)
 
 ## Lua
 - `eventful-api`: new ``onUnitLeftActive`` event, triggered when a unit leaves the map or dies
@@ -164,6 +165,7 @@ Template for new versions:
 - ``argparse``: the error for an unknown commandline option now suggests the most similar valid option (e.g. ``--depth``: did you mean ``--maxdepth``?) (issue #2289)
 - ``math.random``: no longer returns the same numbers in every run on Windows (issue #2388)
 - ``widgets.EditField``: the ``on_char`` callback now also gets the position where the character will be inserted (issue #2892)
+- ``dfhack.screen.zoom``: available again; changes the size of the interface tiles (issue #3434)
 
 ## Removed
 - ``wdirent.h``: removed this outdated header, which DFHack no longer includes anywhere. Plugins that need it can use ``std::filesystem`` instead.
