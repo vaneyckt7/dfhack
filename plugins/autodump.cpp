@@ -113,6 +113,7 @@ static command_result autodump_main(color_ostream &out, vector<string> &paramete
     bool need_visible = false;
     bool need_hidden = false;
     bool need_forbidden = false;
+    bool include_forbidden = false;
     for (size_t i = 0; i < parameters.size(); i++)
     {
         string &p = parameters[i];
@@ -128,12 +129,18 @@ static command_result autodump_main(color_ostream &out, vector<string> &paramete
             need_hidden = true;
         else if (p == "forbidden")
             need_forbidden = true;
+        else if (p == "include-forbidden")
+            include_forbidden = true;
         else
             return CR_WRONG_USAGE;
     }
 
     if (need_visible && need_hidden) {
         out.printerr("An item can't be both hidden and visible.\n");
+        return CR_WRONG_USAGE;
+    }
+    else if (need_forbidden && include_forbidden) {
+        out.printerr("Choose either forbidden or include-forbidden, not both.\n");
         return CR_WRONG_USAGE;
     }
     else if (!Maps::IsValid()) {
@@ -205,7 +212,7 @@ static command_result autodump_main(color_ostream &out, vector<string> &paramete
         else if ((need_visible && itm->flags.bits.hidden)
             || (need_hidden && !itm->flags.bits.hidden)
             || (need_forbidden && !itm->flags.bits.forbid)
-            || (!need_forbidden && itm->flags.bits.forbid)
+            || (!need_forbidden && !include_forbidden && itm->flags.bits.forbid)
         )
             continue;
 

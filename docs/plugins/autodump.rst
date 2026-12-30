@@ -12,9 +12,10 @@ autodump
     :summary: Destroy the selected item.
 
 This tool can instantly move all unforbidden items marked for dumping to the
-tile under the keyboard cursor. After moving the items, the dump flag is unset
-and the forbid flag is set, just as if it had been dumped normally. See
-`gui/autodump` for an interactive version of this tool.
+tile under the keyboard cursor. Options can make it process forbidden items too.
+After moving the items, the dump flag is unset and the forbid flag is set, just
+as if it had been dumped normally. See `gui/autodump` for an interactive version
+of this tool.
 
 The keyboard cursor can be placed on a floor tile or in the air. If in air,
 the items will be converted into projectiles and fall. Items cannot be dumped
@@ -55,12 +56,17 @@ Options
     Only process hidden items.
 ``forbidden``
     Only process forbidden items (default: only unforbidden).
+``include-forbidden``
+    Process both forbidden and unforbidden items.
 
 Examples
 --------
 
 ``autodump``
     Teleports unforbidden items marked for dumping to the cursor position.
+``autodump include-forbidden``
+    Teleports all items marked for dumping to the cursor position, whether
+    forbidden or not.
 ``autodump destroy``
     Destroys all unforbidden items marked for dumping.
 ``autodump destroy forbidden``

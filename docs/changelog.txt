@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `autodump`: new ``include-forbidden`` option to dump or destroy forbidden and unforbidden items in one run (issue #4378)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
