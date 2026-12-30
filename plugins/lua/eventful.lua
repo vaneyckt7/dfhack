@@ -166,6 +166,7 @@ eventType=invertTable{
     "UNIT_ATTACK",
     "UNLOAD",
     "INTERACTION",
+    "UNIT_LEFT_ACTIVE",
     "EVENT_MAX"
 }
 return _ENV

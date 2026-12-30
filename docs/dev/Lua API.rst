@@ -7396,6 +7396,14 @@ game first loads in some cases.
 
   Called when a unit uses an interaction on another.
 
+14. ``onUnitLeftActive(unit_id)``
+
+  Gets called when a unit is no longer active, e.g., when it leaves the map or
+  dies. Use ``dfhack.units.isDead`` to tell the two apart. The unit may already
+  be gone from memory, so check that ``df.unit.find(unit_id)`` returns a unit.
+  It is not called when the map is unloaded. The first check after enabling this
+  event can also report units that left since the map was loaded.
+
 Functions
 ---------
 

@@ -78,6 +78,7 @@ Template for new versions:
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
 
 ## Lua
+- `eventful-api`: new ``onUnitLeftActive`` event, triggered when a unit leaves the map or dies
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
 
 ## Removed

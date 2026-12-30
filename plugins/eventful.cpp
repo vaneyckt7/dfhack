@@ -106,6 +106,7 @@ DEFINE_LUA_EVENT_NH_1(onReport, int32_t);
 DEFINE_LUA_EVENT_NH_3(onUnitAttack, int32_t, int32_t, int32_t);
 DEFINE_LUA_EVENT_NH_0(onUnload);
 DEFINE_LUA_EVENT_NH_6(onInteraction, std::string, std::string, int32_t, int32_t, int32_t, int32_t);
+DEFINE_LUA_EVENT_NH_1(onUnitLeftActive, int32_t);
 
 DFHACK_PLUGIN_LUA_EVENTS {
     DFHACK_LUA_EVENT(onWorkshopFillSidebarMenu),
@@ -133,6 +134,7 @@ DFHACK_PLUGIN_LUA_EVENTS {
     DFHACK_LUA_EVENT(onUnitAttack),
     DFHACK_LUA_EVENT(onUnload),
     DFHACK_LUA_EVENT(onInteraction),
+    DFHACK_LUA_EVENT(onUnitLeftActive),
     DFHACK_LUA_END
 };
 
@@ -217,6 +219,9 @@ static void ev_mng_interaction(color_ostream& out, void* ptr) {
     EventManager::InteractionData* data = (EventManager::InteractionData*)ptr;
     onInteraction(out, data->attackVerb, data->defendVerb, data->attacker, data->defender, data->attackReport, data->defendReport);
 }
+static void ev_mng_unitLeftActive(color_ostream& out, void* ptr) {
+    onUnitLeftActive(out,(int32_t)(intptr_t)ptr);
+}
 std::vector<int> enabledEventManagerEvents(EventManager::EventType::EVENT_MAX,-1);
 typedef void (*handler_t) (color_ostream&,void*);
 
@@ -256,6 +261,8 @@ handler_t getManager(EventType t) {
             return ev_mng_unload;
         case INTERACTION:
             return ev_mng_interaction;
+        case UNIT_LEFT_ACTIVE:
+            return ev_mng_unitLeftActive;
         case EVENT_MAX:
             return nullptr;
             //default:
