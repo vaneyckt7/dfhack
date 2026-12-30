@@ -70,6 +70,7 @@ Template for new versions:
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
+- `compile`: new CMake option ``DFHACK_INSTALL_STEAM_APPID`` (off by default) installs ``steam_appid.txt`` files so DF and ``launchdf`` can connect to Steam when not started from the Steam client
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
