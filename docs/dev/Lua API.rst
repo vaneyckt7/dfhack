@@ -6544,7 +6544,8 @@ cycle through by pressing a specified hotkey or clicking on the text.
 It has the following attributes:
 
 :key: The hotkey keycode to display, e.g., ``'CUSTOM_A'``.
-:key_back: Similar to ``key``, but will cycle backwards (optional)
+:key_back: Similar to ``key``, but will cycle backwards (optional). If set, shift
+    clicking on the text also cycles backwards.
 :key_sep: If specified, will be used to customize how the activation key is
           displayed. See ``token.key_sep`` in the ``Label`` documentation.
 :label: The string (or a function that returns a string) to display after the
