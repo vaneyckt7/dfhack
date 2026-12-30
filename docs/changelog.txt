@@ -139,6 +139,7 @@ Template for new versions:
 - `memory-research`: added steps for getting DFHack's names and types into Ghidra, and DF's global variable and class names into IDA
 - Source links in the docs of a release now point to the files of that release instead of the latest development version
 - Removed tools: descriptions of removed scripts can now be added in the scripts repo, in ``docs/about/Removed.rst``; they are shown on the same page as the other removed tools (issue #3729)
+- `contributing`: list everything that can make the automatic checks (CI) on a pull request fail
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
