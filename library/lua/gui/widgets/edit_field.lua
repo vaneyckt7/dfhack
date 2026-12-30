@@ -24,7 +24,10 @@ TextFieldArea.ATTRS{
 
 function TextFieldArea:onInput(keys)
     if self.on_char and keys._STRING and keys._STRING ~= 0 then
-        if not self.on_char(string.char(keys._STRING), self:getText()) then
+        -- typing replaces selected text, so the character then goes to the start of the selection
+        local cursor, sel_end = self:getCursor(), self.text_area.sel_end
+        if sel_end then cursor = math.min(cursor, sel_end) end
+        if not self.on_char(string.char(keys._STRING), self:getText(), cursor) then
             return self.modal
         end
     end

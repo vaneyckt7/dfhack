@@ -81,3 +81,35 @@ function test.editfield_ignore_keys()
     expect.eq('ad', e.text, '"d" should be accepted')
 
 end
+
+function test.editfield_on_char_cursor()
+    local calls = {}
+    local e = widgets.EditField{
+        text='one two',
+        on_char=function(ch, text, cursor)
+            table.insert(calls, {ch, text, cursor})
+            return ch ~= 'x'
+        end,
+    }
+    e:setFocus(true)
+
+    e:setCursor(4)
+    e:onInput{_STRING=string.byte('s')}
+    expect.table_eq({'s', 'one two', 4}, calls[1])
+    expect.eq('ones two', e.text)
+
+    e:onInput{_STRING=string.byte('x')}
+    expect.table_eq({'x', 'ones two', 5}, calls[2])
+    expect.eq('ones two', e.text, 'rejected character should not be inserted')
+
+    -- the cursor can be at either end of the selection
+    e.text_area.text_area:setSelection(3, 6)
+    e:onInput{_STRING=string.byte('a')}
+    expect.table_eq({'a', 'ones two', 3}, calls[3])
+    expect.eq('onawo', e.text)
+
+    e.text_area.text_area:setSelection(4, 2)
+    e:onInput{_STRING=string.byte('b')}
+    expect.table_eq({'b', 'onawo', 2}, calls[4])
+    expect.eq('obo', e.text)
+end

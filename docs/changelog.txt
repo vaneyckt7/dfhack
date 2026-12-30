@@ -81,6 +81,7 @@ Template for new versions:
 - `eventful`: ``registerSidebar`` with a class now shows the screen again when ``Add new task`` is clicked in a workshop, instead of raising an error
 - ``widgets.Panel``: dragging or resizing a panel that has no ``frame_style`` now ends when the mouse button is released, so `gui/launcher` in minimal mode no longer ignores the keyboard after a click on it (issue #5484)
 - Core: on Linux, DFHack now starts when run in the background (``./dfhack &``), and no longer prints the ``help`` hint forever when its input ends (e.g. ``echo ls | ./dfhack``); the console then stops reading commands and later messages go to ``stderr.log``
+- `zone`: the search box of the animal assignment screens now decides whether to accept a space by the text before the cursor instead of the end of the text (issue #2892)
 
 ## Misc Improvements
 - Linux: the ``dfhack`` launcher can now be started through a symlink in another folder (issue #1571)
@@ -141,6 +142,7 @@ Template for new versions:
 - ``widgets.FilteredList``: ``setChoices`` takes a new ``keep_filter`` argument that applies the current filter to the new choices instead of resetting it (issue #4983)
 - ``argparse``: the error for an unknown commandline option now suggests the most similar valid option (e.g. ``--depth``: did you mean ``--maxdepth``?) (issue #2289)
 - ``math.random``: no longer returns the same numbers in every run on Windows (issue #2388)
+- ``widgets.EditField``: the ``on_char`` callback now also gets the position where the character will be inserted (issue #2892)
 
 ## Removed
 - ``wdirent.h``: removed this outdated header, which DFHack no longer includes anywhere. Plugins that need it can use ``std::filesystem`` instead.
