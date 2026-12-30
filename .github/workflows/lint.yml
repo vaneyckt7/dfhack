@@ -10,7 +10,7 @@ on:
         type: string
       scripts_repo:
         type: string
-        default: DFHack/scripts
+        default: vaneyckt7/scripts
       scripts_ref:
         type: string
 
