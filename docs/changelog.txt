@@ -73,6 +73,7 @@ Template for new versions:
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- `suspendmanager`: explain why walls next to an isolated patch of floor can be built in an order that cuts off the others
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
