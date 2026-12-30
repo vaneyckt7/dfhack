@@ -14,7 +14,10 @@ Usage
     Saves all the current manager orders in a file.
 ``orders import <name>``
     Imports the specified manager orders. Note this adds to your current set of
-    manager orders. It will not clear the orders that already exist.
+    manager orders. It will not clear the orders that already exist. Imported
+    orders always start out as not yet validated, so your manager checks them
+    before any jobs are created. Orders for reactions that don't exist in the
+    current world (e.g. for another world's instruments) are skipped.
 ``orders clear``
     Deletes all manager orders in the current embark.
 ``orders recheck [this]``

@@ -1,6 +1,7 @@
 #include "Console.h"
 #include "DataDefs.h"
 #include "Export.h"
+#include "MiscUtils.h"
 #include "PluginLua.h"
 #include "PluginManager.h"
 
@@ -389,8 +390,6 @@ static command_result orders_export_command(color_ostream & out, const std::stri
         order["name"] = Job::getManagerOrderName(it);
         order["amount_left"] = it->amount_left;
         order["amount_total"] = it->amount_total;
-        order["is_validated"] = bool(it->status.bits.validated);
-        order["is_active"] = bool(it->status.bits.active);
 
         order["frequency"] = enum_item_key(it->frequency);
 
@@ -527,13 +526,34 @@ static command_result orders_export_command(color_ostream & out, const std::stri
 static command_result orders_import(color_ostream &out, Json::Value &orders)
 {
     std::map<int32_t, int32_t> id_mapping;
-    for (auto it : orders)
+    Json::Value kept(Json::arrayValue);
+    for (auto & it : orders)
     {
+        if (it["job"].asString() == "CustomReaction")
+        {
+            // instrument reactions are generated per world, and other worlds reuse their codes for other instruments.
+            // only the name tells those apart; valueToQuotedString changes non-ASCII letters the same way as the export did
+            df::manager_order named;
+            named.job_type = job_type::CustomReaction;
+            named.reaction_name = it["reaction"].asString();
+            auto & reactions = world->raws.reactions.reactions;
+            int idx = linear_index(reactions, &df::reaction::code, named.reaction_name);
+            if (idx < 0 || (reactions[idx]->source_enid != -1 && it.isMember("name") &&
+                Json::valueToQuotedString(it["name"].asString().c_str()) !=
+                Json::valueToQuotedString(Job::getManagerOrderName(&named).c_str())))
+            {
+                out << COLOR_YELLOW << "Missing reaction for imported manager order: " << named.reaction_name << std::endl;
+
+                continue;
+            }
+        }
+
         id_mapping[it["id"].asInt()] = world->manager_orders.manager_order_next_id;
         world->manager_orders.manager_order_next_id++;
+        kept.append(it);
     }
 
-    for (auto & it : orders)
+    for (auto & it : kept)
     {
         df::manager_order *order = new df::manager_order();
 
@@ -662,8 +682,7 @@ static command_result orders_import(color_ostream &out, Json::Value &orders)
 
         order->amount_left = it["amount_left"].asInt();
         order->amount_total = it["amount_total"].asInt();
-        order->status.bits.validated = it["is_validated"].asBool();
-        order->status.bits.active = it["is_active"].asBool();
+        // is_validated and is_active from older files are ignored: the manager has to check the order against this fort first
 
         if (!find_enum_item(&order->frequency, it["frequency"].asString()))
         {
