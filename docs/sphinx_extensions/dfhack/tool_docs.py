@@ -110,6 +110,32 @@ def check_missing_keybinds():
         logger.warning('Undocumented keybindings for command: %s', missing_command)
 
 
+_ALIASES = {}
+
+def scan_aliases(path):
+    """Get the aliases added in the given init file, and return a dict of
+    {tool: [(alias, full_command), ...]}.
+    """
+    aliases = defaultdict(list)
+    with open(path) as f:
+        for line in f:
+            if line.startswith('alias add '):
+                _, _, alias, command = line.strip().split(maxsplit=3)
+                aliases[command.split()[0]].append((alias, command))
+    return aliases
+
+
+def render_dfhack_aliases(command, builder: sphinx.builders.Builder) -> List[nodes.paragraph]:
+    out = []
+    for alias, full_command in _ALIASES.get(command, []):
+        n = make_labeled_paragraph('Alias', alias, label_class=get_label_class(builder), content_class=nodes.literal)
+        if full_command != command:
+            n += nodes.inline(' -> ', ' -> ')
+            n += nodes.literal(full_command, full_command, classes=['guilabel'])
+        out.append(n)
+    return out
+
+
 _anchor_pattern = re.compile(r'^\d+')
 
 def to_anchor(name: str) -> str:
@@ -221,6 +247,7 @@ class DFHackCommandDirective(DFHackToolDirectiveBase):
             self.make_labeled_paragraph('Command', command, content_class=nodes.literal),
             make_summary(self.env.app.builder, self.options.get('summary', '')),
             *render_dfhack_keybind(command, builder=self.env.app.builder),
+            *render_dfhack_aliases(command, builder=self.env.app.builder),
         ]
 
 
@@ -331,6 +358,7 @@ def register(app):
     app.add_directive('dfhack-command', DFHackCommandDirective)
     update_index_titles(app)
     _KEYBINDS.update(scan_all_keybinds(os.path.join(dfhack.util.DFHACK_ROOT, 'data', 'init')))
+    _ALIASES.update(scan_aliases(os.path.join(dfhack.util.DFHACK_ROOT, 'data', 'init', 'dfhack.tools.init')))
 
 def setup(app):
     app.connect('builder-inited', register)
