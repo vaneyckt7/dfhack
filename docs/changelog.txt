@@ -79,6 +79,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``math.random``: no longer returns the same numbers in every run on Windows (issue #2388)
 
 ## Removed
 
