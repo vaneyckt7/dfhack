@@ -55,6 +55,10 @@ def doc_dir(dirname, files, prefix):
         yield prefix + f[:-4], sdir + '/' + f
 
 
+# descriptions of removed scripts, shown at the end of docs/about/Removed.rst
+REMOVED_SCRIPTS_PATH = 'scripts/docs/about/Removed.rst'
+
+
 def doc_all_dirs():
     """Collect the commands and paths to include in our docs."""
     tools = []
@@ -63,6 +67,8 @@ def doc_all_dirs():
     for root, _, files in os.walk('docs/plugins'):
         tools.extend(doc_dir(root, files, os.path.relpath(root, 'docs/plugins')))
     for root, _, files in os.walk('scripts/docs'):
+        if os.path.relpath(root, 'scripts/docs') == 'about':
+            continue
         tools.extend(doc_dir(root, files, os.path.relpath(root, 'scripts/docs')))
     return tuple(tools)
 
@@ -118,6 +124,20 @@ def remove_stale_tool_docs(generated):
 
 
 write_tool_docs()
+
+
+def include_removed_scripts(app, docname, source):
+    if docname != 'docs/about/Removed':
+        return
+    # also when the file is missing, so the page is rebuilt once the file is added
+    app.env.note_dependency(REMOVED_SCRIPTS_PATH)
+    # a plain include in Removed.rst would fail with a scripts checkout that doesn't have the file
+    if os.path.exists(os.path.join(app.srcdir, REMOVED_SCRIPTS_PATH)):
+        source[0] += '\n\n.. include:: /' + REMOVED_SCRIPTS_PATH + '\n'
+
+
+def setup(app):
+    app.connect('source-read', include_removed_scripts)
 
 
 # -- General configuration ------------------------------------------------

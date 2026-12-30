@@ -73,6 +73,7 @@ Template for new versions:
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- Removed tools: descriptions of removed scripts can now be added in the scripts repo, in ``docs/about/Removed.rst``; they are shown on the same page as the other removed tools (issue #3729)
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
