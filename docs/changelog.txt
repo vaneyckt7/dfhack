@@ -71,6 +71,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - Core: ``--disable-dfhack`` on the DF command line no longer crashes DF on startup, and now also works when DFHack itself would crash (issue #3802)
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
+- `autolabor`: the hauler percentage set with ``autolabor haulpct`` is now saved with the fort, values outside 0-100 are rejected, and the command is documented (issue #1165)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - ``dfhack.designations.markPlant``, `autochop`, `getplants`: designated plants now get the default priority (4) instead of none (issue #1905)
 - ``dfhack.constructions.designateRemove``: the designation now gets the default priority (4), unless the tile already has a designation with a priority. A tile where a removal job is already waiting is left as it is, instead of getting a second job

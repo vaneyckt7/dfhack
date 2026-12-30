@@ -16,6 +16,7 @@
 #include <sstream>
 
 #include "Debug.h"
+#include "MiscUtils.h"
 #include "PluginManager.h"
 
 #include "modules/Units.h"
@@ -848,8 +849,15 @@ bool LegacyEngine::command(color_ostream &out, std::vector <std::string> & param
 
     if (parameters.size() == 2 && parameters[0] == "haulpct")
     {
-        int pct = atoi (parameters[1].c_str());
+        int pct = string_to_int(parameters[1], -1);
+        if (pct < 0 || pct > 100)
+        {
+            out.printerr("Syntax: autolabor haulpct <0-100>\n");
+            return true;
+        }
         hauler_pct = pct;
+        World::GetPersistentSiteData("autolabor/haulpct", true).ival(0) = pct;
+        out << "Hauler percentage: " << pct << "%" << std::endl;
         return true;
     }
     else if (parameters.size() >= 2 && parameters.size() <= 4)
