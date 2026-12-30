@@ -604,7 +604,7 @@ Input & Output
 * ``dfhack.addCommandToHistory(history_id, history_filename, command)``
 
   Adds a command to the specified history and saves the updated history to the
-  specified file.
+  specified file. Lines whose command is `die` are not kept.
 
 * ``dfhack.interpreter([prompt[,history_filename[,env]]])``
 

@@ -1293,6 +1293,7 @@ static CommandHistory * ensureCommandHistory(string id,
                                              string src_file) {
     if (!commandHistories.count(id)) {
         commandHistories[id].load(src_file.c_str());
+        commandHistories[id].removeDie();
     }
     return &commandHistories[id];
 }
@@ -1311,6 +1312,7 @@ static void addCommandToHistory(string id, string src_file,
                                 string command) {
     CommandHistory *history = ensureCommandHistory(id, src_file);
     history->add(command);
+    history->removeDie();
     history->save(std::filesystem::path{ src_file });
 }
 
