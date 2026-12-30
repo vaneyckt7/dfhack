@@ -2,7 +2,7 @@ name: console clear probe
 on: push
 jobs:
   debugger:
-    strategy: {fail-fast: false, matrix: {os: [windows-2022, windows-2025], ref: [53.17-r2, develop]}}
+    strategy: {fail-fast: false, matrix: {os: [windows-2022, windows-2025], ref: [a24252ad6bcb1ff061375e32fc6a1d89fecc5d53, 8b4af3dd853c5703e0b651c230b2f40793ed1392]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

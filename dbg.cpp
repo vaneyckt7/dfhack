@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string>
+#include <string.h>
 #include <thread>
 #include <vector>
 #include "Console.h"
@@ -16,12 +17,16 @@ static std::string screen(HANDLE o){ // the text really visible in the console w
     std::string s(b.data(),n); while(!s.empty()&&(s.back()==' '||!s.back())) s.pop_back(); if(!s.empty()) all+="["+s+"]"; } return all; }
 static void key(HANDLE in, WORD vk, char ch){ INPUT_RECORD r={}; r.EventType=KEY_EVENT; r.Event.KeyEvent.bKeyDown=TRUE; r.Event.KeyEvent.wRepeatCount=1; r.Event.KeyEvent.wVirtualKeyCode=vk; r.Event.KeyEvent.uChar.AsciiChar=ch; DWORD n; WriteConsoleInputA(in,&r,1,&n); }
 
+static void hs(FILE*lg,const char*w){ fprintf(lg,"\n    %-14s",w); for(DWORD k:{STD_INPUT_HANDLE,STD_OUTPUT_HANDLE,STD_ERROR_HANDLE}){ HANDLE h=GetStdHandle(k); SetLastError(0); DWORD t=GetFileType(h),e=GetLastError(),m; const char*n=t==FILE_TYPE_PIPE?"pipe":t==FILE_TYPE_DISK?"file":t==FILE_TYPE_CHAR?(GetConsoleMode(h,&m)?"console":"nul/char"):e==ERROR_INVALID_HANDLE?"CLOSED":"none"; fprintf(lg," %p=%s",h,n);} fflush(lg);}
 static int child(const char *name){
   std::string f=std::string("r_")+name+".log"; FILE *lg=fopen(f.c_str(),"w");
   fprintf(lg,"%-22s debugger=%d ",name,IsDebuggerPresent()); fflush(lg);
-  freopen("c_stdout.log","w",stdout); freopen("c_stderr.log","w",stderr); // as Core does
+  hs(lg,"at start"); if(!strstr(name,"nofreopen"))
+  { freopen("c_stdout.log","w",stdout); freopen("c_stderr.log","w",stderr); } // as Core does
+  hs(lg,"after freopen");
   Console con; bool ok=con.init(false);
   HANDLE o=CreateFileA("CONOUT$",GENERIC_READ|GENERIC_WRITE,3,NULL,OPEN_EXISTING,0,NULL), in=CreateFileA("CONIN$",GENERIC_READ|GENERIC_WRITE,3,NULL,OPEN_EXISTING,0,NULL);
+  hs(lg,"after init"); fprintf(lg,"\n    ");
   con.print("startup message\n");
   CommandHistory h; std::string out; int rc=-9; bool done=false;
   std::thread([&]{ rc=con.lineedit("[DFHack]# ",out,h); done=true; }).detach();
@@ -53,4 +58,5 @@ int WINAPI WinMain(HINSTANCE,HINSTANCE,LPSTR,int){
   FILE *lg=fopen("dbg.log","w");
   const char *n[]={"nohandles","pipes","nul","outpipe"};
   for(int d=0;d<2;d++) for(int k=0;k<4;k++) run(lg,(std::string(d?"debug-":"plain-")+n[k]).c_str(),k,d);
+  run(lg,"plain-outpipe-nofreopen",3,false); run(lg,"plain-pipes-nofreopen",1,false);
   fclose(lg); return 0; }
