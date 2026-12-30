@@ -2,6 +2,7 @@ local _ENV = mkmodule('plugins.stockflow')
 
 local gui = require "gui"
 local overlay = require('plugins.overlay')
+local utils = require('utils')
 local widgets = require('gui.widgets')
 
 reaction_list = reaction_list or {}
@@ -17,6 +18,7 @@ local function serialize_orders(orders)
             name = spec.name,
             order_number = spec.order_number,
             trigger_number = spec.trigger_number,
+            workshop_id = spec.workshop_id,
         }
     end
     return stored
@@ -68,13 +70,23 @@ function trigger_name(spec)
     return trigger and trigger.name or "Never"
 end
 
+-- Returns nil if no workshop was chosen or if it no longer exists.
+local function chosen_workshop(spec)
+    return spec.workshop_id and df.building.find(spec.workshop_id)
+end
+
+function workshop_name(spec)
+    local workshop = chosen_workshop(spec)
+    return workshop and dfhack.buildings.getName(workshop) or "Any"
+end
+
 function list_orders()
     local listed = false
     for _, spec in pairs(saved_orders) do
         local num = spec.stockpile.stockpile_number
         local name = spec.name
         local trigger = trigger_name(spec)
-        print("Stockpile #"..num, name, trigger)
+        print("Stockpile #"..num, name, trigger, "Workshop: "..dfhack.df2console(workshop_name(spec)))
         listed = true
     end
 
@@ -87,22 +99,21 @@ end
 -- Gather the stockpile jobs for later creation.
 -- Called at the start of each periodic update.
 function start_bookkeeping()
-    local result = {}
-    for reaction_id, quantity in pairs(check_stockpiles()) do
-        local amount = order_quantity(reaction_list[reaction_id].order, quantity)
-        if amount > 0 then
-            result[reaction_id] = amount
-        end
+    jobs_to_create = check_stockpiles()
+    for reaction_id, workshops in pairs(jobs_to_create) do
+        subtract_queued_orders(reaction_list[reaction_id].order, workshops)
     end
-
-    jobs_to_create = result
 end
 
 -- Insert the gathered jobs.
 -- Called at the end of each periodic update.
 function finish_bookkeeping()
-    for reaction, amount in pairs(jobs_to_create) do
-        create_orders(reaction_list[reaction].order, amount)
+    for reaction_id, workshops in pairs(jobs_to_create) do
+        for workshop_id, amount in pairs(workshops) do
+            if amount > 0 then
+                create_orders(reaction_list[reaction_id].order, amount, workshop_id)
+            end
+        end
     end
 
     jobs_to_create = {}
@@ -126,6 +137,22 @@ function toggle_trigger(sp)
     end
 end
 
+-- Cycle between any workshop and each workshop that is linked to the stockpile.
+function toggle_workshop(sp)
+    local saved = saved_orders[sp.id]
+    if not saved then return end
+
+    local ids = {}
+    for _, links in ipairs{sp.links.give_to_workshop, sp.links.take_from_workshop} do
+        for _, workshop in ipairs(links) do
+            utils.insert_sorted(ids, workshop.id)
+        end
+    end
+
+    saved.workshop_id = ids[(utils.linear_index(ids, saved.workshop_id) or 0) + 1]
+    persist_orders()
+end
+
 function collect_orders()
     local result = {}
     local dirty = false
@@ -138,14 +165,10 @@ function collect_orders()
         end
         if stockpile then
             local order_number = spec.order_number
-            local trigger_number = spec.trigger_number or 1
+            spec.stockpile = stockpile
+            spec.trigger_number = spec.trigger_number or 1
             if reaction_list[order_number] and spec.name == reaction_list[order_number].name then
-                result[spid] = {
-                    stockpile = stockpile,
-                    name = spec.name,
-                    order_number = order_number,
-                    trigger_number = trigger_number,
-                }
+                result[spid] = spec
             else
                 -- Search reaction_list for the name.
                 -- This can happen when loading an old save in a new version.
@@ -154,12 +177,8 @@ function collect_orders()
                 for number, reaction in ipairs(reaction_list) do
                     if reaction.name == spec.name then
                         print("Adjusting stockflow entry for stockpile #"..stockpile.stockpile_number..": "..spec.name.." ("..tostring(order_number).." => "..number..")")
-                        result[spid] = {
-                            stockpile = stockpile,
-                            name = spec.name,
-                            order_number = number,
-                            trigger_number = trigger_number,
-                        }
+                        spec.order_number = number
+                        result[spid] = spec
 
                         dirty = true
                         found = true
@@ -1024,6 +1043,7 @@ function store_order(stockpile, order_number)
     if saved then
         saved.name = name
         saved.order_number = order_number
+        saved.workshop_id = nil -- the workshop may not be able to do the new job
     else
         saved_orders[stockpile.id] = {
             stockpile = stockpile,
@@ -1066,24 +1086,21 @@ function orders_match(a, b)
     return true
 end
 
--- Reduce the quantity by the number of matching orders in the queue.
-function order_quantity(order, quantity)
-    local amount = quantity
+-- Reduce the quantities wanted per workshop (-1: any workshop) by the number of matching orders in the queue.
+function subtract_queued_orders(order, workshops)
     for _, managed in ipairs(df.global.world.manager_orders.all) do
         if orders_match(order, managed) then
-            amount = amount - managed.amount_left
-            if amount < 0 then
-                return 0
-            end
+            -- An order for a workshop that no stockpile chose counts as one for any workshop.
+            local workshop_id = workshops[managed.workshop_id] and managed.workshop_id or -1
+            workshops[workshop_id] = (workshops[workshop_id] or 0) - managed.amount_left
         end
     end
-
-    return amount
 end
 
 -- Place a new copy of the order onto the manager's queue.
-function create_orders(order, amount)
+function create_orders(order, amount, workshop_id)
     local new_order = order:new()
+    new_order.workshop_id = workshop_id
     new_order.frequency = df.workquota_frequency_type.OneTime
     amount = math.floor(amount)
     new_order.amount_left = amount
@@ -1120,6 +1137,7 @@ function countContents(container, settings)
     return total
 end
 
+-- Returns the wanted quantities by reaction and workshop id (-1: any workshop).
 function check_stockpiles(verbose)
     local result = {}
     for _, spec in pairs(saved_orders) do
@@ -1128,7 +1146,10 @@ function check_stockpiles(verbose)
             local reaction = spec.order_number
             local filled, empty = check_pile(spec.stockpile, verbose)
             local amount = math.floor((trigger.filled and filled or empty) / trigger.divisor)
-            result[reaction] = (result[reaction] or 0) + amount
+            local workshop = chosen_workshop(spec)
+            local workshop_id = workshop and workshop.id or -1
+            local workshops = ensure_key(result, reaction)
+            workshops[workshop_id] = (workshops[workshop_id] or 0) + amount
         end
     end
 
@@ -1236,7 +1257,7 @@ StockflowOverlay.ATTRS{
     version=1,
     viewscreens='dwarfmode/Stockpile/Some/Default',
     visible=isEnabled,
-    frame={w=55, h=4},
+    frame={w=55, h=5},
 }
 
 function StockflowOverlay:init()
@@ -1273,6 +1294,19 @@ function StockflowOverlay:init()
                     on_activate=function()
                         local sp = selected_stockpile()
                         if sp then toggle_trigger(sp) end
+                    end,
+                },
+                widgets.HotkeyLabel{
+                    frame={t=2, l=0, r=0},
+                    key='CUSTOM_CTRL_W',
+                    label=function()
+                        local sp = selected_stockpile()
+                        local order = sp and saved_orders[sp.id]
+                        return 'Workshop: '..(order and workshop_name(order) or 'Any')
+                    end,
+                    on_activate=function()
+                        local sp = selected_stockpile()
+                        if sp then toggle_workshop(sp) end
                     end,
                 },
             },
