@@ -285,7 +285,8 @@ static int32_t nextInvasion;
 static unordered_map<int32_t, vector<InventoryItem>> equipmentLog;
 
 //report
-static int32_t lastReport;
+// id and repeat_count of the reports that were already handled, in the order of world->status.reports
+static vector<pair<int32_t,int32_t>> lastRepeatCounts;
 
 //unit attack
 static int32_t lastReportUnitAttack;
@@ -338,7 +339,7 @@ void DFHack::EventManager::onStateChange(color_ostream& out, state_change_event 
         activeUnits.clear();
 
         Buildings::clearBuildings(out);
-        lastReport = -1;
+        lastRepeatCounts.clear();
         lastReportUnitAttack = -1;
         gameLoaded = false;
 
@@ -404,10 +405,9 @@ void DFHack::EventManager::onStateChange(color_ostream& out, state_change_event 
                     lastSyndromeTime = startTime;
             }
         }
-        lastReport = -1;
-        if ( !df::global::world->status.reports.empty() ) {
-            lastReport = df::global::world->status.reports[df::global::world->status.reports.size()-1]->id;
-        }
+        lastRepeatCounts.clear();
+        for (auto report : df::global::world->status.reports)
+            lastRepeatCounts.emplace_back(report->id, report->repeat_count);
         lastReportUnitAttack = -1;
         lastReportInteraction = -1;
         reportToRelevantUnitsTime = -1;
@@ -1153,23 +1153,42 @@ static void updateReportToRelevantUnits() {
 static void manageReportEvent(color_ostream& out) {
     if (!df::global::world)
         return;
-    multimap<Plugin*,EventHandler> copy(handlers[EventType::REPORT].begin(), handlers[EventType::REPORT].end());
-    std::vector<df::report*>& reports = df::global::world->status.reports;
-    size_t idx = df::report::binsearch_index(reports, lastReport, false);
-    // returns the index to the key equal to or greater than the key provided
-    while (idx < reports.size() && reports[idx]->id <= lastReport) {
-        idx++;
+    auto &reports = df::global::world->status.reports;
+    vector<int32_t> happened;
+    int32_t highestId = -1;
+    auto last = lastRepeatCounts.begin();
+    // DF can repeat any report it still has, not only the newest one, so compare them all
+    for (auto report : reports) {
+        // a new report has happened once more than it was repeated
+        int32_t times = report->repeat_count + 1;
+        // the reports stay in the same order but may not be sorted by id, so search from the last match on
+        auto same = std::find_if(last, lastRepeatCounts.end(), [&](auto &seen) { return seen.first == report->id; });
+        if (same != lastRepeatCounts.end()) {
+            times = report->repeat_count - same->second;
+            same->second = report->repeat_count;
+            last = same + 1;
+        }
+        if (times > 0)
+            happened.insert(happened.end(), times, report->id);
+        highestId = std::max(highestId, report->id);
     }
-    // returns the index to the key equal to or greater than the key provided
+    if (happened.empty())
+        return;
 
-    for ( ; idx < reports.size(); idx++ ) {
-        df::report* report = reports[idx];
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::REPORT].begin(), handlers[EventType::REPORT].end());
+    // handlers can add reports, so call them only after the loop over the reports
+    for (int32_t reportId : happened) {
         for (auto &[_,handle] : copy) {
             DEBUG(log,out).print("calling handler for report event\n");
-            run_handler(out, EventType::REPORT, handle, (void*)intptr_t(report->id));
+            run_handler(out, EventType::REPORT, handle, (void*)intptr_t(reportId));
         }
-        lastReport = report->id;
     }
+
+    // a handler that repeats its own announcement must not trigger itself forever, so skip the repeats that handlers made.
+    // a report that a handler added has a higher id and must still trigger the event once, at the next check
+    lastRepeatCounts.clear();
+    for (auto report : reports)
+        lastRepeatCounts.emplace_back(report->id, report->repeat_count - (report->id > highestId));
 }
 
 static df::unit_wound* getWound(df::unit* attacker, df::unit* defender) {
