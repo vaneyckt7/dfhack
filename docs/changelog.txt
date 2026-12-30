@@ -74,6 +74,10 @@ Template for new versions:
 
 ## Misc Improvements
 - Linux: the ``dfhack`` launcher can now be started through a symlink in another folder (issue #1571)
+- `keybinding`: ``keybinding clear`` no longer crashes DF when given an unknown key
+
+## Misc Improvements
+- `keybinding`: new ``clear-command`` subcommand removes all bindings of a command line, whichever keys they are on (issue #2322)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
