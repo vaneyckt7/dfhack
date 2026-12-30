@@ -3149,6 +3149,14 @@ Functions:
   Requests repaint of the screen by setting a flag. Unlike other
   functions in this section, this may be used at any time.
 
+* ``dfhack.screen.zoom(command)``
+
+  Asks DF to change the size of the interface tiles, and so the size of the
+  screen in tiles. ``command`` is a ``df.zoom_commands`` value, such as
+  ``df.zoom_commands.zoom_in``. DF runs it shortly after the call returns. This
+  does not zoom the fort map. ``zoom_fullscreen`` switches to the mode in
+  ``df.global.enabler.fullscreen_state``, so change that field first.
+
 * ``dfhack.screen.getKeyDisplay(key)``
 
   Returns the string that should be used to represent the given

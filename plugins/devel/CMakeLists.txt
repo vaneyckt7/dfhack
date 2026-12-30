@@ -20,7 +20,7 @@ dfhack_plugin(onceExample onceExample.cpp)
 dfhack_plugin(stockcheck stockcheck.cpp)
 dfhack_plugin(stripcaged stripcaged.cpp)
 dfhack_plugin(tilesieve tilesieve.cpp)
-# dfhack_plugin(zoom zoom.cpp)
+dfhack_plugin(zoom zoom.cpp)
 
 if(UNIX)
     dfhack_plugin(ref-index ref-index.cpp LINK_LIBRARIES lua)
