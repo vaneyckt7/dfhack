@@ -96,6 +96,10 @@ Template for new versions:
 - `buildingplan`: the "make top priority" button on planned buildings is now called "prioritize materials", since `prioritize` has a "Make top priority" toggle that does something else
 - Shift clicking on an option that has a hotkey for cycling backwards now cycles backwards (issue #3004)
 - `probe`: now shows the ``heavy_aquifer`` flag, which tells heavy aquifer tiles from light ones (issue #3744)
+- `dig`: ``digvx`` and ``diglx`` no longer ignore their options other than the priority (e.g. ``diglx undo`` designated the layer instead of clearing it)
+
+## Misc Improvements
+- `dig`: ``digv``, ``digvx``, ``digl``, and ``diglx`` accept ``nosmooth`` to leave smoothed or engraved walls and floors, and fortifications, alone (issue #625)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

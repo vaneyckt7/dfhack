@@ -35,15 +35,19 @@ This plugin provides commands to make complicated dig patterns easy.
 Usage
 -----
 
-``digv [x] [-p<number>]``
-    Designate all of the selected vein for digging.
-``digvx [-p<number>]``
+``digv [x] [nosmooth] [-p<number>]``
+    Designate all of the selected vein for digging. If ``nosmooth`` is
+    specified, smoothed or engraved walls and floors, and fortifications, are
+    not designated, and the designation does not spread through them. With
+    ``nosmooth``, the cursor must be on a rough wall.
+``digvx [nosmooth] [-p<number>]``
     Dig a vein across z-levels, digging stairs as needed. This is an alias for
     ``digv x``.
-``digl [x] [undo] [-p<number>]``
+``digl [x] [undo] [nosmooth] [-p<number>]``
     Dig all of the selected layer stone. If ``undo`` is specified, removes the
     designation instead (for if you accidentally set 50 levels at once).
-``diglx [-p<number>]``
+    ``nosmooth`` works the same as for ``digv``.
+``diglx [undo] [nosmooth] [-p<number>]``
     Dig layer stone across z-levels, digging stairs as needed. This is an alias
     for ``digl x``.
 ``digcircle [<diameter>] [<solidity>] [<action>] [<designation>] [-p<number>]``
