@@ -22,15 +22,57 @@ Ghidra
 Ghidra is a cross-platform reverse-engineering framework (written in Java)
 available at https://ghidra-sre.org. It supports analyzing both 32-bit and
 64-bit executables for all supported DF platforms. There are some custom DFHack
-Ghidra scripts available in the `df_misc`_ repo (look for ``.java`` files).
+Ghidra scripts available in the `df_misc`_ repo (in the ``ghidra`` folder).
+
+To import the names and types that DFHack knows into Ghidra:
+
+1. Get the DFHack source code (see `compile-how-to-get-the-code`), at a version
+   that supports your DF version, and install the Perl modules listed in
+   `build-dependencies`.
+2. In the ``library/xml`` folder, run ``perl ./codegen.pl``. This writes
+   ``codegen/codegen.out.xml``. Perl needs the ``./`` to find the other files of
+   the script.
+3. Copy ``ghidra/import_df_structures.java`` from `df_misc`_ to the
+   ``ghidra_scripts`` folder in your home folder.
+4. Import ``Dwarf Fortress.exe`` into a new Ghidra project and open it. (In the
+   Linux executable, ``dwarfort``, the script adds the types and labels the
+   globals with DF's own names, but it does not name the virtual methods or set
+   the types of the globals yet.) Answer "No" when Ghidra asks to analyze it: the
+   script needs an executable that has not been analyzed yet.
+5. Open :menuselection:`Window --> Script Manager` and run
+   ``import_df_structures.java`` from the ``DFHack`` category. Select
+   ``codegen.out.xml`` from step 2 and then ``library/xml/symbols.xml`` when it
+   asks for them. The comment at the top of the script explains how to skip these
+   questions.
+6. When the script is done, run :menuselection:`Analysis --> Auto Analyze`. This
+   can take half an hour or more.
 
 
 IDA Freeware 7.0
 ----------------
 
-Available from `Hex-Rays <https://www.hex-rays.com/products/ida/support/download_freeware/>`_.
 Supports analyzing both 32-bit and 64-bit executables for all supported DF platforms.
+Hex-Rays now offers a newer version, `IDA Free <https://hex-rays.com/ida-free>`_.
+The steps below were written for 7.0 and may need changes in newer versions.
 Some ``.idc`` scripts for IDA are available in the `df_misc`_ repo.
+
+To get the names of DF's global variables and classes, on 64-bit Windows:
+
+1. Install Ruby, then run ``gem install metasm``.
+2. In your copy of `df_misc`_, run
+   ``ruby dump_df_globals.rb --idc "path/to/Dwarf Fortress.exe" > globals.txt``.
+   This writes ``MakeName`` statements, mostly with DFHack's names, and skips
+   globals that DFHack does not use. Add ``--raw`` to get all of them, with DF's
+   own names.
+3. Open ``Dwarf Fortress.exe`` in IDA and wait for the analysis to finish.
+4. Select :menuselection:`File --> Script file...` and open ``ms_rtti64.idc``
+   from `df_misc`_. This names the classes and their vtables. Wait for it to
+   finish.
+5. Select :menuselection:`File --> Script command...`, paste the contents of
+   ``globals.txt`` and run it.
+
+``codegen_c_hdr.pl`` in `df_misc`_, which makes a C header with DF's types for
+IDA, does not work with current df-structures.
 
 .. _df_misc: https://github.com/DFHack/df_misc
 
