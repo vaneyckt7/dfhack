@@ -307,11 +307,23 @@ namespace DFHack
                 auto spec = KeySpec::parse(part, &parse_error);
                 if (!spec.has_value()) {
                     con.printerr("{}\n", parse_error);
+                    break;
                 }
                 if (!hotkey_mgr->removeKeybind(spec.value())) {
                     con.printerr("No matching keybinds to remove\n");
                     break;
                 }
+            }
+        }
+        else if (parts.size() >= 2 && parts[0] == "clear-command") {
+            for (const auto& cmdline : parts | std::views::drop(1)) {
+                bool removed = false;
+                for (const auto& bind : hotkey_mgr->listAllKeybinds()) {
+                    if (bind.cmdline == cmdline)
+                        removed |= hotkey_mgr->removeKeybind(bind.spec, true, cmdline);
+                }
+                if (!removed)
+                    con.printerr("No keybinds to remove for command: '{}'\n", cmdline);
             }
         }
         else if (parts.size() == 2 && parts[0] == "list") {
@@ -331,6 +343,7 @@ namespace DFHack
             con << "Usage:\n"
                 << "  keybinding list <key>\n"
                 << "  keybinding clear <key>[@context]...\n"
+                << "  keybinding clear-command \"cmdline\" \"cmdline\"...\n"
                 << "  keybinding set <key>[@context] \"cmdline\" \"cmdline\"...\n"
                 << "  keybinding add <key>[@context] \"cmdline\" \"cmdline\"...\n"
                 << "Later adds, and earlier items within one command have priority.\n"
