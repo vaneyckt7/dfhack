@@ -16,11 +16,21 @@ Usage
 
 ::
 
-    script <filename>
+    script [<options>] <filename>
 
-Example
--------
+Examples
+--------
 
 ``script startup.txt``
     Executes the commands in ``startup.txt``, which exists in your DF game
     directory.
+``script -d dfhack-config/batch myfile.txt``
+    Executes the commands in ``dfhack-config/batch/myfile.txt``.
+
+Options
+-------
+
+``-d``, ``--dir <directory>``
+    Look for ``<filename>`` in this directory. A relative directory starts from
+    your DF game directory, just like a relative filename does without this
+    option.

@@ -72,3 +72,26 @@ function test.script_file_bom()
             end
         end)
 end
+
+function test.script_dir_option()
+    local dir, name = dfhack.getConfigPath(), 'tmp-script-dir-test.txt'
+    local path = dir .. '/' .. name
+    dfhack.with_finalize(
+        function()
+            os.remove(path)
+            package.loaded.tmp_script_dir_test = nil
+        end,
+        function()
+            local f = assert(io.open(path, 'wb'))
+            f:write('lua package.loaded.tmp_script_dir_test=1\n')
+            f:close()
+            for _, option in ipairs{'-d', '--dir'} do
+                package.loaded.tmp_script_dir_test = nil
+                local _, status = dfhack.run_command_silent('script', option, dir, name)
+                expect.eq(CR_OK, status, option)
+                expect.eq(1, package.loaded.tmp_script_dir_test, option)
+            end
+            local _, status = dfhack.run_command_silent('script', '-d', dir)
+            expect.eq(CR_WRONG_USAGE, status, 'missing filename')
+        end)
+end
