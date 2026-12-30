@@ -7602,8 +7602,9 @@ can also report things that happened earlier.
 
 6. ``onItemCreated(item_id)``
 
-  Gets called when item is created (except due to traders, migrants,
-  invaders, and spider webs).
+  Gets called for every new item, including the items that traders, migrants,
+  and invaders bring, and spider webs. To skip those, check the item's
+  ``foreign``, ``trader``, ``owned``, and ``spider_web`` flags.
 
 7. ``onSyndrome(unit_id,syndrome_index)``
 
