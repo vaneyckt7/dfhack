@@ -22,6 +22,9 @@ items and owned food that is left behind on the floor. Specify the ``dryrun``
 parameter to just print out what would be done, but don't actually confiscate
 anything.
 
+Items on the floor that are in use by a job, such as a meal that a dwarf is about
+to pick up and eat, are left alone unless they are rotten.
+
 You can confiscate additional types of items by adding them to the commandline:
 
 ``scattered``
