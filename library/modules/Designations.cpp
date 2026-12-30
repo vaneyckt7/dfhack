@@ -13,6 +13,9 @@
 #include "df/tile_dig_designation.h"
 #include "df/world.h"
 
+#include <algorithm>
+#include <vector>
+
 using namespace DFHack;
 using namespace df::enums;
 
@@ -54,26 +57,43 @@ df::coord Designations::getPlantDesignationTile(const df::plant *plant)
     return df::coord(plant->pos.x - cx + x, plant->pos.y - cy + y, plant->pos.z);
 }
 
+// A player can mark any trunk tile of a thick tree, not only the one from getPlantDesignationTile
+static std::vector<df::coord> getMarkableTiles(const df::plant *plant)
+{
+    if (!plant->tree_info)
+        return {plant->pos};
+
+    std::vector<df::coord> tiles;
+    int dimx = plant->tree_info->dim_x;
+    int dimy = plant->tree_info->dim_y;
+    for (int y = 0; y < dimy; ++y)
+        for (int x = 0; x < dimx; ++x)
+            if (plant->tree_info->body[0][(y * dimx) + x].bits.trunk)
+                tiles.emplace_back(plant->pos.x - dimx / 2 + x, plant->pos.y - dimy / 2 + y, plant->pos.z);
+    return tiles;
+}
+
+static bool isPlantJob(const df::job *job, const std::vector<df::coord> &tiles)
+{
+    return job && (job->job_type == job_type::FellTree || job->job_type == job_type::GatherPlants) &&
+        std::find(tiles.begin(), tiles.end(), job->pos) != tiles.end();
+}
+
 bool Designations::isPlantMarked(const df::plant *plant)
 {
     CHECK_NULL_POINTER(plant);
 
-    df::coord des_pos = getPlantDesignationTile(plant);
-    df::map_block *block = Maps::getTileBlock(des_pos);
-    if (!block)
-        return false;
-
-    if (block->designation[des_pos.x % 16][des_pos.y % 16].bits.dig == tile_dig_designation::Default)
-        return true;
+    auto tiles = getMarkableTiles(plant);
+    for (auto &pos : tiles)
+    {
+        auto *des = Maps::getTileDesignation(pos);
+        if (des && des->bits.dig == tile_dig_designation::Default)
+            return true;
+    }
 
     for (auto *link = world->jobs.list.next; link; link = link->next)
     {
-        df::job *job = link->item;
-        if (!job)
-            continue;
-        if (job->job_type != job_type::FellTree && job->job_type != job_type::GatherPlants)
-            continue;
-        if (job->pos == des_pos)
+        if (isPlantJob(link->item, tiles))
             return true;
     }
     return false;
@@ -123,24 +143,22 @@ bool Designations::unmarkPlant(const df::plant *plant)
 
     if (canUnmarkPlant(plant))
     {
-        df::coord des_pos = getPlantDesignationTile(plant);
-        df::map_block *block = Maps::getTileBlock(des_pos);
-        block->designation[des_pos.x % 16][des_pos.y % 16].bits.dig = tile_dig_designation::No;
-        block->flags.bits.designated = true;
+        auto tiles = getMarkableTiles(plant);
+        for (auto &pos : tiles)
+        {
+            if (df::map_block *block = Maps::getTileBlock(pos))
+            {
+                block->designation[pos.x % 16][pos.y % 16].bits.dig = tile_dig_designation::No;
+                block->flags.bits.designated = true;
+            }
+        }
 
         auto *link = world->jobs.list.next;
         while (link)
         {
             auto *next = link->next;
-            df::job *job = link->item;
-
-            if (job &&
-                (job->job_type == job_type::FellTree || job->job_type == job_type::GatherPlants) &&
-                job->pos == des_pos)
-            {
-                Job::removeJob(job);
-            }
-
+            if (isPlantJob(link->item, tiles))
+                Job::removeJob(link->item);
             link = next;
         }
 
