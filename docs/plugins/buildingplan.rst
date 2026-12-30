@@ -141,6 +141,8 @@ top and bottom of a stairwell. Also, unlike other buildings, it is ok if some
 tiles selected in the construction area are not appropriate for building. For
 example, if you want to fill an area with flooring, you can select the entire
 area, and any tiles with existing buildings or walls will simply be skipped.
+Walls and fortifications also skip surface tiles within 5 tiles of the map edge,
+where DF does not allow them.
 
 Some building types will have other options available as well, such as a
 selector for how many weapons you want in weapon traps or whether you want to
