@@ -266,3 +266,55 @@ function test.list()
     expect.eq(CR_OK, status)
     expect.str_find(BACKUP_FILE_NAME:gsub('%-', '%%-'), output)
 end
+
+function test.hovered_order()
+    local json = '{"amount_left":1,"amount_total":1,"frequency":"OneTime","id":%d,"is_active":false,"is_validated":true,"job":"%s"}'
+    expect.eq(CR_OK, select(2, run_orders_import(
+        ('[%s,%s]'):format(json:format(0, 'MakeCharcoal'), json:format(1, 'MakeAsh')))))
+    local orders = df.global.world.manager_orders.all
+    local work_orders = df.global.game.main_interface.info.work_orders
+    local first, second = orders[0].id, orders[1].id
+    local widget = require('plugins.orders').HoveredOrderOverlay{name='test'}
+    local rect = require('gui').get_interface_rect()
+    local second_y = rect.y1 + (rect.width >= 155 and 8 or 10) + 4
+
+    local now_ms = 1000
+    local function click(x, y, ms)
+        now_ms = now_ms + ms
+        return mock.patch({
+            {dfhack.screen, 'getMousePos', mock.func(rect.x1 + x, y)},
+            {dfhack, 'getTickCount', mock.func(now_ms)},
+        }, function() return widget:onInput{_MOUSE_L=true} end)
+    end
+
+    mock.patch({
+        {work_orders, 'scroll_position_work_orders', 0},
+        {work_orders, 'entering_number', true},
+    }, function()
+        expect.nil_(click(15, second_y, 0), 'first click goes to DF')
+        expect.nil_(click(15, second_y, 10000), 'too slow')
+        expect.nil_(click(15, second_y - 3, 1), 'other order')
+        expect.nil_(click(rect.width // 3, second_y, 1), 'button')
+        expect.nil_(click(rect.width // 3, second_y, 1), 'button again')
+        expect.nil_(click(15, second_y + 3, 1), 'below the last order')
+        expect.eq(first, orders[0].id)
+
+        mock.patch(dfhack.screen, 'getMousePos', mock.func(rect.x1 + 15, second_y), function()
+            mock.patch(dfhack.gui, 'getCurViewscreen', mock.func(nil), function() widget:render() end)
+            expect.ne(COLOR_BLUE, dfhack.screen.readTile(rect.x1 + 11, second_y).bg, 'DFHack window on top')
+            widget:render()
+            expect.eq(COLOR_BLUE, dfhack.screen.readTile(rect.x1 + 11, second_y).bg)
+        end)
+
+        mock.patch(df.global.game.main_interface.help, 'open', true, function()
+            expect.false_(widget.visible(), 'help window covers the list')
+        end)
+
+        expect.nil_(click(15, second_y, 1))
+        expect.true_(click(15, second_y, 1))
+        expect.false_(work_orders.entering_number)
+        expect.eq(2, #orders)
+        expect.eq(second, orders[0].id)
+        expect.eq(first, orders[1].id)
+    end)
+end

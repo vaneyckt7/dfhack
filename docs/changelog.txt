@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `orders`: the manager order under the mouse is now highlighted, and double clicking on its name or amount moves it to the top of the list (issue #4036)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
