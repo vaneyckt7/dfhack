@@ -81,6 +81,7 @@ Template for new versions:
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
 
 ## Removed
+- ``wdirent.h``: removed this outdated header, which DFHack no longer includes anywhere. Plugins that need it can use ``std::filesystem`` instead.
 
 # 53.18-r1
 
