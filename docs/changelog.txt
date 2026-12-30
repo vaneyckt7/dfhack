@@ -85,6 +85,7 @@ Template for new versions:
 - Core: on Linux, DFHack now starts when run in the background (``./dfhack &``), and no longer prints the ``help`` hint forever when its input ends (e.g. ``echo ls | ./dfhack``); the console then stops reading commands and later messages go to ``stderr.log``
 - `zone`: the search box of the animal assignment screens now decides whether to accept a space by the text before the cursor instead of the end of the text (issue #2892)
 - ``dfhack.designations``, `autochop`, `getplants`: thick trees that were marked for chopping by hand on any trunk tile are now recognized as marked, and unmarking them works (issue #4203)
+- Core: overlays and other plugins that hook DF's screens no longer fail to load on Linux under older versions of box64 (issue #3831)
 
 ## Misc Improvements
 - Linux: the ``dfhack`` launcher can now be started through a symlink in another folder (issue #1571)

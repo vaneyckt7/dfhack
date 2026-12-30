@@ -287,7 +287,7 @@ behavior_strings[] = {
 };
 
 #endif /* _DARWIN */
-void Process::getMemRanges(vector<t_memrange>& ranges)
+void Process::getMemRanges(vector<t_memrange>& ranges, const char* maps_path)
 {
 #ifndef _DARWIN
     char buffer[1024];
@@ -300,7 +300,7 @@ void Process::getMemRanges(vector<t_memrange>& ranges)
 #endif /* _DARWIN */
 
 #ifndef _DARWIN
-    FILE* mapFile = ::fopen("/proc/self/maps", "r");
+    FILE* mapFile = ::fopen(maps_path, "r");
     if (!mapFile)
         return;
 #else /* _DARWIN */
@@ -326,9 +326,6 @@ void Process::getMemRanges(vector<t_memrange>& ranges)
     kr = KERN_SUCCESS;
     address = 0;
 #endif /* _DARWIN */
-
-    string cur_name;
-    void* cur_base = nullptr;
 
 #ifndef _DARWIN
     while (fgets(buffer, 1024, mapFile))
@@ -372,25 +369,23 @@ void Process::getMemRanges(vector<t_memrange>& ranges)
         t_memrange temp;
 #ifndef _DARWIN
         temp.name[0] = 0;
-        sscanf(buffer, "%zx-%zx %s %zx %zx:%zx %zu %[^\n]",
+        if (sscanf(buffer, "%zx-%zx %4s %zx %zx:%zx %zu %[^\n]",
             &start,
             &end,
             (char*)&permissions,
             &offset, &device1, &device2, &node,
-            (char*)temp.name);
+            (char*)temp.name) < 7) // the name is optional
+        {
+            // box64 before v0.4.5-2 puts some names on the line after their range;
+            // after a range with a name, this is the rest of a line that did not fit in the buffer
+            if (!ranges.empty() && !ranges.back().name[0])
+                sscanf(buffer, " %[^\n]", ranges.back().name);
+            continue;
+        }
 #else /* _DARWIN */
         strncpy(temp.name, dlinfo.dli_fname, 1023);
         temp.name[1023] = 0;
 #endif /* _DARWIN */
-        if (cur_name != temp.name) {
-            cur_name = temp.name;
-#ifndef _DARWIN
-            cur_base = (void*)start;
-#else /* _DARWIN */
-            cur_base = (void*)address;
-#endif /* _DARWIN */
-        }
-        temp.base = cur_base;
 #ifndef _DARWIN
         temp.start = (void*)start;
         temp.end = (void*)end;
@@ -406,6 +401,7 @@ void Process::getMemRanges(vector<t_memrange>& ranges)
         temp.execute = (info.protection & VM_PROT_EXECUTE);
         temp.shared = info.shared;
 #endif /* _DARWIN */
+        temp.base = temp.start;
         temp.valid = true;
         ranges.push_back(temp);
 #ifndef _DARWIN
@@ -444,6 +440,11 @@ void Process::getMemRanges(vector<t_memrange>& ranges)
         mach_port_deallocate(mach_task_self(), the_task);
     }*/
 #endif /* _DARWIN */
+
+    // neighbouring ranges with the same name share the base of the first one
+    for (size_t i = 1; i < ranges.size(); i++)
+        if (!strcmp(ranges[i].name, ranges[i - 1].name))
+            ranges[i].base = ranges[i - 1].base;
 }
 #else /* WIN32 */
 /*
@@ -498,7 +499,7 @@ static void GetDosNames(std::map<string, string>& table)
     }
 }
 
-void Process::getMemRanges(vector<t_memrange>& ranges)
+void Process::getMemRanges(vector<t_memrange>& ranges, const char*)
 {
     MEMORY_BASIC_INFORMATION MBI;
     //map<char *, unsigned int> heaps;
