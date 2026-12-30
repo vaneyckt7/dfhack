@@ -450,10 +450,15 @@ namespace DFHack
             core.loadScriptFile(con, std::filesystem::weakly_canonical(std::filesystem::path{parts[0]}), false);
             return CR_OK;
         }
+        else if (parts.size() == 3 && (parts[0] == "-d" || parts[0] == "--dir"))
+        {
+            core.loadScriptFile(con, std::filesystem::weakly_canonical(std::filesystem::path{parts[1]} / parts[2]), false);
+            return CR_OK;
+        }
         else
         {
             con << "Usage:" << std::endl
-                << "  script <filename>" << std::endl;
+                << "  script [-d|--dir <directory>] <filename>" << std::endl;
             return CR_WRONG_USAGE;
         }
     }
