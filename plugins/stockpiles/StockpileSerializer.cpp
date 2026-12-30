@@ -678,11 +678,17 @@ static bool serialize_list_creature(color_ostream& out, FuncWriteExport add_valu
 }
 
 static string get_filter_string(df::creature_raw *r) {
-    if (!r->caste.size() ||
-            (!r->caste[0]->flags.is_set(df::enums::caste_raw_flags::PET) &&
-             !r->caste[0]->flags.is_set(df::enums::caste_raw_flags::PET_EXOTIC)))
-        return r->name[0];
-    return r->name[0] + "/tameable";
+    using namespace df::enums::caste_raw_flags;
+    string name = r->name[0];
+    if (!r->caste.size())
+        return name;
+    auto &flags = r->caste[0]->flags;
+    if (flags.is_set(PET) || flags.is_set(PET_EXOTIC))
+        name += "/tameable";
+    // DF doesn't let a fort butcher creatures that can learn; CAN_SPEAK makes no difference
+    if (!flags.is_set(NOT_BUTCHERABLE) && !flags.is_set(CAN_LEARN))
+        name += "/butcherable";
+    return name;
 }
 
 static void unserialize_list_creature(color_ostream& out, const char* subcat, bool all, char val, const vector<string>& filters,
