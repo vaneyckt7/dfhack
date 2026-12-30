@@ -128,11 +128,19 @@ struct autonestbox_options {
     // whether to run a cycle right now
     bool now = false;
 
+    // whether to create pastures over unzoned nestboxes
+    bool create_zones = false;
+
+    // whether to only create pastures on the current z-level
+    bool cur_zlevel = false;
+
     static struct_identity _identity;
 };
 static const struct_field_info autonestbox_options_fields[] = {
     { struct_field_info::PRIMITIVE, "help",  offsetof(autonestbox_options, help),  &df::identity_traits<bool>::identity,    0, 0 },
     { struct_field_info::PRIMITIVE, "now",   offsetof(autonestbox_options, now),   &df::identity_traits<bool>::identity,    0, 0 },
+    { struct_field_info::PRIMITIVE, "create_zones", offsetof(autonestbox_options, create_zones), &df::identity_traits<bool>::identity, 0, 0 },
+    { struct_field_info::PRIMITIVE, "cur_zlevel", offsetof(autonestbox_options, cur_zlevel), &df::identity_traits<bool>::identity, 0, 0 },
     { struct_field_info::END }
 };
 struct_identity autonestbox_options::_identity(sizeof(autonestbox_options), &df::allocator_fn<autonestbox_options>, NULL, "autonestbox_options", NULL, autonestbox_options_fields);
@@ -148,11 +156,15 @@ static command_result df_autonestbox(color_ostream &out, vector<string> &paramet
             || opts.help)
         return CR_WRONG_USAGE;
 
+    if (opts.create_zones
+            && !Lua::CallLuaModuleFunction(out, "plugins.autonestbox", "create_zones", std::make_tuple(opts.cur_zlevel)))
+        return CR_FAILURE;
+
     if (opts.now) {
         did_complain = false;
         autonestbox_cycle(out);
     }
-    else {
+    else if (!opts.create_zones) {
         out << "autonestbox is " << (is_enabled ? "" : "not ") << "running" << std::endl;
     }
     return CR_OK;
