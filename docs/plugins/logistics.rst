@@ -15,7 +15,12 @@ dumping, and/or training, respectively.
 
 For autotrade, items will be marked for trading only when a caravan is
 approaching or is already at the trade depot. Items (or bins that contain
-items) of which a noble has forbidden export will not be marked for trade.
+items) of which a noble has forbidden export will not be marked for trade. Items
+(or bins that contain items) that a mandate-issuing noble likes will not be
+marked for trade either, since the noble could forbid their export while they
+are on their way to the depot. These are the same items that the "Hide banned and
+risky items" filter hides on the "Bring item to depot" screen of `caravan`,
+which you can use to trade the risky items anyway.
 
 Stockpiles can be registered for ``logistics`` features by toggling the options
 in the `stockpiles` overlay that comes up when you select a stockpile in the UI.

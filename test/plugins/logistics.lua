@@ -123,3 +123,78 @@ function test.cycle()
     end
     expect.true_(logistics.parse_commandline{'now'})
 end
+
+-- calls fn with a bin that holds an amulet and a ring, on a new one-tile stockpile that accepts bins
+local function with_bin_on_stockpile(fn)
+    local unit = dfhack.units.getCitizens(true)[1]
+    local bin, amulet, ring, sp
+    dfhack.with_finalize(function()
+        if sp then dfhack.buildings.deconstruct(sp) end
+        if amulet then dfhack.items.remove(amulet) end
+        if ring then dfhack.items.remove(ring) end
+        if bin then dfhack.items.remove(bin) end
+    end, function()
+        local pos
+        -- a citizen can stand in a building, where no stockpile can be placed, or on an item, which would be counted too
+        for _,citizen in ipairs(dfhack.units.getCitizens(true)) do
+            pos = xyz2pos(dfhack.units.getPosition(citizen))
+            local _, occupancy = dfhack.maps.getTileFlags(pos)
+            sp = not occupancy.item and
+                dfhack.buildings.constructBuilding{type=df.building_type.Stockpile, pos=pos, width=1, height=1, abstract=true}
+            if sp then break end
+        end
+        sp.settings.flags.furniture = true
+        sp.settings.furniture.type:resize(df.furniture_type._last_item + 1)
+        sp.settings.furniture.type[df.furniture_type.BIN] = 1
+        bin = dfhack.items.createItem(unit, df.item_type.BIN, -1, 0, 0)[1]
+        amulet = dfhack.items.createItem(unit, df.item_type.AMULET, -1, 0, 0)[1]
+        ring = dfhack.items.createItem(unit, df.item_type.RING, -1, 0, 0)[1]
+        dfhack.items.moveToGround(bin, pos)
+        expect.true_(dfhack.items.moveToContainer(amulet, bin))
+        expect.true_(dfhack.items.moveToContainer(ring, bin))
+        fn(sp.stockpile_number)
+    end)
+end
+
+function test.autotrade_skips_bin_with_banned_item()
+    with_bin_on_stockpile(function(sp_number)
+        expect.eq(1, get_stats_for(sp_number).trade.designatable)
+        local mandates = df.global.world.mandates.all
+        mandates:insert('#', {new=true, mode=df.mandate_type.Export, item_type=df.item_type.AMULET, mat_index=-1})
+        local mandate = mandates[#mandates - 1]
+        dfhack.with_finalize(function()
+            mandates:erase(#mandates - 1)
+            mandate:delete()
+        end, function()
+            expect.eq(0, get_stats_for(sp_number).trade.designatable)
+        end)
+    end)
+end
+
+function test.autotrade_skips_bin_with_item_a_noble_likes()
+    local position, noble
+    for _,pos in ipairs(df.historical_entity.find(df.global.plotinfo.group_id).positions.own) do
+        position, noble = pos, dfhack.units.getUnitsByNobleRole(pos.code)[1]
+        if noble then break end
+    end
+    if not noble then return end
+    -- the noble can hold other positions that can issue mandates
+    local noble_positions, mandate_maxes = dfhack.units.getNoblePositions(noble), {}
+    for i,np in ipairs(noble_positions) do mandate_maxes[i] = np.position.mandate_max end
+    local preferences = noble.status.current_soul.preferences
+    with_bin_on_stockpile(function(sp_number)
+        preferences:insert('#', {new=true, type=df.unitpref_type.LikeItem, item_type=df.item_type.AMULET, item_subtype=-1,
+            flags={visible=true}})
+        dfhack.with_finalize(function()
+            for i,np in ipairs(noble_positions) do np.position.mandate_max = mandate_maxes[i] end
+            local preference = preferences[#preferences - 1]
+            preferences:erase(#preferences - 1)
+            preference:delete()
+        end, function()
+            for _,np in ipairs(noble_positions) do np.position.mandate_max = 0 end
+            expect.eq(1, get_stats_for(sp_number).trade.designatable, 'a noble that cannot issue mandates')
+            position.mandate_max = 1
+            expect.eq(0, get_stats_for(sp_number).trade.designatable, 'a noble that can issue mandates')
+        end)
+    end)
+end
