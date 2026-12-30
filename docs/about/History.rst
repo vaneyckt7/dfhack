@@ -3475,7 +3475,7 @@ Fixes
 - `mousequery`: Disabled when linking levers
 - `stocks`: Melting should work now
 - `full-heal`: Updated with proper argument handling
-- `modtools/reaction-trigger-transition`: should produce the correct syntax now
+- ``modtools/reaction-trigger-transition``: should produce the correct syntax now
 - `superdwarf`: should work better now
 - `forum-dwarves`: update for new df-structures changes
 
@@ -3652,7 +3652,7 @@ New Scripts
 - `modtools/moddable-gods`: standardized version of Putnam's moddable gods script
 - `modtools/projectile-trigger`: standardized version of projectileExpansion
 - `modtools/reaction-trigger`: trigger commands when custom reactions complete; replaces autoSyndrome
-- `modtools/reaction-trigger-transition`: a tool for converting mods from autoSyndrome to reaction-trigger
+- ``modtools/reaction-trigger-transition``: a tool for converting mods from autoSyndrome to reaction-trigger
 - `modtools/random-trigger`: triggers random scripts that you register
 - `modtools/skill-change`: for incrementing and setting skills
 - `modtools/spawn-flow`: creates flows, like mist or dragonfire

@@ -311,6 +311,11 @@ modtools/force
 ==============
 Merged into `force`.
 
+modtools/reaction-trigger-transition
+====================================
+Printed `modtools/reaction-trigger` commands for mods that still used
+``autoSyndrome``.
+
 .. _mousequery:
 
 mousequery
