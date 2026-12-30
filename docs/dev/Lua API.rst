@@ -7382,6 +7382,13 @@ game first loads in some cases.
 
   Gets called when a report happens. This happens more often than
   you probably think, even if it doesn't show up in the announcements.
+  When DF repeats an earlier report (shown as e.g. ``x2``) instead of adding a new
+  one, this gets called again with the id of the earlier report, except when an
+  ``onReport`` handler made the repeat while it ran. The report's ``time`` and
+  ``pos`` are still those of the first time. A handler that announces
+  something later (e.g. with ``dfhack.timeout``) must ignore its own announcement,
+  or it triggers itself forever. When the event is first enabled, this gets called
+  for all reports and repeats since the map was loaded.
 
 11. ``onUnitAttack(attackerId, defenderId, woundId)``
 
