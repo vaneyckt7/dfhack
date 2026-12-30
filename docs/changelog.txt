@@ -86,6 +86,7 @@ Template for new versions:
 - Lua API: added documentation for the ``gui.dialogs`` and ``gui.script`` modules
 - `modding-guide`: explain how to refresh the cached help text after adding a script or changing its help during play (issue #2789)
 - `eventful-api`: documented the ``onUnitNewActive`` event
+- `suspendmanager`: explain why walls next to an isolated patch of floor can be built in an order that cuts off the others
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans

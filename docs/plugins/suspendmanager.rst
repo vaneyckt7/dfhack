@@ -25,6 +25,21 @@ When enabled, ``suspendmanager`` will watch your active jobs and:
 
 See `gui/suspendmanager` for a graphical configuration interface.
 
+Limitations
+-----------
+
+``suspendmanager`` does not check whether a dwarf can get to a tile from the
+rest of the fort. Any walkable tile where no wall is planned counts as a way in,
+even a small patch of floor that leads nowhere. When you build high walls next to
+such patches, a wall on the real way in can be built first, which cuts off the
+remaining walls and can trap the builder. To avoid this, start with the wall
+farthest from the real way in, counted along the walls, and wait until each wall
+is built before you place the next one. First forbid any building materials that
+lie on the patch, and mark for dumping those that lie where the wall goes, or the
+builder may pick them up there and get walled in. Suspending walls yourself only
+helps while ``suspendmanager`` is disabled: when it is enabled, it resumes jobs
+that it sees no reason to suspend.
+
 Usage
 -----
 
