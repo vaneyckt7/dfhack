@@ -683,6 +683,12 @@ function df_expr_to_ref(expr)
     return obj
 end
 
+function df_expr_eval(expr)
+    local f, err = load('return ' .. expr, 'expression', 't', df_shortcut_env())
+    if not f then qerror(err) end
+    return f()
+end
+
 function addressof(obj)
     return select(2, df.sizeof(obj))
 end

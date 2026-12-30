@@ -95,6 +95,7 @@ Template for new versions:
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
 - ``dfhack.designations.markPlant``: new optional ``priority`` argument (1-7, default 4)
 - ``dfhack.designations.getPlantPriority``: returns the priority of a marked plant
+- ``utils.df_expr_eval``: new function that evaluates a string as a Lua expression, with the same shortcuts as `lua` (e.g. ``unit``, ``world``)
 
 ## Removed
 
