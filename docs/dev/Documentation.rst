@@ -278,6 +278,22 @@ examples::
 Note that for parameters that have both short and long forms, any values that those options
 take only need to be specified once (e.g. ``<level>``).
 
+Removed tools
+=============
+
+When a tool is removed, add an entry for it to the :doc:`Removed tools </docs/about/Removed>` page so
+that existing links to the tool, for example in the changelog, still work. For a plugin, add the
+entry to :source:`docs/about/Removed.rst` in the dfhack repo. For a script, add it to
+``docs/about/Removed.rst`` in the scripts repo, in the same commit that removes the script. Create
+the file if it does not exist yet. It holds only entries, without a page title, and they are shown
+after the entries from the dfhack repo::
+
+    .. _gui/foobar:
+
+    gui/foobar
+    ==========
+    Replaced by `gui/foobaz`.
+
 External scripts and plugins
 ============================
 
