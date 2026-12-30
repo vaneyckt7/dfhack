@@ -27,6 +27,5 @@
 *.rst
 *.sh
 *.txt
-*.vbs
 *.yaml
 *.yml
