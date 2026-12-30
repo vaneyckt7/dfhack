@@ -15,7 +15,16 @@
 #     DF_PRELOAD: Colon-separated list of libraries to preload with LD_PRELOAD
 
 DF_DIR=$(dirname "$0")
-cd "${DF_DIR}"
+CDPATH= cd -P "${DF_DIR}"
+
+# DF loads DFHack through dfhooks_dfhack.ini. If it is not here, follow the symlink one step and look again.
+link=$0
+while [ ! -e dfhooks_dfhack.ini ] && link=$(readlink -n -- "${link##*/}" && echo x); do
+    link=${link%x} # without the x, $(...) would drop a newline at the end of the name
+    [ -e "$link" ] || break
+    case $link in */*) CDPATH= cd -P -- "${link%/*}/" || break ;; esac
+    DF_DIR=$PWD
+done
 
 # User config files
 RC=".dfhackrc"
