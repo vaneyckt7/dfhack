@@ -61,6 +61,8 @@ is under the storage limit again.
 CI workflows
 ------------
 
+.. _workflows-build:
+
 Build
 ~~~~~
 
@@ -84,6 +86,8 @@ logic in several other .yml files:
   scripts check for common errors in the codebase that are not caught by the
   compiler. The lint scripts are written in Python and shell script and are
   intended to be run quickly and catch common errors.
+
+See `contributing-ci-checks` for a list of what can make these jobs fail.
 
 Check type sizes
 ~~~~~~~~~~~~~~~~

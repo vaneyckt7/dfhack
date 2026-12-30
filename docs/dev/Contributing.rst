@@ -101,14 +101,14 @@ Pull request guidelines
     unless you indicate that it isn't ready (see below), but you can continue to
     push to the same branch and open new pull requests as needed.
 
-* Our continuous integration (CI) will perform certain automatic checks,
-  ensuring that your code conforms to the code format described above. It is
+* Our continuous integration (CI) will perform certain automatic checks. See
+  `contributing-ci-checks` for everything that can make it fail. It is
   recommended to install `pre-commit <https://pre-commit.com/>`__ (e.g. using
   your distribution's package manager, if on Linux, or using ``pip``) and enable
   it by running ``pre-commit install`` from the top-level of any repository from
-  which you plan to create pull requests. This will perform those checks when
-  you create the commit locally, allowing you to fix any style issues before
-  creating the actual pull request.
+  which you plan to create pull requests. This will perform the file format
+  checks when you create the commit locally, allowing you to fix any style
+  issues before creating the actual pull request.
 
 * Try to keep pull requests relatively small so that they are easier to review
   and merge.
@@ -155,6 +155,66 @@ Pull request guidelines
   for that tool. Similarly, pull requests that add or modify either the C++ or Lua APIs
   must include a corresponding update to the appropriate API documentation.
   See `docs-standards` for details.
+
+.. _contributing-ci-checks:
+
+What can make CI fail
+---------------------
+The scripts in ``ci/`` that are named below can also be run locally, from the top level of the ``dfhack`` repo.
+
+For the ``dfhack``, ``scripts``, and ``df-structures`` repos:
+
+* A text file has tabs (JSON files may), trailing whitespace, Windows (CRLF) line endings, or does not end in exactly one newline
+  (pre-commit; the ``dfhack`` repo also runs ``ci/lint.py --git-only``, which does not check the end of the file but
+  rejects invalid UTF-8).
+* A file fails one of the other hooks in the repo's ``.pre-commit-config.yaml``, e.g. for invalid XML or YAML, or an
+  executable file without a shebang (``#!``) line.
+* The documentation, including the changelogs, does not build without warnings, e.g. because of a broken link or an
+  unknown changelog section. See `docs-build` for how to build it locally;
+  ``docs/build.py html text --clean -j 1 -- -W`` fails on the same warnings.
+* A test in the `test suite <workflows-build>` fails, on Linux or Windows. A test fails if one of its ``expect`` checks
+  fails, if it raises an error, or if it calls ``dfhack.printerr`` outside of ``expect.printerr_match``. A test file that
+  cannot be loaded, or a ``config.mode`` that cannot be reached, also fails the run. The run fails too if DF keeps
+  crashing or takes longer than 5 minutes on every try.
+* The change needs a change in another repo that is not merged yet. For example, ``scripts`` pull requests are tested with
+  the ``develop`` branch of ``dfhack``, and ``dfhack`` pull requests with the submodule commits they point to.
+  Those commits must already be on GitHub.
+* The pull request has merge conflicts when you push to it. pre-commit.ci then reports ``error during mergeable check``.
+* No maintainer approves the run. Runs for new contributors wait for approval, and fail after 30 days or when the pull
+  request is closed. To start a new run, push a new commit, or reopen the pull request if it is closed. Then ask a
+  maintainer to approve the run.
+* The pull request is merged, or its branch is deleted, before every job has downloaded the code. The remaining jobs then
+  cannot download the code, and fail with e.g. ``couldn't find remote ref``.
+* GitHub, or another server that a job downloads from, cannot be reached. On Windows this can also show up later, as
+  ``CreateProcess failed`` in the build step. The change is not the cause: ask a maintainer to run the failed jobs again, or
+  push a new commit.
+* The branch that the change is tested with is already broken, or changes while CI is running: the branch that the pull
+  request targets, or ``develop`` in ``dfhack``. The change is not the cause: once that branch works, update your branch and
+  push a new commit.
+
+For Lua code, in both ``dfhack`` and ``scripts``:
+
+* A ``.lua`` file has a syntax error in Lua 5.3 (``ci/script-syntax.py --ext=lua --cmd="luac5.3 -p"``).
+* A script has no page in the ``docs`` folder of the ``scripts`` repo, or the page does not start with the name of the
+  script, underlined with ``=`` to the same length (``ci/script-docs.py``). Scripts in ``internal`` and ``test`` folders
+  don't need a page.
+
+For the ``dfhack`` repo:
+
+* The code does not compile with GCC 11, GCC 12, or MSVC 2022. Compiler warnings are treated as errors.
+* CMake cannot configure or install the project, e.g. because a ``CMakeLists.txt`` lists a file that does not exist, or
+  uses a plugin's target outside of ``if(BUILD_PLUGINS)``. The docs job configures without the library and the plugins.
+* A C++ unit test (``library/*.test.cpp``, or one that a plugin adds with ``dfhack_test``) fails.
+* The ``// RPC`` comments in a ``.proto`` file don't match the RPC methods that the core or plugin provides
+  (``ci/check-rpc.py``, which needs the output of `devel/dump-rpc`).
+* The table in ``docs/about/Authors.rst`` is not sorted by name, or its columns are not aligned (``ci/authors-rst.py``).
+* The pull request is not based on the ``develop`` branch.
+
+For the ``df-structures`` repo:
+
+* An XML file does not match the schema in ``data-definition.xsd``, ``codegen.pl`` reports an error, or ``list.pl`` does
+  not list exactly the files that ``codegen.pl`` generates.
+* ``dfhack`` does not compile with the changed structures.
 
 Other ways to help
 ==================
