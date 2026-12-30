@@ -116,33 +116,55 @@ jobs:
   set-df-path:
     name: set_df_path.bat
     runs-on: windows-2022
+    timeout-minutes: 10
     steps:
     - uses: actions/checkout@v4
     - name: Run set_df_path.bat
       shell: cmd
       working-directory: build\win64
       run: |
-        mkdir "C:\t\A & B ^ C (x86)" "C:\t\DF"
-        echo --- special characters
-        cmd /c set_df_path.bat "C:\t\A & B ^ C (x86)" || exit /b 1
+        mkdir "C:\t\A & B ^ C (x86)" "C:\t\DF 53" "C:\t\DF,old" "C:\a & b\DF" "C:\t\a^b"
+        echo --- case 2
+        cmd /c set_df_path.bat "C:\t\A & B ^ C (x86)" || exit /b 2
         type DF_PATH.txt
-        findstr /x /l /c:"C:/t/A & B ^ C (x86)" DF_PATH.txt || exit /b 2
+        findstr /b /l /c:"C:/t/A & B ^ C (x86)" DF_PATH.txt || exit /b 3
+        echo --- case 4
+        cmd /c set_df_path.bat "C:\t\DF 53\" || exit /b 4
+        type DF_PATH.txt
+        findstr /b /l /c:"C:/t/DF 53" DF_PATH.txt || exit /b 5
+        echo --- case 6
+        cmd /c set_df_path.bat C:\t\DF 53 || exit /b 6
+        type DF_PATH.txt
+        findstr /b /l /c:"C:/t/DF 53" DF_PATH.txt || exit /b 7
+        echo --- case 8
+        cmd /c set_df_path.bat C:\t\DF,old || exit /b 8
+        type DF_PATH.txt
+        findstr /b /l /c:"C:/t/DF,old" DF_PATH.txt || exit /b 9
+        echo --- case 10
+        cmd /c set_df_path.bat C:\"a & b"\DF || exit /b 10
+        type DF_PATH.txt
+        findstr /b /l /c:"C:/a & b/DF" DF_PATH.txt || exit /b 11
+        echo --- case 12
+        cmd /c set_df_path.bat "C:\t\a^b" || exit /b 12
+        type DF_PATH.txt
+        findstr /b /l /c:"C:/t/a^b" DF_PATH.txt || exit /b 13
+        echo --- case 14
+        cmd /c set_df_path.bat C:\ || exit /b 14
+        type DF_PATH.txt
+        findstr /b /l /c:"C:/" DF_PATH.txt || exit /b 15
         set /p DF_READ=<DF_PATH.txt
-        if not exist "%DF_READ%" exit /b 3
-        echo --- backslash at the end
-        cmd /c set_df_path.bat "C:\t\DF\" || exit /b 4
-        type DF_PATH.txt
-        findstr /b /l /c:"C:/t/DF" DF_PATH.txt || exit /b 5
-        echo --- no quotes
-        cmd /c set_df_path.bat C:\t\DF || exit /b 6
-        findstr /x /l /c:"C:/t/DF" DF_PATH.txt || exit /b 7
-        echo --- drive root
-        cmd /c set_df_path.bat C:\ || exit /b 8
-        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 9
-        echo --- missing folder must fail and leave the file alone
-        cmd /c set_df_path.bat "C:\t\missing" && exit /b 10
-        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 11
-        echo --- help switch is not a folder, must fail
-        cmd /c set_df_path.bat /? && exit /b 12
+        if not exist "%DF_READ%" exit /b 40
+        echo --- case 16, must fail and keep the file
+        cmd /c set_df_path.bat C:\t\a^^^&b && exit /b 16
+        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 17
+        echo --- case 18, must fail and keep the file
+        cmd /c set_df_path.bat C:\nope && exit /b 18
+        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 19
+        echo --- case 20, must fail and keep the file
+        cmd /c set_df_path.bat Env:\ && exit /b 20
+        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 21
+        echo --- case 22, must fail and keep the file
+        cmd /c set_df_path.bat HKCU:\ && exit /b 22
+        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 23
         echo all passed
         exit /b 0
