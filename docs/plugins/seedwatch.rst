@@ -24,6 +24,11 @@ allows cooking it again if seedwatch was the one that forbade it.
 
 See `gui/seedwatch` for a convenient UI for setting seed thresholds.
 
+The ``seedwatch.kitchen`` `overlay` on the kitchen screen (in the "Labor" section
+of the main info panel) shows whether seedwatch is enabled and warns that it may
+undo your changes to the cooking settings of plants and seeds. You can also toggle
+seedwatch or open `gui/seedwatch` from there.
+
 Usage
 -----
 

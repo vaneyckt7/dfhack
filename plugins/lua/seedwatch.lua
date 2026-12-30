@@ -1,6 +1,9 @@
 local _ENV = mkmodule('plugins.seedwatch')
 
 local argparse = require('argparse')
+local gui = require('gui')
+local overlay = require('plugins.overlay')
+local widgets = require('gui.widgets')
 
 local function process_args(opts, args)
     if args[1] == 'help' then
@@ -80,5 +83,55 @@ function parse_commandline(...)
 
     return true
 end
+
+--------------------------------
+-- KitchenOverlay
+--
+
+KitchenOverlay = defclass(KitchenOverlay, overlay.OverlayWidget)
+KitchenOverlay.ATTRS{
+    desc='Shows on the kitchen screen whether seedwatch is managing the cooking of plants and seeds.',
+    default_pos={x=48, y=-6},
+    default_enabled=true,
+    viewscreens='dwarfmode/Info/LABOR/KITCHEN',
+    frame={w=52, h=4},
+    frame_style=gui.FRAME_MEDIUM,
+    frame_background=gui.CLEAR_PEN,
+}
+
+function KitchenOverlay:init()
+    self:addviews{
+        widgets.ToggleHotkeyLabel{
+            view_id='enable_toggle',
+            frame={t=0, l=0, w=29},
+            label='seedwatch is',
+            key='CUSTOM_CTRL_E',
+            options={{value=true, label='enabled', pen=COLOR_GREEN},
+                     {value=false, label='disabled', pen=COLOR_RED}},
+            on_change=function(val) setEnabled(val) end,
+        },
+        widgets.TextButton{
+            frame={t=0, r=0, w=19, h=1},
+            label='configure',
+            key='CUSTOM_CTRL_C',
+            on_activate=function() dfhack.run_script('gui/seedwatch') end,
+        },
+        widgets.Label{
+            frame={t=1, l=0},
+            text='seedwatch may undo plant and seed cooking changes.',
+            text_pen=COLOR_YELLOW,
+            visible=function() return isEnabled() end,
+        },
+    }
+end
+
+function KitchenOverlay:render(dc)
+    self.subviews.enable_toggle:setOption(isEnabled())
+    KitchenOverlay.super.render(self, dc)
+end
+
+OVERLAY_WIDGETS = {
+    kitchen=KitchenOverlay,
+}
 
 return _ENV
