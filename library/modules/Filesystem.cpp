@@ -220,11 +220,13 @@ int Filesystem::listdir_recursive (std::filesystem::path dir, std::map<std::file
             i != std::filesystem::recursive_directory_iterator();
             ++i)
         {
-            if (i->is_directory() && i.depth() >= depth)
+            // the directory entry remembers its type, so this only calls stat for symlinks
+            bool is_dir = i->is_directory();
+            if (is_dir && i.depth() >= depth)
                 i.disable_recursion_pending();
-            auto p = i->path();
-            auto pp = include_prefix ? p : std::filesystem::relative(p, dir);
-            files.emplace(pp, std::filesystem::is_directory(p));
+            auto const& p = i->path();
+            // every path starts with dir, so there is no need for relative(), which looks up each path on disk
+            files.emplace(include_prefix ? p : p.lexically_relative(dir), is_dir);
         }
         return 0;
     }

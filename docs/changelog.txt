@@ -68,8 +68,11 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- ``dfhack.filesystem.listdir_recursive``: when the start directory is left out of the returned paths, symlinks are now listed under their own name instead of as the path of their target
+- Core: config files in ``dfhack-config`` that are symlinks are no longer overwritten with the default file at startup
 
 ## Misc Improvements
+- Core: listing the scripts folders, which DFHack does at startup and when a world is loaded, is now several times faster (issue #3097)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
