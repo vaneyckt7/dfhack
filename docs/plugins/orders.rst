@@ -63,6 +63,13 @@ plugin functionality. There are hotkeys assigned to export, import, sort,
 clear, and recheck conditions. You can also click on the hotkey hints as if
 they were buttons. Clearing will ask for confirmation before acting.
 
+orders.hoveredorder
+~~~~~~~~~~~~~~~~~~~
+
+Highlights the manager order under the mouse on the fort-wide work orders
+screen, so it is easier to see which buttons belong to which order. Double click
+on the name or amount of an order to move it to the top of the list.
+
 orders.recheck
 ~~~~~~~~~~~~~~
 

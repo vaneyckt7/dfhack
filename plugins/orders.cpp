@@ -1,11 +1,13 @@
 #include "Console.h"
 #include "DataDefs.h"
 #include "Export.h"
+#include "PluginLua.h"
 #include "PluginManager.h"
 
 #include "modules/Filesystem.h"
 #include "modules/Job.h"
 #include "modules/Materials.h"
+#include "modules/Screen.h"
 #include "modules/World.h"
 
 #include "json/json.h"
@@ -1064,3 +1066,20 @@ static command_result orders_recheck_current_command(color_ostream & out)
     }
     return CR_OK;
 }
+
+// in C++ because it runs every frame, and in Lua one line took about 0.5 ms
+static void paintHoveredOrderBackground(int32_t x1, int32_t x2, int32_t y)
+{
+    for (int32_t x = x1; x <= x2; ++x) {
+        Screen::Pen pen = Screen::readTile(x, y);
+        bool is_button_graphic = pen.tile && !pen.write_to_lower;
+        // empty background has no character, and only a character can have a background color
+        if (!is_button_graphic)
+            Screen::paintTile(Screen::Pen(pen.ch ? pen.ch : ' ', COLOR_WHITE, COLOR_BLUE), x, y);
+    }
+}
+
+DFHACK_PLUGIN_LUA_FUNCTIONS {
+    DFHACK_LUA_FUNCTION(paintHoveredOrderBackground),
+    DFHACK_LUA_END
+};

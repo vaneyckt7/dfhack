@@ -1042,12 +1042,86 @@ function OrdersSearchOverlay:render_highlights(dc)
     end
 end
 
+--
+-- HoveredOrderOverlay
+--
+
+local ORDER_START_X = 6
+-- includes the scrollbar and the space that DF leaves to the right of the info panel
+local ORDER_RIGHT_MARGIN = 38
+
+-- returns the index and top line of the order under the mouse, and whether the mouse is over its name or amount
+local function getHoveredOrder()
+    local x, mouse_y = dfhack.screen.getMousePos()
+    if not x then return end
+    local rect = gui.get_interface_rect()
+    x = x - rect.x1
+    local y = mouse_y - rect.y1 - getListStartY()
+    if x < ORDER_START_X or x > rect.width - ORDER_RIGHT_MARGIN or y < 0 then return end
+    local viewport_start, viewport_end = getVisibleOrderIndices()
+    local order_idx = viewport_start + y // ORDER_HEIGHT
+    if order_idx > viewport_end then return end
+    -- DF makes the name column about a third as wide as the interface. There are buttons on both sides of it.
+    return order_idx, mouse_y - y % ORDER_HEIGHT, x > ARROW_X and x < rect.width // 3 - 4
+end
+
+HoveredOrderOverlay = defclass(HoveredOrderOverlay, overlay.OverlayWidget)
+HoveredOrderOverlay.ATTRS{
+    desc='Highlights the order under the mouse. Double click its name or amount to move it to the top.',
+    default_enabled=true,
+    fullscreen=true,
+    viewscreens='dwarfmode/Info/WORK_ORDERS/Default',
+    -- these windows replace or cover the list
+    visible=function()
+        return not mi.job_details.open and not mi.help.open and #df.global.world.status.popups == 0
+    end,
+}
+
+function HoveredOrderOverlay:onInput(keys)
+    if not keys._MOUSE_L then return end
+
+    local order_idx, _, over_name = getHoveredOrder()
+    if not over_name then
+        self.last_click_order_id = nil
+        return
+    end
+
+    local orders = df.global.world.manager_orders.all
+    local order = orders[order_idx]
+    local now_ms = dfhack.getTickCount()
+    if order.id ~= self.last_click_order_id or now_ms - self.last_click_ms > widgets.getDoubleClickMs() then
+        self.last_click_order_id = order.id
+        self.last_click_ms = now_ms
+        return
+    end
+
+    self.last_click_order_id = nil
+    -- the first click made DF start editing the amount
+    mi.info.work_orders.entering_number = false
+    orders:erase(order_idx)
+    orders:insert(0, order)
+    return true
+end
+
+function HoveredOrderOverlay:render()
+    -- a DFHack window on top would only cover part of the line
+    if dfhack.gui.getCurViewscreen(true) ~= dfhack.gui.getDFViewscreen(true) then return end
+
+    local order_idx, order_y = getHoveredOrder()
+    if not order_idx then return end
+
+    local rect = gui.get_interface_rect()
+    -- only the line with the name and the middle of the buttons, right of the search overlay's marker
+    paintHoveredOrderBackground(rect.x1 + ARROW_X + 1, rect.x1 + rect.width - ORDER_RIGHT_MARGIN, order_y + 1)
+end
+
 -- -------------------
 
 OVERLAY_WIDGETS = {
     recheck=RecheckOverlay,
     importexport=OrdersOverlay,
     search=OrdersSearchOverlay,
+    hoveredorder=HoveredOrderOverlay,
     skillrestrictions=SkillRestrictionOverlay,
     laborrestrictions=LaborRestrictionsOverlay,
     conditionsrightclick=ConditionsRightClickOverlay,
