@@ -133,7 +133,7 @@ subfolders in the ``build`` folder, along with a script that's used for picking
 the DF path. Use the subfolder corresponding to the architecture that you want
 to build for.
 
-First, run ``set_df_path.vbs`` and point the dialog that pops up at
+First, run ``set_df_path.bat`` and point the dialog that pops up at
 a suitable DF installation which is of the appropriate version for the DFHack
 you are compiling. The result is the creation of the file ``DF_PATH.txt`` in
 the build directory. It contains the full path to the destination directory.
