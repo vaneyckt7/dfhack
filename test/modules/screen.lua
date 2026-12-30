@@ -2,17 +2,18 @@ config.target = 'core'
 
 function test.zoom()
     local width = dfhack.screen.getWindowSize()
-    local steps = 0
-    -- one step can be too small to change the size
-    delay_until(function()
-        if dfhack.screen.getWindowSize() > width then return true end
-        dfhack.screen.zoom(df.zoom_commands.zoom_out)
-        steps = steps + 1
-    end)
-    for _ = 1, steps do
-        dfhack.screen.zoom(df.zoom_commands.zoom_in)
+
+    local function zoom_and_wait(command, is_done)
+        -- one step can be too small to change the size
+        for _ = 1, 10 do dfhack.screen.zoom(command) end
+        -- after a pause DF can run many frames at once before it handles the commands, so wait in real time
+        local deadline = dfhack.getTickCount() + 5000
+        repeat delay() until is_done() or dfhack.getTickCount() > deadline
+        expect.true_(is_done(), 'width: ' .. dfhack.screen.getWindowSize())
     end
-    delay_until(function() return dfhack.screen.getWindowSize() == width end)
+
+    zoom_and_wait(df.zoom_commands.zoom_out, function() return dfhack.screen.getWindowSize() > width end)
+    zoom_and_wait(df.zoom_commands.zoom_in, function() return dfhack.screen.getWindowSize() == width end)
 end
 
 function test.zoom_invalid()
