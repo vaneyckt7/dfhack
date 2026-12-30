@@ -245,7 +245,7 @@ namespace DFHack
         };
 
         /// get virtual memory ranges of the process (what is mapped where)
-        static void getMemRanges(std::vector<t_memrange>& ranges);
+        static void getMemRanges(std::vector<t_memrange>& ranges, const char* maps_path = "/proc/self/maps");
 
         /// check if an address has a mapping
         bool checkValidAddress(void* ptr);
