@@ -287,22 +287,6 @@ bool MapExtras::Block::setTiletypeAt(df::coord2d pos, df::tiletype tt, bool forc
     return true;
 }
 
-static df::block_square_event_designation_priorityst *getPriorityEvent(df::map_block *block, bool write)
-{
-    vector<df::block_square_event_designation_priorityst*> events;
-    Maps::SortBlockEvents(block, 0, 0, 0, 0, 0, 0, 0, &events);
-    if (events.empty())
-    {
-        if (!write)
-            return NULL;
-
-        auto event = df::allocate<df::block_square_event_designation_priorityst>();
-        block->block_events.push_back((df::block_square_event*)event);
-        return event;
-    }
-    return events[0];
-}
-
 bool MapExtras::Block::setDesignationAt(df::coord2d p, df::tile_designation des, int32_t priority)
 {
     if(!valid) return false;
@@ -329,7 +313,7 @@ int32_t MapExtras::Block::priorityAt(df::coord2d pos)
     if (!block)
         return false;
 
-    if (auto event = getPriorityEvent(block, false))
+    if (auto event = Maps::getPriorityEvent(block))
         return event->priority[pos.x % 16][pos.y % 16];
 
     return 0;
@@ -340,7 +324,7 @@ bool MapExtras::Block::setPriorityAt(df::coord2d pos, int32_t priority)
     if (!block || priority <= 0)
         return false;
 
-    auto event = getPriorityEvent(block, true);
+    auto event = Maps::getPriorityEvent(block, true);
     event->priority[pos.x % 16][pos.y % 16] = priority;
     return true;
 }

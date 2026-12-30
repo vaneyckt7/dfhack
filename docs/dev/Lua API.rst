@@ -3021,6 +3021,38 @@ Constructions module
   Properly inserts the given construction into the game. Returns false and fails
   to insert if there was already a construction at the position.
 
+Designations module
+-------------------
+
+* ``dfhack.designations.markPlant(plant[, priority])``
+
+  Designates a tree for felling or a shrub for gathering. ``priority`` is the
+  level that DF shows, from 1 (first) to 7 (last), and defaults to 4. Returns
+  *false* and changes nothing if the plant is already marked.
+
+* ``dfhack.designations.unmarkPlant(plant)``
+
+  Removes the designation and its priority, and cancels the job if there is one.
+  Returns *false* if the plant is not marked.
+
+* ``dfhack.designations.canMarkPlant(plant)``
+* ``dfhack.designations.canUnmarkPlant(plant)``
+
+  Return whether ``markPlant`` or ``unmarkPlant`` would change the plant.
+
+* ``dfhack.designations.isPlantMarked(plant)``
+
+  Returns whether the plant is designated or has a felling or gathering job.
+
+* ``dfhack.designations.getPlantPriority(plant)``
+
+  Returns the priority (1 to 7) of a marked plant, or 0 if the plant is not
+  marked or has no priority.
+
+* ``dfhack.designations.getPlantDesignationTile(plant)``
+
+  Returns the *x, y, z* of the tile that is designated for this plant.
+
 Kitchen module
 --------------
 

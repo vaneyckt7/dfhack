@@ -408,6 +408,10 @@ extern DFHACK_EXPORT bool SortBlockEvents(df::map_block *block,
     std::vector<df::block_square_event_designation_priorityst *> *priorities = 0
 );
 
+// Get the event that holds the priority of each designated tile in the block. A priority is 1000 times the level (1-7)
+// that DF shows, or 0 if not set. If the block has no such event, add one if create is set, otherwise return NULL.
+DFHACK_EXPORT df::block_square_event_designation_priorityst *getPriorityEvent(df::map_block *block, bool create = false);
+
 // Add spatters at the specified location, returning the amount that couldn't be placed (e.g. due to overflow)
 extern DFHACK_EXPORT int32_t addMaterialSpatter (df::coord pos, int16_t mat, int32_t matg, df::matter_state state, int32_t amount);
 extern DFHACK_EXPORT int32_t addItemSpatter (df::coord pos, df::item_type i_type, int16_t i_subtype, int16_t i_subcat1, int32_t i_subcat2, int32_t print_variant, int32_t amount);
