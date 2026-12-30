@@ -79,6 +79,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``argparse``: the error for an unknown commandline option now suggests the most similar valid option (e.g. ``--depth``: did you mean ``--maxdepth``?) (issue #2289)
 
 ## Removed
 

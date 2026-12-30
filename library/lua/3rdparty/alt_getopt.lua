@@ -22,8 +22,9 @@
 -- based on https://github.com/LuaDist/alt-getopt/blob/master/alt_getopt.lua
 -- MIT licence
 -- modified to support negative numbers as non-options, to aggregate non-options
--- for return, and to call error/qerror instead of os.exit on error. can be used
--- directly or via the utils.processArgsGetopt() wrapper.
+-- for return, to call error/qerror instead of os.exit on error, and to suggest a
+-- similar option for an unknown one. can be used directly or via the
+-- utils.processArgsGetopt() wrapper.
 --
 -- sh_opts should be in standard getopt format: a string of letters that
 -- represent options, each followed by a colon if that option takes an argument.
@@ -60,9 +61,60 @@ local function get_opt_map(opts)
     return options
 end
 
+-- number of single-character edits (add, remove, replace, or swap two neighbors)
+-- that turn string a into string b
+---@nodiscard
+---@param a string
+---@param b string
+---@return integer
+local function get_edit_distance(a, b)
+    local dist = {}
+    for i=0,#a do dist[i] = {[0]=i} end
+    for j=1,#b do dist[0][j] = j end
+    for i=1,#a do
+        for j=1,#b do
+            local a_char, b_char = a:byte(i), b:byte(j)
+            dist[i][j] = math.min(dist[i-1][j] + 1, dist[i][j-1] + 1,
+                                  dist[i-1][j-1] + (a_char == b_char and 0 or 1))
+            if i > 1 and j > 1 and a_char == b:byte(j-1) and a:byte(i-1) == b_char then
+                dist[i][j] = math.min(dist[i][j], dist[i-2][j-2] + 1)
+            end
+        end
+    end
+    return dist[#a][#b]
+end
+
+-- returns text to append to the error for an unknown option: the most similar
+-- valid option, or an empty string if none is similar. an option is similar if
+-- at most a third of the letters are wrong (tabel -> table) or if it contains
+-- what the user typed (depth -> maxdepth)
+---@nodiscard
+---@param options table<string, any> valid option names are the keys
+---@param opt string
+---@return string
+function get_suggestion(options, opt)
+    -- one or two letters are part of too many names to guess from
+    if #opt < 3 then return '' end
+    opt = opt:lower()
+    local best, best_dist
+    for name in pairs(options) do
+        local lower_name = name:lower()
+        local dist = get_edit_distance(opt, lower_name)
+        if (dist <= #opt // 3 or lower_name:find(opt, 1, true)) and
+            -- pairs() has no fixed order, so equally similar names go by alphabet
+            (not best or dist < best_dist or (dist == best_dist and name < best))
+        then
+            best, best_dist = name, dist
+        end
+    end
+    return best and ('; did you mean "--%s"?'):format(best) or ''
+end
+
+---@param options table<string, string|integer>
 ---@param opt string|integer
-local function err_unknown_opt(opt)
-    qerror(string.format('Unknown option "-%s%s"', #opt > 1 and '-' or '', opt))
+local function err_unknown_opt(options, opt)
+    qerror(string.format('Unknown option "-%s%s"%s', #opt > 1 and '-' or '', opt,
+                         get_suggestion(options, opt)))
 end
 
 -- resolve aliases into their canonical forms
@@ -72,14 +124,14 @@ end
 ---@return integer
 local function canonicalize(options, opt)
     if not options[opt] then
-        err_unknown_opt(opt)
+        err_unknown_opt(options, opt)
     end
 
     while type(options[opt]) == 'string' do
         opt = options[opt]
 
         if not options[opt] then
-             err_unknown_opt(opt)
+             err_unknown_opt(options, opt)
         end
     end
 

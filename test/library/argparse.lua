@@ -165,6 +165,44 @@ function test.processArgsGetopt_parsing_errors()
                        'fail to pass value to long param that requires one')
 end
 
+function test.suggest_similar_option()
+    local function get_errors(names, arg)
+        local actions, valid_args = {}, {}
+        for _,name in ipairs(names) do
+            table.insert(actions, {nil, name, handler=function() end})
+            valid_args[name] = true
+        end
+        local _, err = pcall(argparse.processArgs, {arg}, valid_args)
+        local _, getopt_err = pcall(argparse.processArgsGetopt, {arg}, actions)
+        return tostring(err), tostring(getopt_err)
+    end
+
+    local function expect_suggestion(expected, names, arg)
+        for _,err in ipairs{get_errors(names, arg)} do
+            expect.str_find(('did you mean "--%s"?'):format(expected):escape_pattern(), err, arg)
+        end
+    end
+
+    local names = {'help', 'maxdepth', 'maxLength', 'table', 'dry-run'}
+    expect_suggestion('maxdepth', names, '--depth')
+    expect_suggestion('maxLength', names, '--length')
+    expect_suggestion('maxdepth', names, '--max-depth')
+    expect_suggestion('table', names, '--tabel')
+    expect_suggestion('dry-run', names, '--dryrun')
+    expect_suggestion('help', names, '--HELP')
+    expect_suggestion('help', names, '---help')
+    expect_suggestion('maxdepth', names, '--max') -- fewest letters missing
+    -- equally similar; with many names, a wrong pick by pairs() order rarely passes
+    expect_suggestion('bat', {'cat', 'fat', 'hat', 'mat', 'bat', 'pat', 'sat', 'vat'}, '--rat')
+
+    for _,arg in ipairs{'--tame', '--he', '--%a+'} do
+        for _,err in ipairs{get_errors(names, arg)} do
+            expect.str_find(arg:sub(3):escape_pattern(), err, arg)
+            expect.nil_(err:find('did you mean', 1, true), arg)
+        end
+    end
+end
+
 function test.processArgsGetopt_long_opt_without_short_opt()
     local var = false
     local nonoptions = argparse.processArgsGetopt(
