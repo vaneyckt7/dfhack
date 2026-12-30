@@ -218,6 +218,7 @@ Flags::
 Properties::
 
     tameable
+    butcherable
 
 Settings files::
 
@@ -231,6 +232,11 @@ Example commands for a stockpile of empty cages::
 Or, using the flag for the same effect::
 
     stockpiles import cat_animals -f cages
+
+Example commands for a stockpile of animals that can't be tamed::
+
+    stockpiles import cat_animals
+    stockpiles import -m disable -f tameable,cages,traps cat_animals
 
 Armor stockpile adjustments
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -327,6 +333,23 @@ Corpse stockpile adjustments
 Properties::
 
     tameable
+    butcherable
+
+Example command for a stockpile of corpses that your butchers can use::
+
+    stockpiles import cat_corpses -f butcherable
+
+Or, for all the other corpses::
+
+    stockpiles import cat_corpses
+    stockpiles import -m disable -f butcherable cat_corpses
+
+Notes:
+
+* ``butcherable`` leaves out creatures that can learn, like goblins and trolls,
+  and creatures that DF marks as not butcherable, like most vermin. It looks at
+  the species only: DF still leaves some of their corpses alone, such as those of
+  your own pets and livestock, and those that are rotten or too small.
 
 Finished goods stockpile adjustments
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -468,6 +491,7 @@ Flags and subcategory prefixes::
 Properties::
 
     tameable
+    butcherable
 
 Settings files::
 
