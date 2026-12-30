@@ -1049,6 +1049,18 @@ void VeinGenerator::write_tiles()
     }
 }
 
+// Aquifer water flows out sideways and down, never up
+static bool wouldAquiferLeak(MapCache &map, df::coord pos)
+{
+    auto is_open = [&](int dx, int dy, int dz) {
+        df::coord p = pos + df::coord(dx,dy,dz);
+        // The ground under a construction or ice can be solid while the tile itself is open, or the other way around
+        return FlowPassable(map.tiletypeAt(p)) || FlowPassable(map.baseTiletypeAt(p));
+    };
+    return is_open(0,0,0) || is_open(0,0,-1) ||
+        is_open(0,-1,0) || is_open(-1,0,0) || is_open(1,0,0) || is_open(0,1,0);
+}
+
 void VeinGenerator::write_block_tiles(Block *b, df::coord2d column, int z)
 {
     bool aquifer = b->getRaw()->flags.bits.has_aquifer;
@@ -1091,6 +1103,10 @@ void VeinGenerator::write_block_tiles(Block *b, df::coord2d column, int z)
                     vein = (df::inclusion_type)block->veintype[x][y];
                     ok = b->setStoneAt(tile, tt, mat, vein, true, true);
                 }
+
+                // Don't add leaks, but keep the ones that are already there, e.g. where the player dug
+                if (aquifer_tile && !b->getFlagAt(tile, df::tile_designation::mask_water_table))
+                    aquifer_tile = !wouldAquiferLeak(map, df::coord(x+column.x*16, y+column.y*16, z));
 
                 if (aquifer)
                     b->setFlagAt(tile, df::tile_designation::mask_water_table, aquifer_tile);
