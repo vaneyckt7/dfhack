@@ -9,8 +9,10 @@
 #include "modules/Gui.h"
 #include "modules/Units.h"
 
+#include "df/building_civzonest.h"
 #include "df/gamest.h"
 #include "df/unit.h"
+#include "df/unit_relationship_type.h"
 #include "df/widget_unit_list.h"
 #include "df/world.h"
 
@@ -72,6 +74,28 @@ static bool do_work_animal_assignment_filter(item_or_unit elem) {
     return do_filter("plugins.sort.info", "do_work_animal_assignment_filter", elem);
 }
 
+static bool sort_has_bedroom(df::unit *unit) {
+    CHECK_NULL_POINTER(unit);
+
+    auto spouse_id = unit->relationship_ids[df::unit_relationship_type::Spouse];
+
+    // don't loop over buildings.other.ZONE_BEDROOM: it can still list a deleted zone, and reading it crashes.
+    // a zone names only one owner, but the owner's spouse shares the bedroom
+    for (auto bld : world->buildings.all) {
+        if (bld->getType() != df::building_type::Civzone) continue;
+        auto zone = static_cast<df::building_civzonest *>(bld);
+        auto owner_id = zone->assigned_unit_id;
+        if (zone->type == df::civzone_type::Bedroom && owner_id != -1 && (owner_id == unit->id || owner_id == spouse_id))
+            return true;
+    }
+    return false;
+}
+
+static bool do_bedroom_filter(item_or_unit elem) {
+    if (std::holds_alternative<df::item*>(elem)) return false;
+    return sort_has_bedroom(std::get<df::unit*>(elem));
+}
+
 static int32_t our_filter_idx(filter_func* filter, df::widget_unit_list* unitlist)
 {
     int32_t idx = 0;
@@ -93,7 +117,7 @@ static int32_t our_filter_idx(filter_func* filter, df::widget_unit_list* unitlis
     return -1;
 }
 
-static df::widget_unit_list* get_squad_unit_list() {
+static df::widget_unit_list* get_unit_selector_list() {
     return virtual_cast<df::widget_unit_list>(
         Gui::getWidget(&game->main_interface.unit_selector, "Unit selector"));
 }
@@ -175,6 +199,7 @@ static void remove_filter_function(color_ostream &out, filter_func* filter, cons
         DEBUG(log,out).print("removing {} filter function\n", which);
         filter_vec_type *filter_vec = reinterpret_cast<filter_vec_type *>(&unitlist->filter_func);
         vector_erase_at(*filter_vec, idx);
+        unitlist->sort_flags.bits.NEEDS_RESORTED = true; // otherwise the units it hid stay hidden
     }
 }
 
@@ -188,8 +213,9 @@ static void remove_sort_function(color_ostream &out, const char *which, df::widg
 }
 
 DFhackCExport command_result plugin_shutdown(color_ostream &out) {
-    if (auto unitlist = get_squad_unit_list()) {
+    if (auto unitlist = get_unit_selector_list()) {
         remove_filter_function(out, do_squad_filter, "squad", unitlist);
+        remove_filter_function(out, do_bedroom_filter, "bedroom", unitlist);
         remove_sort_function(out, "squad", unitlist);
     }
 
@@ -214,7 +240,7 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
 //
 
 static void sort_set_squad_filter_fn(color_ostream &out) {
-    auto unitlist = get_squad_unit_list();
+    auto unitlist = get_unit_selector_list();
     if (unitlist && our_filter_idx(do_squad_filter, unitlist) == -1) {
         DEBUG(log).print("adding squad filter function\n");
         auto filter_vec = reinterpret_cast<filter_vec_type *>(&unitlist->filter_func);
@@ -223,6 +249,20 @@ static void sort_set_squad_filter_fn(color_ostream &out) {
         auto partitions_vec = reinterpret_cast<filter_vec_type *>(&unitlist->partitions);
         partitions_vec->clear();
         unitlist->sort_flags.bits.NEEDS_RESORTED = true;
+    }
+}
+
+static void sort_set_bedroom_filter(color_ostream &out, bool enable) {
+    auto unitlist = get_unit_selector_list();
+    if (!unitlist || enable == (our_filter_idx(do_bedroom_filter, unitlist) != -1))
+        return;
+    if (enable) {
+        DEBUG(log).print("adding bedroom filter function\n");
+        auto filter_vec = reinterpret_cast<filter_vec_type *>(&unitlist->filter_func);
+        filter_vec->emplace_back(do_bedroom_filter);
+        unitlist->sort_flags.bits.NEEDS_RESORTED = true;
+    } else {
+        remove_filter_function(out, do_bedroom_filter, "bedroom", unitlist);
     }
 }
 
@@ -245,7 +285,7 @@ static void sort_set_work_animal_assignment_filter_fn(color_ostream &out, df::wi
 }
 
 static void sort_set_sort_fn(color_ostream &out) {
-    auto unitlist = get_squad_unit_list();
+    auto unitlist = get_unit_selector_list();
     if (!unitlist)
         return;
     DEBUG(log).print("adding squad sort function\n");
@@ -256,7 +296,7 @@ static void sort_set_sort_fn(color_ostream &out) {
 }
 
 static bool sort_get_sort_active(color_ostream &out) {
-    auto unitlist = get_squad_unit_list();
+    auto unitlist = get_unit_selector_list();
     if (!unitlist)
         return false;
     std::vector<sort_entry> *sorting_by = reinterpret_cast<std::vector<sort_entry> *>(&unitlist->sorting_by);
@@ -272,10 +312,12 @@ static bool sort_is_interviewed(color_ostream &out, df::unit *unit) {
 
 DFHACK_PLUGIN_LUA_FUNCTIONS{
     DFHACK_LUA_FUNCTION(sort_set_squad_filter_fn),
+    DFHACK_LUA_FUNCTION(sort_set_bedroom_filter),
     DFHACK_LUA_FUNCTION(sort_set_justice_filter_fn),
     DFHACK_LUA_FUNCTION(sort_set_work_animal_assignment_filter_fn),
     DFHACK_LUA_FUNCTION(sort_set_sort_fn),
     DFHACK_LUA_FUNCTION(sort_get_sort_active),
     DFHACK_LUA_FUNCTION(sort_is_interviewed),
+    DFHACK_LUA_FUNCTION(sort_has_bedroom),
     DFHACK_LUA_END
 };

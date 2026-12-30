@@ -161,3 +161,59 @@ function test.selecting_unit_centers_map()
     end
     expect.true_(matched)
 end
+
+function test.bedroom_filter_follows_toggle()
+    local w = overlay.get_state().db['sort.bedroom_filter'].widget
+    local toggle = w.subviews.only_without_bedroom
+    local set_filter = mock.func()
+    mock.patch(require('plugins.sort'), 'sort_set_bedroom_filter', set_filter, function()
+        dfhack.with_finalize(function() toggle:setOption(false) end, function()
+            for _,enabled in ipairs{false, true} do
+                toggle:setOption(enabled)
+                w:render(gui.Painter.new())
+            end
+            w:overlay_ondisable()
+        end)
+    end)
+    expect.table_eq({{false}, {true}, {false}}, set_filter.call_args)
+end
+
+function test.has_bedroom()
+    local has_bedroom = require('plugins.sort').sort_has_bedroom
+    local buildings = df.global.world.buildings
+    local OWNER_ID, SPOUSE_ID, SINGLE_ID, UNLISTED_OWNER_ID = 2000000001, 2000000002, 2000000003, 2000000004
+    local objs = {}
+
+    local function new_unit(id, spouse_id)
+        local unit = df.unit:new()
+        table.insert(objs, unit)
+        unit.id = id
+        unit.relationship_ids.Spouse = spouse_id
+        return unit
+    end
+    local function new_zone(zone_type, owner_id)
+        local zone = df.building_civzonest:new()
+        table.insert(objs, zone)
+        zone.type = zone_type
+        zone.assigned_unit_id = owner_id
+        return zone
+    end
+
+    local num_all, num_bedrooms = #buildings.all, #buildings.other.ZONE_BEDROOM
+    dfhack.with_finalize(function()
+        buildings.all:resize(num_all)
+        buildings.other.ZONE_BEDROOM:resize(num_bedrooms)
+        for _,obj in ipairs(objs) do obj:delete() end
+    end, function()
+        buildings.all:insert('#', new_zone(df.civzone_type.Bedroom, OWNER_ID))
+        buildings.all:insert('#', new_zone(df.civzone_type.Bedroom, -1))
+        buildings.all:insert('#', new_zone(df.civzone_type.Office, SINGLE_ID))
+        -- stands in for a deleted zone: a really deleted one would crash the tests instead of failing this one
+        buildings.other.ZONE_BEDROOM:insert('#', new_zone(df.civzone_type.Bedroom, UNLISTED_OWNER_ID))
+
+        expect.true_(has_bedroom(new_unit(OWNER_ID, SPOUSE_ID)), 'owner')
+        expect.true_(has_bedroom(new_unit(SPOUSE_ID, OWNER_ID)), 'spouse of the owner')
+        expect.false_(has_bedroom(new_unit(SINGLE_ID, -1)), 'no spouse, only owns an office')
+        expect.false_(has_bedroom(new_unit(UNLISTED_OWNER_ID, -1)), 'owner of a deleted bedroom')
+    end)
+end

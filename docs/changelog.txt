@@ -136,6 +136,7 @@ Template for new versions:
 - Linux: the ``dfhack`` launcher now lists the libraries that DF or DFHack needs but that are missing, damaged or too old, and suggests how to get them (issue #3796)
 - Windows builds: ``set_df_path.bat`` replaces ``set_df_path.vbs``, since Microsoft is removing VBScript from Windows (issue #3897)
 - `stocks`: new ``auto-collapse`` toggle on the stocks page: item lists start out collapsed when you select a category (issue #3905)
+- `sort`: the bedroom assignment panel can now list only units that do not have a bedroom yet
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
