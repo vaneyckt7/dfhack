@@ -135,6 +135,7 @@ Template for new versions:
 - `seedwatch`: no longer allows cooking a plant again if you forbade cooking it yourself, e.g. to keep it for brewing; only its seeds are allowed again (issue #3636)
 - Linux: the ``dfhack`` launcher now lists the libraries that DF or DFHack needs but that are missing, damaged or too old, and suggests how to get them (issue #3796)
 - Windows builds: ``set_df_path.bat`` replaces ``set_df_path.vbs``, since Microsoft is removing VBScript from Windows (issue #3897)
+- `stocks`: new ``auto-collapse`` toggle on the stocks page: item lists start out collapsed when you select a category (issue #3905)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
