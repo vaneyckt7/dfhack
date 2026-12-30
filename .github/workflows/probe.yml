@@ -10,7 +10,9 @@ jobs:
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || for /d %%D in ("C:\Program Files\Microsoft Visual Studio\*") do call "%%D\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           cl /nologo /EHsc /D_CRT_SECURE_NO_WARNINGS probe.cpp user32.lib || exit /b 1
+          cl /nologo /EHsc /DGUI /D_CRT_SECURE_NO_WARNINGS probe.cpp user32.lib /Fe:gui.exe /link /SUBSYSTEM:WINDOWS || exit /b 1
           ver
-          for %%m in (none cls cls-inherit ansi ansi-vt fill) do probe.exe %%m own.log
+          for %%m in (none cls cls-inherit ansi ansi-vt fill both) do probe.exe %%m own.log
+          for %%m in (gui-old gui-new gui-both) do start /wait gui.exe %%m own.log
           type own.log
-          for %%m in (none cls ansi ansi-vt fill) do probe.exe pty %%m
+          for %%m in (none cls ansi ansi-vt fill both) do probe.exe pty %%m

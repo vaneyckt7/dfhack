@@ -27,16 +27,18 @@ static void setup(bool inherit) {
     SetStdHandle(STD_OUTPUT_HANDLE,out); SetStdHandle(STD_ERROR_HANDLE,out); SetStdHandle(STD_INPUT_HANDLE,in);
     con=_fdopen(_open_osfhandle((intptr_t)out,_O_TEXT),"w"); setvbuf(con,NULL,_IONBF,0);
 }
+static bool gui_cls(const std::string&m){return m=="gui-old"||m=="gui-new";}
 static std::string clear(const std::string &m) {
     char b[100]="";
     if (m=="none") ;
-    else if (m=="cls"||m=="cls-inherit") sprintf(b,"system=%d",system("cls"));
+    else if (m=="cls"||gui_cls(m)||m=="cls-inherit") sprintf(b,"system=%d",system("cls"));
     else if (m=="ansi") fputs("\x1b[2J\x1b[3J\x1b[H",con);
     else if (m=="ansi-vt") {
         DWORD mode=0; GetConsoleMode(out,&mode); BOOL ok=SetConsoleMode(out,mode|ENABLE_VIRTUAL_TERMINAL_PROCESSING);
         fputs("\x1b[2J\x1b[3J\x1b[H",con); SetConsoleMode(out,mode); sprintf(b,"mode was %lu, vt ok=%d",mode,ok);
     }
     else if (m=="fill") fill_clear();
+    else if (m=="both"||m=="gui-both") { DWORD mode=0; GetConsoleMode(out,&mode); SetConsoleMode(out,mode|ENABLE_VIRTUAL_TERMINAL_PROCESSING); fputs("\x1b[2J\x1b[3J",con); SetConsoleMode(out,mode); fill_clear(); }
     return b;
 }
 static void text() { for (int i=0;i<300;i++) fprintf(con,"line %d\n",i); }
@@ -62,13 +64,18 @@ static int pty(const char *exe,const std::string &m) {
     size_t p=r.s.find("line 299"); std::string tail=p==std::string::npos?r.s:r.s.substr(p+8), e; for(char c:tail){ if(c==27)e+="\\e"; else if(c<32){char q[8];sprintf(q,"\\x%02x",c);e+=q;} else e+=c; if(e.size()>300)break;}
     printf("pty %-11s scrollback cleared (ESC[3J sent to terminal): %s | after last line: %s\n",m.c_str(),tail.find("\x1b[3J")!=std::string::npos?"YES":"no",e.c_str()); return 0;
 }
-int main(int c,char**v) {
+static int run(int c,char**v) {
     std::string m=v[1];
     if(m=="pty") return pty(v[0],v[2]);
     if(m=="child"){ setup(false); text(); clear(v[2]); fputs("AFTER\n",con); return 0; }
-    logf_=fopen(v[2],"a"); FreeConsole(); if(!AllocConsole()){fprintf(logf_,"AllocConsole %lu\n",GetLastError());return 1;}
-    setup(m=="cls-inherit");
+    logf_=fopen(v[2],"a"); bool gui=m.rfind("gui-",0)==0; if(gui){ freopen("stdout.log","w",stdout); freopen("stderr.log","w",stderr);} else FreeConsole(); if(!AllocConsole()){fprintf(logf_,"AllocConsole %lu\n",GetLastError());return 1;}
+    if(m=="gui-old"){ out=GetStdHandle(STD_OUTPUT_HANDLE); con=_fdopen(_open_osfhandle((intptr_t)out,_O_TEXT),"w"); setvbuf(con,NULL,_IONBF,0);} else setup(m=="cls-inherit"); // gui-old: before #6060
     CONSOLE_SCREEN_BUFFER_INFO i; GetConsoleScreenBufferInfo(out,&i); i.dwSize.Y=999; SetConsoleScreenBufferSize(out,i.dwSize);
     text(); SHORT t; int before=nonblank(t); std::string info=clear(m); int after=nonblank(t); GetConsoleScreenBufferInfo(out,&i);
-    fprintf(logf_,"%-11s nonblank %d -> %d (first row %d) cursor %d,%d window top %d %s\n",m.c_str(),before,after,t,i.dwCursorPosition.X,i.dwCursorPosition.Y,i.srWindow.Top,info.c_str()); fclose(logf_);
+    fprintf(logf_,"%-11s nonblank %d -> %d (first row %d) cursor %d,%d window top %d %s\n",m.c_str(),before,after,t,i.dwCursorPosition.X,i.dwCursorPosition.Y,i.srWindow.Top,info.c_str()); if(gui){fflush(stdout); FILE*f=fopen("stdout.log","rb"); int ch,ff=0; while(f&&(ch=fgetc(f))!=EOF) if(ch==12) ff++; fprintf(logf_,"            fd(stdout)=%d fd(con)=%d form feeds in stdout.log: %d\n",_fileno(stdout),_fileno(con),ff);} fclose(logf_); return 0;
 }
+#ifdef GUI
+int WINAPI WinMain(HINSTANCE,HINSTANCE,LPSTR,int){return run(__argc,__argv);}
+#else
+int main(int c,char**v){return run(c,v);}
+#endif
