@@ -97,6 +97,7 @@ function registerReaction(reaction_name,callback)
     dfhack.onStateChange.eventful=unregall
 end
 
+local shown_sidebar
 function registerSidebar(shop_name,callback)
     if type(callback)=="function" then
         _registeredStuff.customSidebar=_registeredStuff.customSidebar or {}
@@ -105,15 +106,15 @@ function registerSidebar(shop_name,callback)
         dfhack.onStateChange.eventful=unregall
     else
         local function drawSidebar( wshop )
-            local valid_focus="dwarfmode/QueryBuilding"
-            local another_overlay="dfhack/lua/WorkshopOverlay"
-            if wshop:getMaxBuildStage()==wshop:getBuildStage() then
-                local sidebar=callback{workshop=wshop}
-                if string.sub(dfhack.gui.getCurFocus(true),1,#another_overlay)==another_overlay then
-                    dfhack.screen.dismiss(dfhack.gui.getCurViewscreen(true))
+            -- DF also fills the list for each submenu and on "Back"; it is only empty on "Add new task"
+            if #df.global.game.main_interface.building.button==0 then
+                -- the previous sidebar can still be open: a ZScreen lets clicks through to the workshop
+                if shown_sidebar and shown_sidebar:isActive() then
+                    shown_sidebar:dismiss()
                 end
-                if string.sub(dfhack.gui.getCurFocus(true),1,#valid_focus)==valid_focus then
-                    sidebar:show(dfhack.gui.getCurViewscreen(true))
+                if dfhack.gui.matchFocusString("dwarfmode/ViewSheets/BUILDING",dfhack.gui.getDFViewscreen(true)) then
+                    shown_sidebar=callback{workshop=wshop}
+                    shown_sidebar:show()
                 end
             end
         end

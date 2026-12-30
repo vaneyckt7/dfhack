@@ -7604,9 +7604,13 @@ Functions
 
 5. ``registerSidebar(shop_name,callback)``
 
-  Enable callback when sidebar for ``shop_name`` is drawn. Useful for custom workshop views,
-  e.g., using gui.dwarfmode lib. Also accepts a ``class`` instead of function as callback.
-  Best used with ``gui.dwarfmode`` class ``WorkshopOverlay``.
+  Enable callback when DF fills the task list of a ``shop_name`` workshop or furnace: on ``Add new task``, for each
+  submenu, and on ``Back``. Useful for custom workshop views. Also accepts a ``class`` derived from ``gui.Screen``
+  (e.g., ``gui.ZScreen``) instead of a function as callback. An instance is then created and shown, only on
+  ``Add new task``. Declare ``workshop`` in the ``ATTRS`` of the class to get the building. The instance can stay open
+  after the building is removed, and using ``workshop`` can then crash the game. Keep ``workshop.id`` in ``init``, and
+  get the building with ``df.building.find(id)`` later; it returns ``nil`` once the building is gone. The new instance
+  replaces the previous one if that is still open.
 
 Examples
 --------
