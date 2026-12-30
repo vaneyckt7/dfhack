@@ -121,6 +121,7 @@ try:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE)
         out, err = process.communicate()
+        open('df-stdout.log', 'wb').write(out)
         if err:
             print('WARN: DF produced stderr: ' + repr(err[:5000]))
             with open('df-raw-stderr.log', 'wb') as f:

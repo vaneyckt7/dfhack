@@ -10,57 +10,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - {name: 'none', tests: '/enum_attrs:'}
-        - {name: 'all-dfhack', tests: '/argparse: /autobutcher: /autolabor: /buildingplan: /cleanowned: /designations_thick_trees: /dig: /eventful_fortress: /eventful%-report: /eventful%-unit%-left: /filesystem: /misc: /seedwatch: /stockpiles: /tiletypes: /widgets: /widgets%.EditField:'}
-        - {name: 'all-scripts', tests: '/adaptation: /add%-recipe: /autochop: /autonick: /bedrooms: /blood%-del: /blueprint%-z%-levels: /build_unit: /claim: /create%-item: /design: /design%-shapes: /exterminate: /gm%-editor: /liquids: /necronomicon: /notify: /prioritize: /quickfort%-anchor: /reaction%-trigger: /ready_to_trade: /remove%-wear: /repeat: /repeat%-delay: /save%-output: /siren: /sync%-windmills: /unforbid: /unpossess:'}
-        - {name: 'all-both', tests: '/argparse: /autobutcher: /autolabor: /buildingplan: /cleanowned: /designations_thick_trees: /dig: /eventful_fortress: /eventful%-report: /eventful%-unit%-left: /filesystem: /misc: /seedwatch: /stockpiles: /tiletypes: /widgets: /widgets%.EditField: /adaptation: /add%-recipe: /autochop: /autonick: /bedrooms: /blood%-del: /blueprint%-z%-levels: /build_unit: /claim: /create%-item: /design: /design%-shapes: /exterminate: /gm%-editor: /liquids: /necronomicon: /notify: /prioritize: /quickfort%-anchor: /reaction%-trigger: /ready_to_trade: /remove%-wear: /repeat: /repeat%-delay: /save%-output: /siren: /sync%-windmills: /unforbid: /unpossess:'}
-        - {name: 'argparse', tests: '/argparse:'}
-        - {name: 'autobutcher', tests: '/autobutcher:'}
-        - {name: 'autolabor', tests: '/autolabor:'}
-        - {name: 'buildingplan', tests: '/buildingplan:'}
-        - {name: 'cleanowned', tests: '/cleanowned:'}
-        - {name: 'designations_thick_trees', tests: '/designations_thick_trees:'}
-        - {name: 'dig', tests: '/dig:'}
-        - {name: 'eventful_fortress', tests: '/eventful_fortress:'}
-        - {name: 'eventful-report', tests: '/eventful%-report:'}
-        - {name: 'eventful-unit-left', tests: '/eventful%-unit%-left:'}
-        - {name: 'filesystem', tests: '/filesystem:'}
-        - {name: 'seedwatch', tests: '/seedwatch:'}
-        - {name: 'stockpiles', tests: '/stockpiles:'}
-        - {name: 'tiletypes', tests: '/tiletypes:'}
-        - {name: 'widgets', tests: '/widgets:'}
-        - {name: 'widgets.EditField', tests: '/widgets%.EditField:'}
-        - {name: 'adaptation', tests: '/adaptation:'}
-        - {name: 'add-recipe', tests: '/add%-recipe:'}
-        - {name: 'autochop', tests: '/autochop:'}
-        - {name: 'autonick', tests: '/autonick:'}
-        - {name: 'bedrooms', tests: '/bedrooms:'}
-        - {name: 'blood-del', tests: '/blood%-del:'}
-        - {name: 'blueprint-z-levels', tests: '/blueprint%-z%-levels:'}
-        - {name: 'build_unit', tests: '/build_unit:'}
-        - {name: 'claim', tests: '/claim:'}
-        - {name: 'create-item', tests: '/create%-item:'}
-        - {name: 'design', tests: '/design:'}
-        - {name: 'design-shapes', tests: '/design%-shapes:'}
-        - {name: 'exterminate', tests: '/exterminate:'}
-        - {name: 'gm-editor', tests: '/gm%-editor:'}
-        - {name: 'liquids', tests: '/liquids:'}
-        - {name: 'necronomicon', tests: '/necronomicon:'}
-        - {name: 'notify', tests: '/notify:'}
-        - {name: 'prioritize', tests: '/prioritize:'}
-        - {name: 'quickfort-anchor', tests: '/quickfort%-anchor:'}
-        - {name: 'reaction-trigger', tests: '/reaction%-trigger:'}
-        - {name: 'ready_to_trade', tests: '/ready_to_trade:'}
-        - {name: 'remove-wear', tests: '/remove%-wear:'}
-        - {name: 'repeat', tests: '/repeat:'}
-        - {name: 'repeat-delay', tests: '/repeat%-delay:'}
-        - {name: 'save-output', tests: '/save%-output:'}
-        - {name: 'siren', tests: '/siren:'}
-        - {name: 'sync-windmills', tests: '/sync%-windmills:'}
-        - {name: 'unforbid', tests: '/unforbid:'}
-        - {name: 'unpossess', tests: '/unpossess:'}
+        - {name: control-batch2, run: '52651978494', how: ''}
+        - {name: batch3, run: '52761155623', how: ''}
+        - {name: batch3-gdb, run: '52761155623', how: '--gdb'}
+        - {name: batch3-valgrind, run: '52761155623', how: '--valgrind'}
     steps:
-    - run: sudo apt-get update && sudo apt-get install libsdl2-2.0-0 libsdl2-image-2.0-0
+    - run: sudo apt-get update && sudo apt-get install libsdl2-2.0-0 libsdl2-image-2.0-0 gdb valgrind
     - uses: actions/checkout@v4
     - run: echo DF_VERSION="$(sh ci/get-df-version.sh)" >>$GITHUB_ENV
     - uses: actions/cache/restore@v4
@@ -74,16 +29,27 @@ jobs:
       with:
         name: test-gcc-11
         path: DF
-        run-id: 52761155623
+        run-id: ${{ matrix.run }}
         github-token: ${{ github.token }}
     - run: if [ -f DF/test-gcc-11.tar.bz2 ]; then tar xjf DF/test-gcc-11.tar.bz2 -C DF; fi
     - run: Xvfb :0 -screen 0 1600x1200x24 &
     - name: Run the tests and close the game
-      timeout-minutes: 8
+      timeout-minutes: 45
       env:
         DISPLAY: ":0"
         TERM: xterm-256color
+        DF_VALGRIND_OPTS: --num-callers=40 --error-limit=no
       run: |
-        python ci/run-tests.py --keep-status DF -t ${{ matrix.tests }} > out.txt 2>&1 || true
-        cat out.txt; grep -a 'tests passed' DF/stderr.log
+        sed -i "s/gdb \$DF_GDB_OPTS -x gdbcmd.tmp --args/gdb -batch -x gdbcmd.tmp -ex 'handle SIGPIPE SIGUSR1 SIGUSR2 nostop noprint pass' -ex run -ex 'bt 60' --args/" DF/dfhack
+        grep -n 'gdb -batch' DF/dfhack
+        [ -z "${{ matrix.how }}" ] || sed -i "s/Popen(\[dfhack, /Popen([dfhack, '${{ matrix.how }}', /; s/out\[:5000\]/out[-20000:]/" ci/run-tests.py
+        python ci/run-tests.py --keep-status DF -t /cleanowned: > out.txt 2>&1 || true
+        cat out.txt; grep -a 'tests passed' DF/stderr.log; cp out.txt DF/
         ! grep -a 'DF exited with' out.txt
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.name }}
+        path: |
+          DF/*.log
+          DF/out.txt
