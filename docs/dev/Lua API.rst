@@ -5870,8 +5870,11 @@ Attributes:
 :label_text: The optional text label displayed before the editable text.
 :text: The current contents of the field.
 :text_pen: The pen to draw the text with.
-:on_char: Input validation callback; used as ``on_char(new_char,text)``.
-          If it returns false, the character is ignored.
+:on_char: Input validation callback; used as ``on_char(new_char,text,cursor)``.
+          ``cursor`` is the position in ``text`` where the character will be
+          inserted: ``text:sub(1, cursor-1)`` is the text before it. If some
+          text is selected, this is the start of the selection. If ``on_char``
+          returns false, the character is ignored.
 :on_change: Change notification callback; used as ``on_change(new_text,old_text)``.
 :on_submit: Enter key callback; if set the field will handle the key and call ``on_submit(text)``.
 :key: If specified, the field is disabled until this key is pressed. Must be given as a string.

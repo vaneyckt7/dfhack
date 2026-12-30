@@ -68,6 +68,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `zone`: the search box of the animal assignment screens now decides whether to accept a space by the text before the cursor instead of the end of the text (issue #2892)
 
 ## Misc Improvements
 
@@ -79,6 +80,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``widgets.EditField``: the ``on_char`` callback now also gets the position where the character will be inserted (issue #2892)
 
 ## Removed
 
