@@ -2,6 +2,7 @@ import collections
 import copy
 import itertools
 import os
+import re
 
 from sphinx.errors import ExtensionError, SphinxError, SphinxWarning
 
@@ -69,6 +70,26 @@ def replace_text(string, replacements):
         new_string += string[new_string_end:]
         string = new_string
     return string
+
+def rst_links_to_markdown(string):
+    # `text <https://example.com>`_ -> [text](https://example.com), and a link without text shows its URL
+    def to_markdown(match):
+        if not match[2]:  # ``code``, or an escaped backslash or backtick
+            return match[0]
+        # RST: a backslash makes the next character plain. Before a space it removes the space from the text but keeps it in
+        # the address, which drops all other spaces
+        url = re.sub(r'\\(\S)|(\\\s)|\s', lambda part: part[1] or ('%20' if part[2] else ''), match[2])
+        text = re.sub(r'\\\s|\\(.)', r'\1', match[1]) or url
+        # Reddit does not end a link text at '\\]', so a backslash is written as its character code
+        text = re.sub(r'[][\\<>*_~&^`]', lambda char: '&#92;' if char[0] == '\\' else '\\' + char[0], text)
+        # not (<url>): Reddit ends that at the first ')'. The ';' is escaped because GitHub decodes '&copy;'
+        url = re.sub(r'([\\();])', r'\\\1', url)
+        return '[%s](%s)' % (text, url)
+    # in an entry that spans lines, a backslash at the end of a line works like '\ ' and ignores the next line's indentation
+    string = re.sub(r'\\ *\n *(?=\S)', r'\\ ', string)
+    # RST's '\ ' that joins a link to a word is dropped, except after '!', because '![' starts a Markdown image
+    return re.sub(r'(?s)``.+?``|\\[\\`]|(?:(?<!!)\\ )?`((?:\\.|[^`\\])*?)\s*<(https?://(?:\\.|[^>\\])+)>`__?(?:\\ )?',
+                  to_markdown, string)
 
 class ChangelogEntry(object):
     def __init__(self, text, section, stable_version, dev_version):
@@ -171,11 +192,13 @@ def consolidate_changelog(all_entries):
 
 
 
-def print_changelog(versions, all_entries, path, replace=True, prefix=''):
+def print_changelog(versions, all_entries, path, markdown=False, prefix=''):
     # all_entries: version -> section -> entry
     with write_file_if_changed(path) as f:
         def write(line):
-            if replace:
+            if markdown:
+                line = rst_links_to_markdown(line)
+            else:
                 line = replace_text(line, REPLACEMENTS)
             f.write(prefix + line + '\n')
         for version in versions:
@@ -255,10 +278,10 @@ def generate_changelog(all=False):
                 version_entries = {version: dev_entries[version]}
             print_changelog([version], version_entries,
                 os.path.join(DOCS_ROOT, 'changelogs/%s-github.txt' % version),
-                replace=False)
+                markdown=True)
             print_changelog([version], version_entries,
                 os.path.join(DOCS_ROOT, 'changelogs/%s-reddit.txt' % version),
-                replace=False,
+                markdown=True,
                 prefix='> ')
 
     return entries
