@@ -119,6 +119,7 @@ Template for new versions:
 
 ## Misc Improvements
 - Core: listing the scripts folders, which DFHack does at startup and when a world is loaded, is now several times faster (issue #3097)
+- `seedwatch`: ``seedwatch status`` now also lists watched types that have no usable seeds when their plants or growths are in stock (issue #3129)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

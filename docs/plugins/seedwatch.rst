@@ -26,7 +26,9 @@ Usage
     ``seedwatch clear`` it and start your own if you like.
 ``seedwatch [status]``
     Display whether seedwatch is enabled and prints out the watch list, along
-    with the current seed counts.
+    with the current seed counts. Watched types that have no usable seeds are
+    only listed if you have some of their plants or growths (e.g. fruit) in
+    stock.
 ``seedwatch <type> <target>``
     Adds the specified type to the watchlist (if it's not already there) and
     sets the target number of seeds to the specified number. You can pass the
