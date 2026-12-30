@@ -133,6 +133,7 @@ Template for new versions:
 - ``Designations::getPlantPriority``: returns the priority of a marked plant
 - ``Maps::getPriorityEvent``: returns the block event that holds designation priorities
 - ``EventManager``: ``ITEM_CREATED`` events (`eventful`: ``onItemCreated``) are now also sent for spider webs and for items brought by traders, migrants, and invaders; to skip those, check the item's ``foreign``, ``trader``, ``owned``, and ``spider_web`` flags
+- ``df`` bitfield types (e.g. ``df::job_material_category``) can now be compared with ``==`` and ``!=`` (issue #3079)
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
