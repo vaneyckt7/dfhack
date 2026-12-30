@@ -133,7 +133,17 @@ function FilteredList:getVisibleChoices()
     return self.list.choices
 end
 
-function FilteredList:setChoices(choices, pos)
+---@param choices? widgets.ListChoice[]
+---@param pos? integer
+---@param keep_filter? boolean
+function FilteredList:setChoices(choices, pos, keep_filter)
+    -- setChoices(choices, list:getSelected()) also passes the selected choice as keep_filter
+    if keep_filter == true then
+        self.choices = List.parse_choices(choices)
+        self:setFilter(self.edit.text, pos)
+        return
+    end
+
     choices = choices or {}
     self.edit:setText('')
     self.list:setChoices(choices, pos)

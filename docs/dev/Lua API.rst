@@ -6788,9 +6788,11 @@ The list choices may include the following attributes:
 
 The widget implements:
 
-* ``list:setChoices(choices[, selected])``
+* ``list:setChoices(choices[, selected[, keep_filter]])``
 
-  Resets the filter, and passes through to the inner list.
+  Resets the filter, and passes through to the inner list. If ``keep_filter`` is
+  true, the current filter is applied to the new choices instead, without calling
+  ``edit_on_change``. ``selected`` is an index in the *unfiltered* list.
 
 * ``list:getChoices()``
 
