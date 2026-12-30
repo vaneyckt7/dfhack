@@ -84,6 +84,7 @@ Template for new versions:
 - ``widgets.Panel``: dragging or resizing a panel that has no ``frame_style`` now ends when the mouse button is released, so `gui/launcher` in minimal mode no longer ignores the keyboard after a click on it (issue #5484)
 - Core: on Linux, DFHack now starts when run in the background (``./dfhack &``), and no longer prints the ``help`` hint forever when its input ends (e.g. ``echo ls | ./dfhack``); the console then stops reading commands and later messages go to ``stderr.log``
 - `zone`: the search box of the animal assignment screens now decides whether to accept a space by the text before the cursor instead of the end of the text (issue #2892)
+- ``dfhack.designations``, `autochop`, `getplants`: thick trees that were marked for chopping by hand on any trunk tile are now recognized as marked, and unmarking them works (issue #4203)
 
 ## Misc Improvements
 - Linux: the ``dfhack`` launcher can now be started through a symlink in another folder (issue #1571)
