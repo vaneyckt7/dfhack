@@ -32,7 +32,7 @@ System dependencies
   * XML::LibXSLT
 * Python 3 (for `documentation <documentation>`)
   * Sphinx
-* Git (required for `contributions <https://github.com/DFHack/dfhack/pulls>`_)
+* Git (to download the code, and for the build itself: CMake stops with an error if it cannot find ``git``)
 * ccache (**optional**, but strongly recommended to improve build times)
 * OpenGL headers (**optional**: to build `stonesense`)
 * zlib (compression library used for `xlsxreader-api` -> `quickfort`)
@@ -124,6 +124,7 @@ Many of the dependencies are simple enough to download and install via the
 
 Here are some package install commands::
 
+    choco install git
     choco install cmake
     choco install ccache
     choco install strawberryperl
@@ -154,6 +155,12 @@ Environment Variables``.
 .. contents::
   :local:
   :depth: 1
+
+Git
+^^^
+You can get the Windows installer from `the Git website <https://git-scm.com/download/win>`_.
+When it asks about your PATH, keep the recommended option, which makes ``git``
+available from the command line and to other programs.
 
 CMake
 ^^^^^
