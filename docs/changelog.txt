@@ -76,6 +76,7 @@ Template for new versions:
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+- ``EventManager``: ``ITEM_CREATED`` events (`eventful`: ``onItemCreated``) are now also sent for spider webs and for items brought by traders, migrants, and invaders; to skip those, check the item's ``foreign``, ``trader``, ``owned``, and ``spider_web`` flags
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error

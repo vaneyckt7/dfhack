@@ -862,18 +862,6 @@ static void manageItemCreationEvent(color_ostream& out) {
         //already processed
         if ( item->id < nextItem )
             continue;
-        //invaders
-        if ( item->flags.bits.foreign )
-            continue;
-        //traders who bring back your items?
-        if ( item->flags.bits.trader )
-            continue;
-        //migrants
-        if ( item->flags.bits.owned )
-            continue;
-        //spider webs don't count
-        if ( item->flags.bits.spider_web )
-            continue;
         created_items.push_back(item->id);
     }
 
