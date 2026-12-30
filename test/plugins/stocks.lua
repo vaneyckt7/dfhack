@@ -3,6 +3,7 @@ config.target = 'overlay'
 
 local gui = require('gui')
 local overlay = require('plugins.overlay')
+local plugin = require('plugins.stocks')
 
 local stocks = df.global.game.main_interface.stocks
 
@@ -16,7 +17,9 @@ end
 
 local function set_stocks_open(open)
     if stocks.open ~= open then
-        gui.simulateInput(dfhack.gui.getDFViewscreen(true), 'D_STOCKS')
+        gui.simulateInput(dfhack.gui.getDFViewscreen(true), open and 'D_STOCKS' or 'LEAVESCREEN')
+        -- DF ignores D_STOCKS while the tutorial popup that comes with the page is open
+        df.global.game.main_interface.help.open = false
     end
 end
 
@@ -58,6 +61,17 @@ function test.toggle_collapses_then_expands()
     expect.eq(num_sections, expanded_count())
 end
 
+function test.collapsed_height_skips_filtered_sections()
+    set_stocks_open(true)
+    local num_sections = #stocks.current_type_a_expanded
+    expect.true_(num_sections > 0)
+    -- hidden by the item filter
+    stocks.current_type_a_on[0] = false
+    stocks.current_type_a_expanded[0] = true
+    send_key('CUSTOM_CTRL_X')
+    expect.eq((num_sections - 1) * 3, stocks.i_height)
+end
+
 function test.expand_hotkey_expands_all()
     set_stocks_open(true)
     for i=0,#stocks.current_type_a_expanded-1 do
@@ -84,4 +98,49 @@ function test.closed_stocks_ignores_overlay_keys()
     send_key('CUSTOM_CTRL_Z')
     send_key('CUSTOM_CTRL_E')
     expect.eq(n, expanded_count())
+end
+
+function test.auto_collapse_only_collapses_new_lists()
+    local widget = overlay.get_state().db['stocks.overlay'].widget
+    local new_list_expanded = stocks.master_a_list.expanded
+
+    local function reopen_stocks()
+        set_stocks_open(false)
+        set_stocks_open(true)
+        widget:overlay_onupdate()
+    end
+
+    mock.patch(plugin.config, 'data', {auto_collapse=false}, function()
+        reopen_stocks()
+        local num_sections = #stocks.current_type_a_expanded
+        expect.true_(num_sections > 0)
+        expect.eq(num_sections, expanded_count(), 'off: list stays expanded')
+
+        plugin.config.data.auto_collapse = true
+        reopen_stocks()
+        expect.eq(0, expanded_count(), 'list is collapsed when the page opens')
+        for idx=0,#new_list_expanded-1 do
+            expect.false_(new_list_expanded[idx], 'DF builds later lists collapsed')
+        end
+
+        send_key('CUSTOM_CTRL_Z')
+        widget:overlay_onupdate()
+        expect.eq(num_sections, expanded_count(), 'list expanded by the player stays expanded')
+    end)
+end
+
+function test.auto_collapse_hotkey()
+    local write = mock.func()
+    mock.patch({{plugin.config, 'data', {}}, {plugin.config, 'write', write}}, function()
+        overlay.rescan() -- the toggle starts at the mocked setting
+        set_stocks_open(true)
+        for _,on in ipairs{true, false} do
+            send_key('CUSTOM_CTRL_A')
+            expect.eq(on, plugin.config.data.auto_collapse)
+            expect.eq(not on, stocks.master_a_list.expanded[0])
+            expect.eq(0, expanded_count(), 'the shown list closes, and stays closed when switched off')
+        end
+        expect.eq(2, write.call_count)
+    end)
+    overlay.rescan()
 end
