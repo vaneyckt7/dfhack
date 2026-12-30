@@ -68,3 +68,36 @@ function test.do_now_flag_survives_registration()
             expect.true_(buildingplan.getDoNow(bld))
         end)
 end
+
+-- plans a building of the other type first, which must not change the count
+local function check_pending_count(btype, subtype, index, other_btype)
+    local function count_after_planning(planned_btype, planned_subtype)
+        local bld = dfhack.buildings.constructBuilding{
+            pos=find_floor_pos(), type=planned_btype, subtype=planned_subtype}
+        expect.ne(nil, bld, 'failed to place test building')
+        return dfhack.with_finalize(
+            function() dfhack.buildings.deconstruct(bld) end,
+            function()
+                buildingplan.addPlannedBuilding(bld)
+                return buildingplan.countAvailableItems(btype, subtype, -1, index)
+            end)
+    end
+
+    -- pending items are only counted when none are in stock, so ask for a material that these items are never made of
+    buildingplan.setMaterialMaskFilter(btype, subtype, -1, index, {'yarn'})
+    dfhack.with_finalize(
+        function() buildingplan.clearFilter(btype, subtype, -1, index) end,
+        function()
+            local before = buildingplan.countAvailableItems(btype, subtype, -1, index)
+            expect.eq(before, count_after_planning(other_btype, -1))
+            expect.eq(before - 1, count_after_planning(btype, subtype))
+        end)
+end
+
+function test.pending_tools_are_counted_by_tool_use()
+    check_pending_count(df.building_type.Hive, -1, 0, df.building_type.NestBox)
+end
+
+function test.pending_weapons_do_not_include_building_materials()
+    check_pending_count(df.building_type.Trap, df.trap_type.WeaponTrap, 1, df.building_type.Support)
+end

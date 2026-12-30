@@ -778,7 +778,10 @@ static int countAvailableItems(color_ostream &out, df::building_type type, int16
         if (!bld || bld->jobs.size() != 1)
             continue;
         for (auto pb_jitem : bld->jobs[0]->job_items.elements) {
-            if (pb_jitem->item_type == jitem->item_type && pb_jitem->item_subtype == jitem->item_subtype)
+            if (pb_jitem->item_type == jitem->item_type && pb_jitem->item_subtype == jitem->item_subtype
+                    && pb_jitem->has_tool_use == jitem->has_tool_use
+                    // weapons, spikes, and building materials have no item type and only differ in where to look for them
+                    && (jitem->item_type > -1 || pb_jitem->vector_id == jitem->vector_id))
                 count -= pb_jitem->quantity;
         }
     }
