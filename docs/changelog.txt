@@ -126,6 +126,10 @@ Template for new versions:
 - `cleanowned`: new options ``scattered-x``, ``scattered-X``, ``stored-x``, and ``stored-X`` select items on the floor or in cabinets and other containers by their wear (issue #3325)
 - `eventful`: ``onReport`` is now also triggered when DF repeats an earlier announcement (e.g. ``x2``) instead of adding a new one
 - `stockflow`: orders can now be sent to a workshop that is linked to the stockpile, instead of to any workshop
+- `filltraffic`: ``restrictliquids`` and ``restrictice`` no longer cancel dig, smooth and engrave jobs on the tiles they restrict
+
+## Misc Improvements
+- `filltraffic`: ``restrictliquids`` and ``restrictice`` can now also set a low or restricted traffic border around the liquid or ice
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

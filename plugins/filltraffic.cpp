@@ -4,7 +4,9 @@
 #include <stack>
 #include <ctype.h>      //For toupper().
 #include <algorithm>    //for min().
+#include <functional>
 #include <map>
+#include <optional>
 #include <vector>
 #include "Console.h"
 #include "Export.h"
@@ -17,8 +19,8 @@ using MapExtras::MapCache;
 using namespace DFHack;
 using namespace df::enums;
 
-//Function pointer type for whole-map tile checks.
-typedef void (*checkTile)(DFCoord, MapExtras::MapCache &);
+//Function type for whole-map tile checks.
+typedef std::function<void(DFCoord, MapExtras::MapCache &)> checkTile;
 
 //Forward Declarations for Commands
 command_result filltraffic(color_ostream &out, std::vector<std::string> & params);
@@ -37,8 +39,8 @@ void allNormal(DFCoord coord, MapExtras::MapCache & map);
 void allLow(DFCoord coord, MapExtras::MapCache & map);
 void allRestricted(DFCoord coord, MapExtras::MapCache & map);
 
-void restrictLiquidProc(DFCoord coord, MapExtras::MapCache &map);
-void restrictIceProc(DFCoord coord, MapExtras::MapCache &map);
+void restrictLiquidProc(DFCoord coord, MapExtras::MapCache &map, std::optional<df::tile_traffic> border);
+void restrictIceProc(DFCoord coord, MapExtras::MapCache &map, std::optional<df::tile_traffic> border);
 
 DFHACK_PLUGIN("filltraffic");
 
@@ -257,14 +259,37 @@ command_result alltraffic(color_ostream &out, std::vector<std::string> & params)
     return setAllMatching(out, proc);
 }
 
+//Runs restrictLiquidProc or restrictIceProc on the whole map, with the optional border designation from the parameters.
+static command_result restrictMatching(color_ostream &out, const std::vector<std::string> &params, decltype(restrictLiquidProc) proc)
+{
+    std::optional<df::tile_traffic> border;
+    if (!params.empty())
+    {
+        if (params.size() != 1 || params[0].size() != 1)
+            return CR_WRONG_USAGE;
+
+        switch (toupper(params[0][0]))
+        {
+        case 'L':
+            border = tile_traffic::Low; break;
+        case 'R':
+            border = tile_traffic::Restricted; break;
+        default:
+            return CR_WRONG_USAGE;
+        }
+    }
+
+    return setAllMatching(out, [&](DFCoord coord, MapCache &map) { proc(coord, map, border); });
+}
+
 command_result restrictLiquid(color_ostream &out, std::vector<std::string> & params)
 {
-  return setAllMatching(out, restrictLiquidProc);
+    return restrictMatching(out, params, restrictLiquidProc);
 }
 
 command_result restrictIce(color_ostream &out, std::vector<std::string> & params)
 {
-    return setAllMatching(out, restrictIceProc);
+    return restrictMatching(out, params, restrictIceProc);
 }
 
 //Helper function for writing new functions that check every tile on the map.
@@ -356,19 +381,49 @@ void allRestricted(DFCoord coord, MapExtras::MapCache &map)
     map.setDesignationAt(coord, des);
 }
 
-//Restrict traffic if tile is visible and liquid is present.
-void restrictLiquidProc(DFCoord coord, MapExtras::MapCache &map)
+//Both functions below write to the map directly: MapCache::WriteAll() removes the dig jobs on every tile set through the cache.
+static void restrictTile(DFCoord coord)
 {
-    df::tile_designation des = map.designationAt(coord);
-    if ((des.bits.hidden == 0) && (des.bits.flow_size != 0))
+    if (auto des = Maps::getTileDesignation(coord))
+        des->bits.traffic = tile_traffic::Restricted;
+}
+
+//Set the visible tiles in the 3x3 area around the tile to the border designation.
+static void setBorder(DFCoord coord, df::tile_traffic border)
+{
+    for (int dx = -1; dx <= 1; dx++)
     {
-        des.bits.traffic = tile_traffic::Restricted;
-        map.setDesignationAt(coord, des);
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            auto des = Maps::getTileDesignation(coord.x + dx, coord.y + dy, coord.z);
+            //Never lower a restricted tile: it can be liquid or ice itself, or restricted by the player.
+            if (des && !des->bits.hidden && des->bits.traffic != tile_traffic::Restricted)
+                des->bits.traffic = border;
+        }
     }
 }
 
-//Restrict traffice if tile is above visible ice wall.
-void restrictIceProc(DFCoord coord, MapExtras::MapCache &map)
+//Restrict traffic if tile is visible and liquid is present.
+void restrictLiquidProc(DFCoord coord, MapExtras::MapCache &map, std::optional<df::tile_traffic> border)
+{
+    df::tile_designation des = map.designationAt(coord);
+    if ((des.bits.hidden != 0) || (des.bits.flow_size == 0))
+        return;
+
+    restrictTile(coord);
+    if (!border)
+        return;
+
+    setBorder(coord, *border);
+    //The bank of a pool or river is one level above the liquid. Dwarves can walk over a covered liquid, like a brook.
+    //The walkable group is needed for bridges and hatches: they do not change the tiletype.
+    DFCoord above = DFCoord(coord.x, coord.y, coord.z + 1);
+    if (LowPassable(map.tiletypeAt(above)) && !Maps::getWalkableGroup(above))
+        setBorder(above, *border);
+}
+
+//Restrict traffic if tile is above visible ice.
+void restrictIceProc(DFCoord coord, MapExtras::MapCache &map, std::optional<df::tile_traffic> border)
 {
     //There is no ice below the bottom of the map.
     if (coord.z == 0)
@@ -378,10 +433,11 @@ void restrictIceProc(DFCoord coord, MapExtras::MapCache &map)
     df::tiletype tt = map.tiletypeAt(tile_below);
     df::tile_designation des = map.designationAt(tile_below);
 
-    if ((des.bits.hidden == 0) && (tileMaterial(tt) == tiletype_material::FROZEN_LIQUID))
-    {
-        des = map.designationAt(coord);
-        des.bits.traffic = tile_traffic::Restricted;
-        map.setDesignationAt(coord, des);
-    }
+    if ((des.bits.hidden != 0) || (tileMaterial(tt) != tiletype_material::FROZEN_LIQUID))
+        return;
+
+    restrictTile(coord);
+    //The ice floor on top of an ice wall is ice too, but the tile above that floor is just air.
+    if (border && isWallTerrain(tt))
+        setBorder(coord, *border);
 }
