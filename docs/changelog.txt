@@ -103,6 +103,7 @@ Template for new versions:
 - `suspendmanager`: explain why walls next to an isolated patch of floor can be built in an order that cuts off the others
 - `build-dependencies`: Git is now listed as required to build DFHack, and the Windows instructions include installing it (issue #3793)
 - Tool pages now show the default aliases of each command (e.g. ``drain-aquifer`` for ``aquifer drain --all``), next to its keybindings
+- Lua API: documented the `repeat-util` module
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans

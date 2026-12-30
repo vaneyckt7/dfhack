@@ -4746,6 +4746,72 @@ Examples
     prof:report(out)
     out:close()
 
+.. _repeat-util:
+
+repeat-util
+===========
+
+This module calls functions periodically. Each scheduled function is identified
+by a name of your choice. All names are forgotten when the world is unloaded.
+
+Names and timers do not always end together:
+
+- When only the map is unloaded, e.g. by fast travel, sleeping, or waiting for
+  hours in adventure mode, functions that repeat in any unit other than
+  ``'frames'`` are not called again, but their names still count as scheduled.
+- When the world is unloaded, a function that repeats in ``'frames'`` is still
+  called once more. If its name has been scheduled again by then, it even keeps
+  repeating next to the new schedule.
+
+To avoid both, call ``cancel`` on ``SC_MAP_UNLOADED`` and ``scheduleEvery`` on
+``SC_MAP_LOADED``.
+
+* ``repeatUtil.scheduleEvery(name, time, timeUnits, func)``
+
+  Calls ``func`` (without arguments) immediately, before returning, and then
+  again every ``time`` ``timeUnits``. ``time`` can be fractional (e.g. ``0.5``
+  ``'days'``) and is rounded down to whole frames or ticks, of which there must
+  be at least one. ``timeUnits`` is one of the modes of ``dfhack.timeout`` (see
+  `lua-core-context`): ``'frames'``, ``'ticks'``, ``'days'``, ``'months'``, or
+  ``'years'``. A day always counts as 1200 ticks. In adventure mode, where ticks
+  are shorter, that is only 10 in-game minutes, and months and years are shorter
+  to the same degree. If no world is loaded, only ``'frames'`` repeats; with the
+  other units, ``func`` is called just once.
+
+  If ``name`` is already scheduled, the old schedule is canceled and replaced,
+  so ``func`` is called immediately in that case too. If you call this function
+  again before ``time`` has passed, ``func`` therefore runs more often than
+  every ``time``.
+
+  ``func`` can stop the repetition by calling ``repeatUtil.cancel(name)``, but it
+  must not call ``scheduleEvery`` with its own ``name``: the old schedule would
+  then keep running next to the new one. If ``func`` raises an error, it is not
+  called again, but ``name`` still counts as scheduled until it is canceled or
+  replaced. Example::
+
+      local repeatUtil = require('repeat-util')
+      repeatUtil.scheduleEvery('my_mod_check', 10, 'days', function()
+          print('called now, and then every 10 days')
+      end)
+
+* ``repeatUtil.scheduleUnlessAlreadyScheduled(name, time, timeUnits, func)``
+
+  Does nothing if ``name`` is already scheduled: the existing schedule is kept
+  and ``func`` is not called. Otherwise the same as ``scheduleEvery``.
+
+* ``repeatUtil.cancel(name)``
+
+  Cancels the schedule with the given name. Returns whether there was one.
+
+* ``repeatUtil.isScheduled(name)``
+
+  Returns whether the given name is scheduled.
+
+* ``repeatUtil.listScheduled()``
+
+  Returns a list of all scheduled names, in no particular order. This includes
+  the names of commands that were scheduled with `repeat`.
+
 class
 =====
 

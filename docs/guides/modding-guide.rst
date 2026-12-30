@@ -352,7 +352,7 @@ Reacting to events
 
 The common method for injecting new behaviour into the game is to define a
 callback function and get it called when something interesting happens. DFHack
-provides two libraries for this, ``repeat-util`` and `eventful <eventful-api>`.
+provides two libraries for this, `repeat-util` and `eventful <eventful-api>`.
 ``repeat-util`` is used to run a function once per a configurable number of
 frames (paused or unpaused), ticks (unpaused), in-game days, months, or years.
 If you need to be aware the instant something happens, you'll need to run a
