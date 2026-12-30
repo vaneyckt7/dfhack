@@ -15,6 +15,13 @@ that type falls below that target, then the plants and seeds of that type will
 be protected from cookery. If the number rises above the target + 20, then
 cooking will be allowed again.
 
+If you forbid cooking a plant yourself or with `ban-cooking`, for example to
+keep it for brewing, then it stays forbidden: only its seeds will be allowed
+again when there are enough of them. If seedwatch has already forbidden the
+plant, set its target to ``0``, forbid the plant yourself, and then set the
+target back with the ``seedwatch`` command. Taking a plant off the watch list
+allows cooking it again if seedwatch was the one that forbade it.
+
 See `gui/seedwatch` for a convenient UI for setting seed thresholds.
 
 Usage
