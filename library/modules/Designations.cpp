@@ -5,6 +5,7 @@
 #include "modules/Job.h"
 #include "modules/Maps.h"
 
+#include "df/block_square_event_designation_priorityst.h"
 #include "df/job.h"
 #include "df/map_block.h"
 #include "df/plant.h"
@@ -79,6 +80,16 @@ bool Designations::isPlantMarked(const df::plant *plant)
     return false;
 }
 
+int Designations::getPlantPriority(const df::plant *plant)
+{
+    if (!isPlantMarked(plant))
+        return 0;
+
+    df::coord des_pos = getPlantDesignationTile(plant);
+    auto *event = Maps::getPriorityEvent(Maps::getTileBlock(des_pos));
+    return event ? event->priority[des_pos.x % 16][des_pos.y % 16] / 1000 : 0;
+}
+
 bool Designations::canMarkPlant(const df::plant *plant)
 {
     CHECK_NULL_POINTER(plant);
@@ -89,15 +100,17 @@ bool Designations::canMarkPlant(const df::plant *plant)
     return !isPlantMarked(plant);
 }
 
-bool Designations::markPlant(const df::plant *plant)
+bool Designations::markPlant(const df::plant *plant, int priority)
 {
     CHECK_NULL_POINTER(plant);
+    CHECK_INVALID_ARGUMENT(priority >= 1 && priority <= 7);
 
     if (canMarkPlant(plant))
     {
         df::coord des_pos = getPlantDesignationTile(plant);
         df::map_block *block = Maps::getTileBlock(des_pos);
         block->designation[des_pos.x % 16][des_pos.y % 16].bits.dig = tile_dig_designation::Default;
+        Maps::getPriorityEvent(block, true)->priority[des_pos.x % 16][des_pos.y % 16] = priority * 1000;
         block->flags.bits.designated = true;
         return true;
     }
@@ -126,6 +139,8 @@ bool Designations::unmarkPlant(const df::plant *plant)
         df::coord des_pos = getPlantDesignationTile(plant);
         df::map_block *block = Maps::getTileBlock(des_pos);
         block->designation[des_pos.x % 16][des_pos.y % 16].bits.dig = tile_dig_designation::No;
+        if (auto *event = Maps::getPriorityEvent(block))
+            event->priority[des_pos.x % 16][des_pos.y % 16] = 0;
         block->flags.bits.designated = true;
 
         auto *link = world->jobs.list.next;

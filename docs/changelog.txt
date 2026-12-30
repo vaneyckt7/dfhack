@@ -69,6 +69,8 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- ``dfhack.designations.markPlant``, `autochop`, `getplants`: designated plants now get the default priority (4) instead of none (issue #1905)
+- ``dfhack.constructions.designateRemove``: the designation now gets the default priority (4), unless the tile already has a designation with a priority. A tile where a removal job is already waiting is left as it is, instead of getting a second job
 
 ## Misc Improvements
 - Linux: the ``dfhack`` launcher can now be started through a symlink in another folder (issue #1571)
@@ -78,9 +80,14 @@ Template for new versions:
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+- ``Designations::markPlant``: new optional ``priority`` argument (1-7, default 4)
+- ``Designations::getPlantPriority``: returns the priority of a marked plant
+- ``Maps::getPriorityEvent``: returns the block event that holds designation priorities
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``dfhack.designations.markPlant``: new optional ``priority`` argument (1-7, default 4)
+- ``dfhack.designations.getPlantPriority``: returns the priority of a marked plant
 
 ## Removed
 

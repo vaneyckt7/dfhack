@@ -42,9 +42,11 @@ using namespace std;
 #include "modules/Constructions.h"
 #include "modules/Maps.h"
 
+#include "df/block_square_event_designation_priorityst.h"
 #include "df/building_constructionst.h"
 #include "df/building_type.h"
 #include "df/construction.h"
+#include "df/job.h"
 #include "df/job_item.h"
 #include "df/map_block.h"
 #include "df/world.h"
@@ -150,6 +152,17 @@ bool Constructions::designateRemove(df::coord pos, bool *immediate)
             return false;
 
         auto &dsgn = block->designation[pos.x&15][pos.y&15];
+        if (dsgn.bits.dig == tile_dig_designation::No)
+        {
+            // DF clears the designation when it creates the job. A second designation would only add a second job.
+            for (auto *link = world->jobs.list.next; link; link = link->next)
+                if (link->item && link->item->job_type == job_type::RemoveConstruction && link->item->pos == pos)
+                    return true;
+        }
+        auto &priority = Maps::getPriorityEvent(block, true)->priority[pos.x&15][pos.y&15];
+        // if the tile was not designated, the priority is left over from an earlier job there
+        if (dsgn.bits.dig == tile_dig_designation::No || priority <= 0)
+            priority = 4000;
         dsgn.bits.dig = tile_dig_designation::Default;
         block->flags.bits.designated = true;
         if (process_dig)
