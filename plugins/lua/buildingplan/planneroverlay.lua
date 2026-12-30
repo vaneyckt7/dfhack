@@ -14,6 +14,7 @@ require('dfhack.buildings')
 config = config or json.open(dfhack.getConfigPath() .. '/buildingplan.json')
 
 local uibs = df.global.buildreq
+local map = df.global.world.map
 
 local ITEM_TO_JOB = {
     [df.item_type.BED] = 'ConstructBed', [df.item_type.DOOR] = 'ConstructDoor',
@@ -166,8 +167,23 @@ local function can_reconstruct(bounds)
     return get_selected_volume(bounds) == 1 or require('plugins.buildingplan').getGlobalSettings().reconstruct
 end
 
-local function can_place_construction(reconstruct, pos)
-    return dfhack.buildings.checkFreeTiles(pos, ONE_BY_ONE) and (reconstruct or not tile_is_construction(pos))
+local WALL_TYPES = utils.invert{
+    df.construction_type.Fortification,
+    df.construction_type.Wall,
+    df.construction_type.ReinforcedWall,
+}
+
+-- same rule as DF's "Too close to edge" error, which buildingplan ignores for constructions
+local function is_wall_too_close_to_edge(subtype, pos)
+    if not WALL_TYPES[subtype] then return false end
+    if pos.x >= 5 and pos.x < map.x_count - 5 and pos.y >= 5 and pos.y < map.y_count - 5 then return false end
+    return not dfhack.maps.getTileFlags(pos).subterranean
+end
+
+function can_place_construction(reconstruct, pos)
+    return dfhack.buildings.checkFreeTiles(pos, ONE_BY_ONE)
+        and (reconstruct or not tile_is_construction(pos))
+        and not is_wall_too_close_to_edge(uibs.building_subtype, pos)
 end
 
 local function is_interior(bounds, x, y)
