@@ -23,7 +23,6 @@ Component       License       Copyright
 =============== ============= =================================================
 DFHack_         Zlib          \(c\) 2009-2012, Petr Mrázek
 clsocket_       BSD 3-clause  \(c\) 2007-2009, CarrierLabs, LLC.
-dirent_         MIT           \(c\) 2006, Toni Ronkko
 JSON.lua_       CC-BY-SA_     \(c\) 2010-2014, Jeffrey Friedl
 jsoncpp_        MIT           \(c\) 2007-2010, Baptiste Lepilleur
 libexpat_       MIT           \(c\) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper \(c\) 2001-2019 Expat maintainers
@@ -43,7 +42,6 @@ googletest_     BSD 3-Clause  \(c\) 2008, Google Inc.
 
 .. _DFHack: https://github.com/DFHack/dfhack
 .. _clsocket: https://github.com/DFHack/clsocket
-.. _dirent: https://github.com/tronkko/dirent
 .. _JSON.lua: http://regex.info/blog/lua/json
 .. _jsoncpp: https://github.com/open-source-parsers/jsoncpp
 .. _libexpat: https://github.com/libexpat/libexpat

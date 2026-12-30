@@ -107,6 +107,7 @@ Template for new versions:
 - ``utils.df_expr_eval``: new function that evaluates a string as a Lua expression, with the same shortcuts as `lua` (e.g. ``unit``, ``world``)
 
 ## Removed
+- ``wdirent.h``: removed this outdated header, which DFHack no longer includes anywhere. Plugins that need it can use ``std::filesystem`` instead.
 
 # 53.18-r1
 
