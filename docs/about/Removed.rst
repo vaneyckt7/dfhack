@@ -375,6 +375,11 @@ title-version
 =============
 Replaced with an `overlay`.
 
+twaterlvl
+=========
+Toggled the display of liquid depth as numbers. The vanilla game now has a key
+for this in fortress mode (:kbd:`f` by default).
+
 .. _unsuspend:
 
 unsuspend
