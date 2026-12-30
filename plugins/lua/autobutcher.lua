@@ -12,7 +12,8 @@ end
 
 local function check_nonnegative_int(str)
     local val = tonumber(str)
-    if is_positive_int(val) or val == 0 then return val end
+    -- larger values would wrap around in the int32_t option fields
+    if is_positive_int(val) or val == 0 then return math.min(val, 0x7fffffff) end
     qerror('expecting a non-negative integer, but got: '..tostring(str))
 end
 
@@ -59,6 +60,8 @@ function parse_commandline(opts, args)
 
     if command == 'watch' or command == 'unwatch' or command == 'forget' then
         process_races(opts, positionals, 2)
+    elseif command == 'maxmarked' then
+        opts.max_marked = check_nonnegative_int(positionals[2])
     elseif command == 'target' then
         opts.fk = check_nonnegative_int(positionals[2])
         opts.mk = check_nonnegative_int(positionals[3])

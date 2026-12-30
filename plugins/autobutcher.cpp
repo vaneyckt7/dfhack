@@ -21,6 +21,7 @@
 #include "df/unit.h"
 #include "df/world.h"
 
+#include <limits>
 #include <queue>
 
 using std::endl;
@@ -46,6 +47,10 @@ namespace DFHack {
 static const string CONFIG_KEY = string(plugin_name) + "/config";
 static const string WATCHLIST_CONFIG_KEY_PREFIX = string(plugin_name) + "/watchlist/";
 static PersistentDataItem config;
+// maximum number of animals marked for slaughter at a time; 0 means no limit
+// has its own entry because the only free int of the config entry holds the scan interval in old saves
+static const string MAX_MARKED_KEY = string(plugin_name) + "/maxmarked";
+static PersistentDataItem max_marked_config;
 
 enum ConfigValues {
     CONFIG_IS_ENABLED  = 0,
@@ -124,6 +129,10 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
         config.set_int(CONFIG_DEFAULT_MA, 2);
     }
 
+    max_marked_config = World::GetPersistentSiteData(MAX_MARKED_KEY, true);
+    if (max_marked_config.get_int(0) < 0) // the entry was just created
+        max_marked_config.set_int(0, 0);
+
     // we have to copy our enabled flag into the global plugin variable, but
     // all the other state we can directly read/modify from the persistent
     // data structure.
@@ -178,6 +187,9 @@ struct autobutcher_options {
     int32_t fa = -1;
     int32_t ma = -1;
 
+    // param for the "maxmarked" command
+    int32_t max_marked = -1;
+
     // how many ticks to wait between automatic cycles, -1 means unset
     int32_t ticks = -1;
 
@@ -199,6 +211,7 @@ static const struct_field_info autobutcher_options_fields[] = {
     { struct_field_info::PRIMITIVE,      "mk",        offsetof(autobutcher_options, mk),        &df::identity_traits<int32_t>::identity, 0, 0 },
     { struct_field_info::PRIMITIVE,      "fa",        offsetof(autobutcher_options, fa),        &df::identity_traits<int32_t>::identity, 0, 0 },
     { struct_field_info::PRIMITIVE,      "ma",        offsetof(autobutcher_options, ma),        &df::identity_traits<int32_t>::identity, 0, 0 },
+    { struct_field_info::PRIMITIVE,      "max_marked", offsetof(autobutcher_options, max_marked), &df::identity_traits<int32_t>::identity, 0, 0 },
     { struct_field_info::PRIMITIVE,      "ticks",     offsetof(autobutcher_options, ticks),     &df::identity_traits<int32_t>::identity, 0, 0 },
     { struct_field_info::END }
 };
@@ -343,23 +356,24 @@ public:
         ma_units = UnitsPQ(compareAdults);
     }
 
-    static int ProcessUnits(UnitsPQ& units, int limit) {
+    static int ProcessUnits(UnitsPQ& units, int limit, int& marks_left) {
         limit = std::max(limit, 0);
         int count = 0;
-        while (units.size() > (size_t)limit) {
+        while (units.size() > (size_t)limit && marks_left > 0) {
             doMarkForSlaughter(units.top());
             units.pop();
             ++count;
+            --marks_left;
         }
         return count;
     }
 
-    int ProcessUnits() {
+    int ProcessUnits(int& marks_left) {
         int slaughter_count = 0;
-        slaughter_count += ProcessUnits(fk_units, fk - fk_prot);
-        slaughter_count += ProcessUnits(mk_units, mk - mk_prot);
-        slaughter_count += ProcessUnits(fa_units, fa - fa_prot);
-        slaughter_count += ProcessUnits(ma_units, ma - ma_prot);
+        slaughter_count += ProcessUnits(fk_units, fk - fk_prot, marks_left);
+        slaughter_count += ProcessUnits(mk_units, mk - mk_prot, marks_left);
+        slaughter_count += ProcessUnits(fa_units, fa - fa_prot, marks_left);
+        slaughter_count += ProcessUnits(ma_units, ma - ma_prot, marks_left);
         ClearUnits();
         return slaughter_count;
     }
@@ -420,6 +434,9 @@ static command_result df_autobutcher(color_ostream &out, vector<string> &paramet
     else if (opts.command == "target") {
         autobutcher_target(out, opts);
     }
+    else if (opts.command == "maxmarked") {
+        max_marked_config.set_int(0, opts.max_marked);
+    }
     else if (opts.command == "watch" ||
             opts.command == "unwatch" ||
             opts.command == "forget") {
@@ -451,9 +468,9 @@ static vector<WatchedRace *> getSortedWatchList() {
 }
 
 static void autobutcher_export(color_ostream &out) {
-    out << "enable autobutcher" << endl;
     out << "autobutcher " << (config.get_bool(CONFIG_AUTOWATCH) ? "" : "no")
         << "autowatch" << endl;
+    out << "autobutcher maxmarked " << max_marked_config.get_int(0) << endl;
     out << "autobutcher target"
         << " " << config.get_int(CONFIG_DEFAULT_FK)
         << " " << config.get_int(CONFIG_DEFAULT_MK)
@@ -470,14 +487,19 @@ static void autobutcher_export(color_ostream &out) {
             << " " << w->fa
             << " " << w->ma
             << " " << name << endl;
-        if (w->isWatched)
-            out << "autobutcher watch " << name << endl;
+        out << "autobutcher " << (w->isWatched ? "" : "un") << "watch " << name << endl;
     }
+
+    // must come last: enabling runs a scan, which should use the settings above
+    out << (is_enabled ? "enable" : "disable") << " autobutcher" << endl;
 }
 
 static void autobutcher_control(color_ostream &out) {
     out << "autobutcher is " << (is_enabled ? "" : "not ") << "enabled\n";
     out << "  " << (config.get_bool(CONFIG_AUTOWATCH) ? "" : "not ") << "autowatching for new races\n";
+    int max_marked = max_marked_config.get_int(0);
+    out << "  maximum animals marked for slaughter at a time: "
+        << (max_marked ? std::to_string(max_marked) : "no limit") << endl;
 
     out << "\ndefault setting for new races:"
         << " fk=" << config.get_int(CONFIG_DEFAULT_FK)
@@ -695,6 +717,9 @@ static void autobutcher_cycle(color_ostream &out) {
             return;
     }
 
+    int max_marked = max_marked_config.get_int(0);
+    int marks_left = max_marked > 0 ? max_marked : std::numeric_limits<int>::max();
+
     for (auto unit : world->units.active) {
         // this check is now divided into two steps, squeezed autowatch into the middle
         // first one ignores completely inappropriate units (dead, undead, not belonging to the fort, ...)
@@ -702,9 +727,12 @@ static void autobutcher_cycle(color_ostream &out) {
         // then process units counting those which can't be butchered (war animals, named pets, ...)
         // so that they are treated as "own stock" as well and count towards the target quota
         if (isInappropriateUnit(unit)
-            || Units::isMarkedForSlaughter(unit)
             || !Units::isTame(unit))
             continue;
+        if (Units::isMarkedForSlaughter(unit)) {
+            --marks_left;
+            continue;
+        }
 
         WatchedRace *w;
         if (watched_races.count(unit->race)) {
@@ -736,7 +764,7 @@ static void autobutcher_cycle(color_ostream &out) {
     }
 
     for (auto w : watched_races) {
-        int slaughter_count = w.second->ProcessUnits();
+        int slaughter_count = w.second->ProcessUnits(marks_left);
         if (slaughter_count) {
             std::stringstream ss;
             ss << slaughter_count;

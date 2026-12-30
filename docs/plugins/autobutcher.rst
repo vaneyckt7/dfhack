@@ -72,6 +72,12 @@ Usage
 ``autobutcher forget all|<race> [<race> ...]``
     Unwatch the specified race(s) (or all races on your watchlist if ``all`` is
     given) and forget target settings for it/them.
+``autobutcher maxmarked <count>``
+    Don't mark more animals while this many animals in the fort (of any race,
+    and including those you marked yourself) are already waiting to be
+    slaughtered. The remaining excess animals are marked in later scans, which
+    run about every 5 days, so your haulers and tanners can keep up when many
+    animals grow up at once. Set to ``0`` for no limit, which is the default.
 ``autobutcher now``
     Process all livestock according to the current watchlist configuration,
     even if the plugin is not currently enabled, and thus not doing automatic
@@ -105,15 +111,20 @@ older ones grow into adults::
 
     autobutcher target 4 3 2 1 BIRD_TURKEY
 
+Have at most 5 animals waiting for slaughter at a time, so that the meat and
+skins don't rot before they are processed::
+
+    autobutcher maxmarked 5
+
 Configure useful limits for dogs, cats, geese (for eggs, leather, and bones),
 alpacas, sheep, and llamas (for wool), and pigs (for milk and meat). All other
 unnamed tame units will be marked for slaughter as soon as they arrive in your
 fortress::
 
-    enable autobutcher
     autobutcher target 2 2 2 2 DOG
     autobutcher target 1 1 2 2 CAT
     autobutcher target 10 10 14 2 BIRD_GOOSE
     autobutcher target 2 2 4 2 ALPACA SHEEP LLAMA
     autobutcher target 5 5 6 2 PIG
     autobutcher target 0 0 0 0 new
+    enable autobutcher

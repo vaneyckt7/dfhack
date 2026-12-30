@@ -68,8 +68,12 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `autobutcher`: ``target`` counts above 2147483647 no longer turn into a different number, which could mark all animals of a race for slaughter
+- `autobutcher`: commands from ``list_export`` now enable the plugin last, so the scan that runs then no longer marks animals by the old settings of the fort they are imported into
+- `autobutcher`: commands from ``list_export`` now keep paused races paused, and keep the plugin off if it was off in the exported fort
 
 ## Misc Improvements
+- `autobutcher`: new ``maxmarked`` command limits how many animals can be waiting for slaughter at a time, so meat and skins don't rot when many animals grow up at once (issue #1450)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
