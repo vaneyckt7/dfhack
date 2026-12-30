@@ -48,6 +48,23 @@ if which objdump > /dev/null; then
   fi
 fi
 
+# A missing, damaged or too old library stops DF from starting, or makes it start without DFHack and without an error message.
+# DF opens libdfhooks.so, which opens the library that dfhooks_dfhack.ini names. It can be in another folder.
+missing_libs=$({
+    LD_PRELOAD="${LD_PRELOAD:+$LD_PRELOAD:}$DF_PRELOAD" ldd ./dwarfort ./libdfhooks.so "$(head -n1 dfhooks_dfhack.ini)"
+} 2>&1 | grep -e '=> not found' -e 'not found (required by' -e 'error while loading' -e '^[a-z]*: .*dfhooks.*:' | sort -u)
+if [ -n "$missing_libs" ]; then
+    echo "warn: DF or DFHack needs libraries that are missing, damaged or too old on your system:" >&2
+    printf '%s\n' "$missing_libs" >&2
+    echo "If a missing or damaged library is part of DF or DFHack (such as libfmod.so.14 or liblua53.so), install DF or DFHack again." >&2
+    echo "Install any other missing library with your package manager. For example, libSDL2_image-2.0.so.0" >&2
+    echo "is in the package libsdl2-image-2.0-0 on Debian and Ubuntu. If you have Steam, you can also try" >&2
+    echo "to run DFHack with the libraries that Steam includes. From the DF folder, run:" >&2
+    echo "    ~/.steam/root/ubuntu12_32/steam-runtime/run.sh ./dfhack" >&2
+    echo "If a version is not found, the library on that line is too old. If LD_LIBRARY_PATH points to its folder, unset it." >&2
+    echo "Otherwise you probably need a newer release of your Linux distribution." >&2
+fi
+
 setarch_arch=$(cat hack/dfhack_setarch.txt || printf x86_64)
 if ! setarch "$setarch_arch" -R true 2>/dev/null; then
     echo "warn: architecture '$setarch_arch' not supported by setarch" >&2
