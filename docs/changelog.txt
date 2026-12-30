@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 - `autonestbox`: new ``create-zones`` command creates 1x1 pastures over nestboxes that aren't in a zone yet; add ``-z`` for only the current z-level
 - `autodump`: new ``include-forbidden`` option to dump or destroy forbidden and unforbidden items in one run (issue #4378)
+- `buildingplan`: new ``construction-materials`` command to set which materials all constructions are built from
 
 ## Fixes
 - `cleanowned`: no longer confiscates food on the floor that a dwarf is about to eat, or other floor items that are in use by a job (issue #1399)

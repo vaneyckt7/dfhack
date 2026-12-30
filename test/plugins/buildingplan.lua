@@ -68,3 +68,46 @@ function test.do_now_flag_survives_registration()
             expect.true_(buildingplan.getDoNow(bld))
         end)
 end
+
+local function get_materials(subtype, index)
+    local mats = {}
+    for mat, props in pairs(buildingplan.getMaterialFilter(df.building_type.Construction, subtype, -1, index)) do
+        if props.enabled == 'true' then table.insert(mats, mat) end
+    end
+    table.sort(mats)
+    return mats
+end
+
+function test.construction_materials()
+    local Construction = df.building_type.Construction
+    local ctype = df.construction_type
+    for subtype = ctype.Fortification, ctype._last_item do
+        if buildingplan.hasFilter(Construction, subtype, -1, 0) then
+            qerror('test needs a fort without construction filters')
+        end
+    end
+    dfhack.with_finalize(
+        function()
+            for subtype = ctype.Fortification, ctype._last_item do
+                buildingplan.clearFilter(Construction, subtype, -1, 0)
+            end
+        end,
+        function()
+            local num_bar_mats = #get_materials(ctype.ReinforcedWall, 1)
+            buildingplan.setMaterialMaskFilter(Construction, ctype.Wall, -1, 0, {'wood'})
+            dfhack.run_command_silent('buildingplan', 'construction-materials', 'DIORITE', 'rock salt')
+            for subtype = ctype.Fortification, ctype._last_item do
+                expect.table_eq({'diorite', 'rock salt'}, get_materials(subtype, 0), ctype[subtype])
+            end
+            expect.false_(buildingplan.getMaterialMaskFilter(Construction, ctype.Wall, -1, 0).wood)
+            expect.eq(num_bar_mats, #get_materials(ctype.ReinforcedWall, 1))
+
+            local output, status = dfhack.run_command_silent('buildingplan', 'construction-materials', 'jet', 'xyzzy')
+            expect.eq(CR_FAILURE, status)
+            expect.str_find('xyzzy', output)
+            expect.table_eq({'diorite', 'rock salt'}, get_materials(ctype.Wall, 0), 'unchanged after an unknown name')
+
+            dfhack.run_command_silent('buildingplan', 'construction-materials')
+            expect.false_(buildingplan.hasFilter(Construction, ctype.Wall, -1, 0))
+        end)
+end

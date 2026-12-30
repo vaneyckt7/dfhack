@@ -66,6 +66,7 @@ Usage
     buildingplan set <setting> (true|false)
     buildingplan reset
     buildingplan ignore [<burrow>]
+    buildingplan construction-materials [<material> ...]
 
 Examples
 --------
@@ -86,6 +87,17 @@ Examples
     Do not use items from the selected burrow as building materials. If no
     burrow is specified, or if the specified burrow does not exist, revert to
     using all available items.
+
+``buildingplan construction-materials diorite jet mica slate gabbro "rock salt"``
+    Build all kinds of constructions (walls, floors, stairs, tracks, etc.) only
+    from the listed materials, whether or not you have any in stock. This
+    replaces the materials chosen in the filter dialog for each construction and
+    does not affect existing planned buildings. Use the material names shown in
+    the filter dialog, with quotes around names that contain spaces. If no
+    materials are specified, revert to allowing any material. The building safety
+    chosen for a construction still applies. The metal bars in reinforced walls
+    are not affected. To build from blocks only, also run
+    ``buildingplan set boulders false`` and ``buildingplan set logs false``.
 
 .. _buildingplan-settings:
 
