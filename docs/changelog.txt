@@ -137,6 +137,7 @@ Template for new versions:
 - ``dfhack.designations.getPlantPriority``: returns the priority of a marked plant
 - ``utils.df_expr_eval``: new function that evaluates a string as a Lua expression, with the same shortcuts as `lua` (e.g. ``unit``, ``world``)
 - ``widgets.FilteredList``: ``setChoices`` takes a new ``keep_filter`` argument that applies the current filter to the new choices instead of resetting it (issue #4983)
+- ``argparse``: the error for an unknown commandline option now suggests the most similar valid option (e.g. ``--depth``: did you mean ``--maxdepth``?) (issue #2289)
 
 ## Removed
 - ``wdirent.h``: removed this outdated header, which DFHack no longer includes anywhere. Plugins that need it can use ``std::filesystem`` instead.

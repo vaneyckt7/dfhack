@@ -44,7 +44,8 @@ function processArgs(args, validArgs)
         elseif arg:startswith('-') then
             argName = string.sub(arg, arg:startswith('--') and 3 or 2)
             if validArgs and not validArgs[argName] then
-                qerror('error: invalid arg: ' .. i .. ': ' .. argName)
+                qerror('error: invalid arg: ' .. i .. ': ' .. argName ..
+                       getopt.get_suggestion(validArgs, argName))
             end
             if result[argName] then
                 qerror('duplicate arg: ' .. i .. ': ' .. argName)
