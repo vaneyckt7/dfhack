@@ -23,6 +23,7 @@ The changelogs use a syntax similar to RST, with a few special sequences:
 - Three ``[`` characters indicate the start of a block (possibly a comment) that
   spans multiple lines. Three ``]`` characters indicate the end of such a block.
 - ``!`` immediately before a configured replacement (see ``docs/sphinx_extensions/dfhack/changelog.py``) stops that occurrence from being replaced.
+- External links (e.g. ```text <https://example.com>`__``) are converted to Markdown for the GitHub release notes.
 
 ===syntax-reference-end
 
@@ -73,6 +74,7 @@ Template for new versions:
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- Changelogs: external links in changelog entries now also work in the GitHub release notes (issue #1793)
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
