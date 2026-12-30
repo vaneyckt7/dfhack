@@ -136,8 +136,10 @@ case "$1" in
     ;;
 esac
 
-# Restore previous terminal settings
-stty "$old_tty_settings"
+# Restore previous terminal settings, except in a background job, which stty would stop
+case "$(ps -o stat= -p $$ 2>/dev/null)" in
+  ""|*+*) stty "$old_tty_settings" ;;
+esac
 tput sgr0
 echo
 

@@ -49,7 +49,6 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <iostream>
 #include <sstream>
 #include <string.h>
 #include <string>
@@ -215,7 +214,23 @@ namespace DFHack
             //sync();
         }
     private:
-        bool read_char(unsigned char & out)
+        /// a background job (./dfhack &) that reads the terminal or changes its settings is stopped, and the game with it
+        bool in_background()
+        {
+            const pid_t foreground = tcgetpgrp(STDIN_FILENO);
+            return foreground != -1 && foreground != getpgrp();
+        }
+
+        /// Waits for input without the lock, so that other threads can print
+        bool read_char(unsigned char & out, std::recursive_mutex * lock)
+        {
+            lock->unlock();
+            const bool has_char = wait_for_char(out);
+            lock->lock();
+            return has_char;
+        }
+
+        bool wait_for_char(unsigned char & out)
         {
             FD_ZERO(&descriptor_set);
             FD_SET(STDIN_FILENO, &descriptor_set);
@@ -227,15 +242,14 @@ namespace DFHack
                 return false;
             if (FD_ISSET(exit_pipe[0], &descriptor_set))
                 return false;
-            if (FD_ISSET(STDIN_FILENO, &descriptor_set))
+            // the job can have moved to the background during the wait (Ctrl-Z, bg)
+            if (FD_ISSET(STDIN_FILENO, &descriptor_set) && !in_background())
             {
                 // read byte from stdin
                 ret = TMP_FAILURE_RETRY(
                     read(STDIN_FILENO, &out, 1)
                 );
-                if(ret == -1)
-                    return false;
-                return true;
+                return ret == 1; // 0 is the end of the input
             }
             return false;
         }
@@ -402,27 +416,32 @@ namespace DFHack
         /// A simple line edit (raw mode)
         int lineedit(const std::string& prompt, std::string& output, std::recursive_mutex * lock, CommandHistory & ch)
         {
-            if(state == con_lineedit)
+            if(state != con_unclaimed)
                 return Console::FAILURE;
             output.clear();
+            if (in_background())
+                return Console::SHUTDOWN;
             reset_color();
             this->prompt = prompt;
             if (!supported_terminal)
             {
                 print(prompt.c_str());
                 fflush(dfout_C);
-                // FIXME: what do we do here???
-                //SDL_recursive_mutexV(lock);
-                state = con_lineedit;
-                std::getline(std::cin, output);
+                state = con_plain_read;
+                unsigned char c;
+                bool has_char;
+                while ((has_char = read_char(c, lock)) && c != '\n')
+                    output += c;
                 state = con_unclaimed;
-                //SDL_recursive_mutexP(lock);
+                // the last line of the input may have no newline, but a line cut off by our own shutdown must not run
+                if (!has_char && (output.empty() || FD_ISSET(exit_pipe[0], &descriptor_set)))
+                    return Console::SHUTDOWN;
                 return output.size();
             }
             else
             {
                 int count;
-                if (enable_raw() == -1) return 0;
+                if (enable_raw() == -1) return Console::SHUTDOWN;
                 state = con_lineedit;
                 count = prompt_loop(lock,ch);
                 state = con_unclaimed;
@@ -439,7 +458,7 @@ namespace DFHack
         {
             struct termios raw;
 
-            if (!supported_terminal)
+            if (!supported_terminal || in_background())
                 return Console::FAILURE;
             if (tcgetattr(STDIN_FILENO,&orig_termios) == -1)
                 return Console::FAILURE;
@@ -472,7 +491,7 @@ namespace DFHack
         void disable_raw()
         {
             /* Don't even check the return value as it's too late. */
-            if (rawmode && tcsetattr(STDIN_FILENO, TCSADRAIN, &orig_termios) != -1)
+            if (rawmode && (in_background() || tcsetattr(STDIN_FILENO, TCSADRAIN, &orig_termios) != -1))
                 rawmode = 0;
         }
         void prompt_refresh()
@@ -527,18 +546,13 @@ namespace DFHack
             const std::string empty;
             history.add(empty);
             if (::write(fd,prompt.c_str(),prompt.size()) == -1)
-                return Console::FAILURE;
+                return Console::SHUTDOWN;
             while(1)
             {
                 unsigned char c;
                 unsigned char seq[2], seq2;
-                lock->unlock();
-                if(!read_char(c))
-                {
-                    lock->lock();
+                if(!read_char(c, lock))
                     return Console::SHUTDOWN;
-                }
-                lock->lock();
                 const int old_cursor = raw_cursor;
                 /* Only autocomplete when the callback is set. It returns < 0 when
                  * there was an error reading from fd. Otherwise it will return the
@@ -581,13 +595,8 @@ namespace DFHack
                     }
                     break;
                 case 27:    // escape sequence
-                    lock->unlock();
-                    if (!read_char(seq[0]))
-                    {
-                        lock->lock();
+                    if (!read_char(seq[0], lock))
                         return Console::SHUTDOWN;
-                    }
-                    lock->lock();
                     if (seq[0] == 'b')
                     {
                         back_word();
@@ -621,11 +630,8 @@ namespace DFHack
                     }
                     else if(seq[0] == '[')
                     {
-                        if (!read_char(seq[1]))
-                        {
-                            lock->lock();
+                        if (!read_char(seq[1], lock))
                             return Console::SHUTDOWN;
-                        }
                         if (seq[1] == 'D')
                         {
                             /* left arrow */
@@ -685,13 +691,8 @@ namespace DFHack
                         {
                             // extended escape
                             unsigned char seq3[3];
-                            lock->unlock();
-                            if(!read_char(seq2))
-                            {
-                                lock->lock();
+                            if(!read_char(seq2, lock))
                                 return Console::SHUTDOWN;
-                            }
-                            lock->lock();
                             if (seq[1] == '3' && seq2 == '~' )
                             {
                                 // delete
@@ -702,11 +703,8 @@ namespace DFHack
                                 }
                                 break;
                             }
-                            if (!read_char(seq3[0]) || !read_char(seq3[1]))
-                            {
-                                lock->lock();
+                            if (!read_char(seq3[0], lock) || !read_char(seq3[1], lock))
                                 return Console::SHUTDOWN;
-                            }
                             if (seq2 == ';')
                             {
                                 // Format: esc [ n ; n DIRECTION
@@ -779,7 +777,7 @@ namespace DFHack
                         while ((sz = mbrtoc32(&c32,&mb[count-1],1, &state)) < 0) {
                             if (sz == -1 || sz == -3)
                                 return Console::FAILURE; /* mbrtoc32 error (not valid utf-32 character */
-                            if(!read_char(c))
+                            if(!read_char(c, lock))
                                 return Console::SHUTDOWN;
                             mb[count++] = c;
                         }
@@ -820,7 +818,8 @@ namespace DFHack
         enum console_state
         {
             con_unclaimed,
-            con_lineedit
+            con_lineedit,
+            con_plain_read // waiting for a line without the line editor
         } state;
         bool in_batch;
         std::string prompt;      // current prompt string
@@ -869,7 +868,6 @@ bool Console::init(bool dont_redirect)
             return false;
         }
     }
-    std::cin.tie(this);
     clear();
     d->supported_terminal = !isUnsupportedTerm() && isatty(STDIN_FILENO);
     // init the exit mechanism
