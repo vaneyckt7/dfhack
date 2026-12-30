@@ -22,6 +22,11 @@ plant, set its target to ``0``, forbid the plant yourself, and then set the
 target back with the ``seedwatch`` command. Taking a plant off the watch list
 allows cooking it again if seedwatch was the one that forbade it.
 
+Plants that can only be cooked, such as taro and most yams, never leave a seed,
+so only their seeds are protected. The plants themselves can still be cooked.
+Plants that dwarves can eat raw, such as leeks, do leave seeds when eaten, so
+they are protected.
+
 See `gui/seedwatch` for a convenient UI for setting seed thresholds.
 
 The ``seedwatch.kitchen`` `overlay` on the kitchen screen (in the "Labor" section
