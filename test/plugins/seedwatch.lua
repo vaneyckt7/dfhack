@@ -1,6 +1,7 @@
 config.mode = 'fortress'
 config.target = 'seedwatch'
 
+local gui = require('gui')
 local seedwatch = require('plugins.seedwatch')
 
 local saved_targets = {}
@@ -108,4 +109,20 @@ end
 
 function test.missing_target()
     expect.false_(seedwatch.parse_commandline('all'))
+end
+
+function test.kitchen_overlay_toggle()
+    -- without targets, enabling seedwatch does not change the fort's cooking settings
+    seedwatch.seedwatch_setTarget('all', 0)
+    local was_enabled = seedwatch.isEnabled()
+    dfhack.with_finalize(function() seedwatch.setEnabled(was_enabled) end, function()
+        local kitchen_overlay = seedwatch.KitchenOverlay{}
+        kitchen_overlay:updateLayout(gui.ViewRect{rect=gui.get_interface_rect()})
+        for _, enabled in ipairs{true, false} do
+            seedwatch.setEnabled(not enabled)
+            kitchen_overlay:render(gui.Painter.new())
+            expect.true_(kitchen_overlay:onInput{CUSTOM_CTRL_E=true})
+            expect.eq(enabled, seedwatch.isEnabled())
+        end
+    end)
 end

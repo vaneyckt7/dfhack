@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `seedwatch`: new overlay on the kitchen screen that shows whether seedwatch is enabled, warns that it may undo changes to the cooking settings of plants and seeds, and links to `gui/seedwatch` (issue #3947, issue #4962)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
