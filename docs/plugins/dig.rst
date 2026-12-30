@@ -35,29 +35,29 @@ This plugin provides commands to make complicated dig patterns easy.
 Usage
 -----
 
-``digv [x] [nosmooth] [-p<number>]``
+``digv [x] [nosmooth] [-p<number>] [-m]``
     Designate all of the selected vein for digging. If ``nosmooth`` is
     specified, smoothed or engraved walls and floors, and fortifications, are
     not designated, and the designation does not spread through them. With
     ``nosmooth``, the cursor must be on a rough wall.
-``digvx [nosmooth] [-p<number>]``
+``digvx [nosmooth] [-p<number>] [-m]``
     Dig a vein across z-levels, digging stairs as needed. This is an alias for
     ``digv x``.
-``digl [x] [undo] [nosmooth] [-p<number>]``
+``digl [x] [undo] [nosmooth] [-p<number>] [-m]``
     Dig all of the selected layer stone. If ``undo`` is specified, removes the
     designation instead (for if you accidentally set 50 levels at once).
     ``nosmooth`` works the same as for ``digv``.
-``diglx [undo] [nosmooth] [-p<number>]``
+``diglx [undo] [nosmooth] [-p<number>] [-m]``
     Dig layer stone across z-levels, digging stairs as needed. This is an alias
     for ``digl x``.
-``digcircle [<diameter>] [<solidity>] [<action>] [<designation>] [-p<number>]``
+``digcircle [<diameter>] [<solidity>] [<action>] [<designation>] [-p<number>] [-m]``
     Designate circles. The diameter is the number of tiles across the center of
     the circle that you want to dig. See the `digcircle`_ section below for
     options.
-``digtype [<designation>] [-p<number>] [--zup|-u] [--zdown|-zu] [--cur-zlevel|-z] [--hidden|-h] [--no-auto|-a]``
+``digtype [<designation>] [-p<number>] [-m] [--zup|-u] [--zdown|-d] [--cur-zlevel|-z] [--hidden|-h] [--no-auto|-a]``
     Designate all vein tiles of the same type as the selected tile. See the
     `digtype`_ section below for options.
-``digexp [<pattern>] [<filter>] [-p<number>]``
+``digexp [<pattern>] [<filter>] [-p<number>] [-m]``
     Designate dig patterns for exploratory mining. See the `digexp`_ section
     below for options.
 
@@ -65,13 +65,20 @@ All commands support specifying the priority of the dig designations with
 ``-p<number>``, where the number is from 1 to 7. If a priority is not specified,
 the priority selected in-game is used as the default.
 
+All commands also support ``-m`` (or ``--marker``) to designate in marker mode
+(called "blueprint" mode in-game): dwarves won't dig the tiles until you convert
+them to standard designations. Without ``-m``, tiles that are already designated
+stay in the mode they are in.
+
 Examples
 --------
 
 ``digcircle filled 3 -p2``
     Dig a filled circle with a diameter of 3 tiles at dig priority 2.
 ``digcircle``
-    Do it again (previous parameters are reused).
+    Do it again (previous parameters are reused, except ``-p`` and ``-m``).
+``digcircle hollow 9 -m``
+    Mark a hollow circle with a diameter of 9 tiles, but don't dig it yet.
 ``expdig diag5 hidden``
     Designate the diagonal 5 pattern over all hidden tiles on the current
     z-level.
