@@ -111,3 +111,38 @@ jobs:
       compiler: gcc-12
       plugins: all
       config: default
+
+  # test branch only: run the new script in the real cmd.exe and PowerShell 5.1
+  set-df-path:
+    name: set_df_path.bat
+    runs-on: windows-2022
+    steps:
+    - uses: actions/checkout@v4
+    - name: Run set_df_path.bat
+      shell: cmd
+      working-directory: build\win64
+      run: |
+        mkdir "C:\t\A & B ^ C (x86)" "C:\t\DF"
+        echo --- special characters
+        cmd /c set_df_path.bat "C:\t\A & B ^ C (x86)" || exit /b 1
+        type DF_PATH.txt
+        findstr /x /l /c:"C:/t/A & B ^ C (x86)" DF_PATH.txt || exit /b 2
+        set /p DF_READ=<DF_PATH.txt
+        if not exist "%DF_READ%" exit /b 3
+        echo --- backslash at the end
+        cmd /c set_df_path.bat "C:\t\DF\" || exit /b 4
+        type DF_PATH.txt
+        findstr /b /l /c:"C:/t/DF" DF_PATH.txt || exit /b 5
+        echo --- no quotes
+        cmd /c set_df_path.bat C:\t\DF || exit /b 6
+        findstr /x /l /c:"C:/t/DF" DF_PATH.txt || exit /b 7
+        echo --- drive root
+        cmd /c set_df_path.bat C:\ || exit /b 8
+        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 9
+        echo --- missing folder must fail and leave the file alone
+        cmd /c set_df_path.bat "C:\t\missing" && exit /b 10
+        findstr /x /l /c:"C:/" DF_PATH.txt || exit /b 11
+        echo --- help switch is not a folder, must fail
+        cmd /c set_df_path.bat /? && exit /b 12
+        echo all passed
+        exit /b 0
