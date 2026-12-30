@@ -146,6 +146,7 @@ Template for new versions:
 - ``df`` bitfield types (e.g. ``df::job_material_category``) can now be compared with ``==`` and ``!=`` (issue #3079)
 
 ## Lua
+- `eventful-api`: new ``onUnitLeftActive`` event, triggered when a unit leaves the map or dies
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
 - ``dfhack.designations.markPlant``: new optional ``priority`` argument (1-7, default 4)
 - ``dfhack.designations.getPlantPriority``: returns the priority of a marked plant

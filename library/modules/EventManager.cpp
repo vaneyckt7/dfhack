@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -159,6 +160,7 @@ static void manageReportEvent(color_ostream& out);
 static void manageUnitAttackEvent(color_ostream& out);
 static void manageUnloadEvent(color_ostream& out){};
 static void manageInteractionEvent(color_ostream& out);
+static void manageUnitLeftActiveEvent(color_ostream& out);
 
 typedef void (*eventManager_t)(color_ostream&);
 
@@ -197,6 +199,8 @@ eventManager_t getManager(EventType::EventType t) {
             return manageUnloadEvent;
         case EventType::INTERACTION:
             return manageInteractionEvent;
+        case EventType::UNIT_LEFT_ACTIVE:
+            return manageUnitLeftActiveEvent;
         case EventType::EVENT_MAX:
             return nullptr;
             //default:
@@ -250,6 +254,21 @@ static std::unordered_map<int32_t, ActionDrivenJobData> actionDrivenJobs;
 
 //active units
 static unordered_set<int32_t> activeUnits;
+
+//ids of the units that were active at the last UNIT_LEFT_ACTIVE check, sorted
+// not shared with activeUnits: the two events can be checked at different frequencies
+static vector<int32_t> lastActiveUnits;
+
+static vector<int32_t> getSortedActiveUnitIds() {
+    vector<int32_t> unit_ids;
+    for (auto unit : df::global::world->units.active) {
+        if (Units::isActive(unit))
+            unit_ids.emplace_back(unit->id);
+    }
+    std::ranges::sort(unit_ids);
+    unit_ids.erase(std::unique(unit_ids.begin(), unit_ids.end()), unit_ids.end());
+    return unit_ids;
+}
 
 //unit death
 static unordered_set<int32_t> livingUnits;
@@ -337,6 +356,7 @@ void DFHack::EventManager::onStateChange(color_ostream& out, state_change_event 
         constructions.clear();
         equipmentLog.clear();
         activeUnits.clear();
+        lastActiveUnits.clear();
 
         Buildings::clearBuildings(out);
         lastRepeatCounts.clear();
@@ -408,6 +428,7 @@ void DFHack::EventManager::onStateChange(color_ostream& out, state_change_event 
         lastRepeatCounts.clear();
         for (auto report : df::global::world->status.reports)
             lastRepeatCounts.emplace_back(report->id, report->repeat_count);
+        lastActiveUnits = getSortedActiveUnitIds();
         lastReportUnitAttack = -1;
         lastReportInteraction = -1;
         reportToRelevantUnitsTime = -1;
@@ -815,6 +836,22 @@ static void manageNewUnitActiveEvent(color_ostream& out) {
     activeUnits = std::move(next_activeUnits);
 }
 
+static void manageUnitLeftActiveEvent(color_ostream& out) {
+    if (!df::global::world)
+        return;
+
+    multimap<Plugin*,EventHandler> copy(handlers[EventType::UNIT_LEFT_ACTIVE].begin(), handlers[EventType::UNIT_LEFT_ACTIVE].end());
+    vector<int32_t> next_activeUnits = getSortedActiveUnitIds();
+    vector<int32_t> left_unit_ids;
+    std::ranges::set_difference(lastActiveUnits, next_activeUnits, std::back_inserter(left_unit_ids));
+    lastActiveUnits = std::move(next_activeUnits);
+    for (int32_t unit_id : left_unit_ids) {
+        for (auto &[_,handle] : copy) {
+            DEBUG(log,out).print("calling handler for unit left active event\n");
+            run_handler(out, EventType::UNIT_LEFT_ACTIVE, handle, (void*)intptr_t(unit_id));
+        }
+    }
+}
 
 static void manageUnitDeathEvent(color_ostream& out) {
     if (!df::global::world)

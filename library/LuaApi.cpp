@@ -4712,6 +4712,7 @@ static std::map<const char *, T> translate_event_types(const std::unordered_map<
         case UNIT_ATTACK:      out_map["UNIT_ATTACK"] = v; break;
         case UNLOAD:           out_map["UNLOAD"] = v; break;
         case INTERACTION:      out_map["INTERACTION"] = v; break;
+        case UNIT_LEFT_ACTIVE: out_map["UNIT_LEFT_ACTIVE"] = v; break;
         case EVENT_MAX: break;
         //default:
         // force compiler to complain for missing enum cases
