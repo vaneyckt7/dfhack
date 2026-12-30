@@ -171,6 +171,13 @@ or ``RelWithDebInfo``.
 
 Then build the ``INSTALL`` target listed under ``CMakePredefinedTargets``.
 
+To debug, build ``INSTALL`` as ``RelWithDebInfo`` (``Release`` has no debug symbols)
+and press F5: the ``dfhack`` project is the startup project, and it runs
+``Dwarf Fortress.exe`` from the DF path you selected. F5 does not install anything,
+so build ``INSTALL`` again first whenever you have changed something. If you opened
+this solution before and F5 does not start DF, Visual Studio has kept its old startup
+project: right-click ``dfhack`` and choose "Set as Startup Project" once.
+
 Command Line
 ------------
 In the build directory you will find several ``.bat`` files:
