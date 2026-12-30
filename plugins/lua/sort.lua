@@ -1311,6 +1311,7 @@ end
 OVERLAY_WIDGETS = {
     squad_annotation=SquadAnnotationOverlay,
     squad_filter=SquadFilterOverlay,
+    bedroom_filter=require('plugins.sort.bedroom').BedroomFilterOverlay,
     info=require('plugins.sort.info').InfoOverlay,
     workanimals=require('plugins.sort.info').WorkAnimalOverlay,
     workanimals_filter=require('plugins.sort.info').WorkAnimalFilterOverlay,

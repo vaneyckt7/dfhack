@@ -118,6 +118,14 @@ The following filters are provided:
 The "Hates combat" filter is explained in more detail here:
 https://www.reddit.com/r/dwarffortress/comments/1617s11/enhancing_military_candidate_selection_part_2/
 
+Bedroom assignment overlay
+--------------------------
+
+When you assign a unit to a bedroom zone, you can choose to list only units that
+do not have a bedroom yet. Units whose spouse has a bedroom are also left out,
+since spouses share a bedroom. The filter stays on until you turn it off again,
+so you can assign several bedrooms in a row.
+
 Info tabs overlay
 -----------------
 
