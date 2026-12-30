@@ -14,6 +14,7 @@ using namespace std;
 #include "Types.h"
 #include "Error.h"
 #include "modules/Kitchen.h"
+#include "modules/Materials.h"
 #include "Core.h"
 using namespace DFHack;
 
@@ -21,6 +22,7 @@ using namespace DFHack;
 #include "df/world.h"
 #include "df/plotinfost.h"
 #include "df/item_type.h"
+#include "df/material.h"
 #include "df/plant_raw.h"
 
 using namespace df::enums;
@@ -63,9 +65,29 @@ void Kitchen::allowPlantSeedCookery(int32_t plant_id)
         type->material_defs.type[plant_material_def::seed],
         type->material_defs.idx[plant_material_def::seed]);
 
-    removeExclusion(cook_type, item_type::PLANT, -1,
-        type->material_defs.type[plant_material_def::basic_mat],
-        type->material_defs.idx[plant_material_def::basic_mat]);
+    if (canPlantLeaveSeeds(plant_id))
+        removeExclusion(cook_type, item_type::PLANT, -1,
+            type->material_defs.type[plant_material_def::basic_mat],
+            type->material_defs.idx[plant_material_def::basic_mat]);
+}
+
+bool Kitchen::canPlantLeaveSeeds(int32_t plant_id)
+{
+    auto plant = df::plant_raw::find(plant_id);
+    if (!plant)
+        return false;
+
+    // DF's built-in processing jobs don't need a SEED_MAT reaction product to leave seeds (e.g. milling dimple cups)
+    for (auto flag : {plant_raw_flags::MILL, plant_raw_flags::THREAD, plant_raw_flags::EXTRACT_BARREL,
+            plant_raw_flags::EXTRACT_VIAL, plant_raw_flags::EXTRACT_STILL_VIAL}) {
+        if (plant->flags.is_set(flag))
+            return true;
+    }
+
+    MaterialInfo mat(plant->material_defs.type[plant_material_def::basic_mat],
+        plant->material_defs.idx[plant_material_def::basic_mat]);
+    return mat.isValid() &&
+        (mat.material->flags.is_set(material_flags::EDIBLE_RAW) || MaterialInfo().findProduct(mat, "SEED_MAT"));
 }
 
 void Kitchen::denyPlantSeedCookery(int32_t plant_id)
@@ -80,9 +102,10 @@ void Kitchen::denyPlantSeedCookery(int32_t plant_id)
         type->material_defs.type[plant_material_def::seed],
         type->material_defs.idx[plant_material_def::seed]);
 
-    addExclusion(cook_type, item_type::PLANT, -1,
-        type->material_defs.type[plant_material_def::basic_mat],
-        type->material_defs.idx[plant_material_def::basic_mat]);
+    if (canPlantLeaveSeeds(plant_id))
+        addExclusion(cook_type, item_type::PLANT, -1,
+            type->material_defs.type[plant_material_def::basic_mat],
+            type->material_defs.idx[plant_material_def::basic_mat]);
 }
 
 bool Kitchen::isPlantCookeryAllowed(int32_t plant_id) {

@@ -67,6 +67,7 @@ Template for new versions:
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
+- `seedwatch`: no longer bans cooking of plants that can only be cooked and never leave seeds (e.g. taro and most yams); existing bans on them are lifted once in forts where it is enabled (issue #4162)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
@@ -76,6 +77,7 @@ Template for new versions:
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+- Added ``Kitchen::canPlantLeaveSeeds``; ``Kitchen::allowPlantSeedCookery`` and ``Kitchen::denyPlantSeedCookery`` now only change the plant itself if it can leave seeds
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error

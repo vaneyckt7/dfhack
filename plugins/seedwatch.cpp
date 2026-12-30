@@ -58,6 +58,7 @@ static unordered_map<int, PersistentDataItem> watched_seeds;
 
 enum ConfigValues {
     CONFIG_IS_ENABLED = 0,
+    CONFIG_COOK_ONLY_PLANTS_ALLOWED = 1, // not set in saves from versions that banned plants that can only be cooked
 };
 
 enum SeedConfigValues {
@@ -200,7 +201,20 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
         config = World::AddPersistentSiteData(CONFIG_KEY);
         config.set_bool(CONFIG_IS_ENABLED, is_enabled);
         seedwatch_setTarget(out, "all", DEFAULT_TARGET);
+    } else if (config.get_bool(CONFIG_IS_ENABLED) && !config.get_bool(CONFIG_COOK_ONLY_PLANTS_ALLOWED)) {
+        // if seedwatch is off, it may never have run here (DF itself bans all seeds in a new fort), so keep the plant bans
+        df::kitchen_exc_type cook_type;
+        cook_type.bits.Cook = true;
+        for (auto &entry : watched_seeds) {
+            // seedwatch always banned the seeds too, so if only the plant is banned, the player did it
+            if (Kitchen::canPlantLeaveSeeds(entry.first) || Kitchen::isSeedCookeryAllowed(entry.first))
+                continue;
+            auto &defs = world->raws.plants.all[entry.first]->material_defs;
+            Kitchen::removeExclusion(cook_type, item_type::PLANT, -1,
+                defs.type[plant_material_def::basic_mat], defs.idx[plant_material_def::basic_mat]);
+        }
     }
+    config.set_bool(CONFIG_COOK_ONLY_PLANTS_ALLOWED, true);
 
     is_enabled = config.get_bool(CONFIG_IS_ENABLED);
     DEBUG(control,out).print("loading persisted enabled state: {}\n",
@@ -322,15 +336,17 @@ static void do_cycle(color_ostream &out, int32_t *num_enabled_seed_types, int32_
         if (id < 0 || (size_t)id >= world->raws.plants.all.size())
             continue;
         int32_t target = entry.second.get_int(SEED_CONFIG_TARGET);
+        // leave the plant's own cooking setting alone if banning it would not save any seeds
+        bool manage_plant = Kitchen::canPlantLeaveSeeds(id);
         if (accessible_counts[id] <= target &&
-                (Kitchen::isPlantCookeryAllowed(id) ||
+                ((manage_plant && Kitchen::isPlantCookeryAllowed(id)) ||
                  Kitchen::isSeedCookeryAllowed(id))) {
             DEBUG(cycle,out).print("disabling seed mat: {}\n", id);
             if (num_disabled_seed_types)
                 ++*num_disabled_seed_types;
             Kitchen::denyPlantSeedCookery(id);
         } else if (target + TARGET_BUFFER < accessible_counts[id] &&
-                (!Kitchen::isPlantCookeryAllowed(id) ||
+                ((manage_plant && !Kitchen::isPlantCookeryAllowed(id)) ||
                  !Kitchen::isSeedCookeryAllowed(id))) {
             DEBUG(cycle,out).print("enabling seed mat: {}\n", id);
             if (num_enabled_seed_types)

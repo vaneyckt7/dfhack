@@ -15,6 +15,11 @@ that type falls below that target, then the plants and seeds of that type will
 be protected from cookery. If the number rises above the target + 20, then
 cooking will be allowed again.
 
+Plants that can only be cooked, such as taro and most yams, never leave a seed,
+so only their seeds are protected. The plants themselves can still be cooked.
+Plants that dwarves can eat raw, such as leeks, do leave seeds when eaten, so
+they are protected.
+
 See `gui/seedwatch` for a convenient UI for setting seed thresholds.
 
 Usage

@@ -47,10 +47,14 @@ namespace Kitchen
 // print the exclusion list, with the material index also translated into its token (for organics) - for debug really
 DFHACK_EXPORT void debug_print(color_ostream &out);
 
-// remove this plant from the exclusion list if it is in it
+// whether eating, brewing, milling or otherwise processing the plant itself can leave a seed (e.g. false for taro, which
+// can only be cooked); its growths are not checked, so this is also false for grapes, where only the fruit leaves seeds
+DFHACK_EXPORT bool canPlantLeaveSeeds(int32_t plant_id);
+
+// remove this plant's seeds from the exclusion list, and also the plant itself if it can leave seeds
 DFHACK_EXPORT void allowPlantSeedCookery(int32_t plant_id);
 
-// add this plant to the exclusion list, if it is not already in it
+// add this plant's seeds to the exclusion list, and also the plant itself if it can leave seeds
 DFHACK_EXPORT void denyPlantSeedCookery(int32_t plant_id);
 
 DFHACK_EXPORT bool isPlantCookeryAllowed(int32_t plant_id);

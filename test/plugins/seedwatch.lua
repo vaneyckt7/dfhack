@@ -109,3 +109,47 @@ end
 function test.missing_target()
     expect.false_(seedwatch.parse_commandline('all'))
 end
+
+function test.only_ban_plants_that_can_leave_seeds()
+    -- taro can only be cooked; leeks leave seeds when eaten raw, dimple cups when milled, cassava when brewed
+    local plant_banned = {TARO=false, LEEK=true, MUSHROOM_CUP_DIMPLE=true, CASSAVA=true}
+    local cook = {Cook=true}
+    local plants = {}
+    for _, plant in ipairs(df.global.world.raws.plants.all) do
+        if plant_banned[plant.id] ~= nil then
+            local defs = plant.material_defs
+            plants[plant.id] = {
+                {df.item_type.PLANT, -1, defs.type.basic_mat, defs.idx.basic_mat},
+                {df.item_type.SEEDS, -1, defs.type.seed, defs.idx.seed},
+            }
+        end
+    end
+    local function is_banned(item)
+        return dfhack.kitchen.findExclusion(cook, table.unpack(item)) >= 0
+    end
+    local function set_banned(item, banned)
+        dfhack.kitchen[banned and 'addExclusion' or 'removeExclusion'](cook, table.unpack(item))
+    end
+
+    local was_enabled = seedwatch.isEnabled()
+    local was_banned = {}
+    for _, items in pairs(plants) do
+        for _, item in ipairs(items) do was_banned[item] = is_banned(item) end
+    end
+    dfhack.with_finalize(function()
+        seedwatch.setEnabled(was_enabled) -- can run a cycle, so restore the bans after it
+        for item, banned in pairs(was_banned) do set_banned(item, banned) end
+    end, function()
+        seedwatch.setEnabled(false)
+        seedwatch.parse_commandline('clear')
+        for id, items in pairs(plants) do
+            for _, item in ipairs(items) do set_banned(item, false) end
+            seedwatch.parse_commandline(id, '1000000')
+        end
+        seedwatch.setEnabled(true) -- runs a cycle
+        for id, items in pairs(plants) do
+            expect.eq(plant_banned[id], is_banned(items[1]), id)
+            expect.true_(is_banned(items[2]), id .. ' seeds')
+        end
+    end)
+end
