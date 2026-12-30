@@ -305,12 +305,14 @@ namespace DFHack
      * zilpin: Find the first tile entry which matches the given search criteria.
      * All parameters are optional.
      * To omit, specify NONE for that type
-     * For tile directions, pass nullptr to omit.
+     * For tile directions, pass nullptr to omit. If exact_direction is set, an empty direction only matches tiles without a direction,
+     * and tiles with exactly the given special are preferred.
      * @return matching index in tileTypeTable, or 0 if none found.
      */
     inline
-    df::tiletype findTileType(const df::tiletype_shape tshape, const df::tiletype_material tmat, const df::tiletype_variant tvar, const df::tiletype_special tspecial, const TileDirection tdir)
+    df::tiletype findTileType(const df::tiletype_shape tshape, const df::tiletype_material tmat, const df::tiletype_variant tvar, const df::tiletype_special tspecial, const TileDirection tdir, bool exact_direction = false)
     {
+        df::tiletype first_match = tiletype::Void;
         FOR_ENUM_ITEMS(tiletype, tt)
         {
             if (tshape != tiletype_shape::NONE && tshape != tileShape(tt))
@@ -323,12 +325,15 @@ namespace DFHack
             // Same for special
             if (tspecial != tiletype_special::NONE && tspecial != tileSpecial(tt) && tileSpecial(tt) != tiletype_special::NONE)
                 continue;
-            if (tdir && tdir != tileDirection(tt))
+            if ((tdir || exact_direction) && tdir != tileDirection(tt))
                 continue;
             // Match!
-            return tt;
+            if (!exact_direction || tspecial == tileSpecial(tt))
+                return tt;
+            if (first_match == tiletype::Void)
+                first_match = tt;
         }
-        return tiletype::Void;
+        return first_match;
     }
 
     /**

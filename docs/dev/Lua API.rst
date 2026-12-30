@@ -7599,6 +7599,7 @@ tiletypes
   - ``material``: ``df.tiletype_material``
   - ``special``: ``df.tiletype_special``
   - ``variant``: ``df.tiletype_variant``
+  - ``direction``: string like ``df.tiletype.attrs[tt].direction``, or shorter, like ``'NS'``
   - ``hidden``: -1, 0, or 1
   - ``light``: -1, 0, or 1
   - ``subterranean``: -1, 0, or 1
