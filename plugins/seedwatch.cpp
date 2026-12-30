@@ -63,7 +63,17 @@ enum ConfigValues {
 enum SeedConfigValues {
     SEED_CONFIG_ID = 0,
     SEED_CONFIG_TARGET = 1,
+    SEED_CONFIG_SEEDWATCH_BANNED_PLANT = 2, // whether seedwatch, not the player, banned cooking the plant
 };
+
+static void allow_cookery(int32_t plant_id, df::item_type item_type, df::plant_material_def material) {
+    auto plant = df::plant_raw::find(plant_id);
+    if (!plant)
+        return;
+    df::kitchen_exc_type cook_type;
+    cook_type.bits.Cook = true;
+    Kitchen::removeExclusion(cook_type, item_type, -1, plant->material_defs.type[material], plant->material_defs.idx[material]);
+}
 
 static PersistentDataItem & ensure_seed_config(color_ostream &out, int id) {
     if (watched_seeds.count(id))
@@ -72,11 +82,16 @@ static PersistentDataItem & ensure_seed_config(color_ostream &out, int id) {
     DEBUG(control,out).print("creating new persistent key for seed type {}\n", id);
     watched_seeds.emplace(id, World::GetPersistentSiteData(keyname, true));
     watched_seeds[id].set_int(SEED_CONFIG_ID, id);
+    // seedwatch has not banned anything for this entry yet, so a ban that is already there is the player's
+    watched_seeds[id].set_bool(SEED_CONFIG_SEEDWATCH_BANNED_PLANT, false);
     return watched_seeds[id];
 }
 static void remove_seed_config(color_ostream &out, int id) {
     if (!watched_seeds.count(id))
         return;
+    // the record of who banned the plant is about to be lost, so lift seedwatch's own ban now
+    if (watched_seeds[id].get_bool(SEED_CONFIG_SEEDWATCH_BANNED_PLANT))
+        allow_cookery(id, item_type::PLANT, plant_material_def::basic_mat);
     DEBUG(control,out).print("removing persistent key for seed type {}\n", id);
     World::DeletePersistentData(watched_seeds[id]);
     watched_seeds.erase(id);
@@ -205,6 +220,14 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
     is_enabled = config.get_bool(CONFIG_IS_ENABLED);
     DEBUG(control,out).print("loading persisted enabled state: {}\n",
                             is_enabled ? "true" : "false");
+
+    // Older saves have no record (-1) of who banned a plant. If seedwatch is off, it may never have run in this fort, so
+    // keep the plant bans. If it is on, assume it set the ban, unless the seeds are allowed: it never bans only the plant.
+    for (auto &[id, seed_config] : watched_seeds) {
+        if (seed_config.get_int(SEED_CONFIG_SEEDWATCH_BANNED_PLANT) == -1)
+            seed_config.set_bool(SEED_CONFIG_SEEDWATCH_BANNED_PLANT,
+                is_enabled && !Kitchen::isPlantCookeryAllowed(id) && !Kitchen::isSeedCookeryAllowed(id));
+    }
     return CR_OK;
 }
 
@@ -322,21 +345,29 @@ static void do_cycle(color_ostream &out, int32_t *num_enabled_seed_types, int32_
         if (id < 0 || (size_t)id >= world->raws.plants.all.size())
             continue;
         int32_t target = entry.second.get_int(SEED_CONFIG_TARGET);
-        if (accessible_counts[id] <= target &&
-                (Kitchen::isPlantCookeryAllowed(id) ||
-                 Kitchen::isSeedCookeryAllowed(id))) {
+        const bool plant_allowed = Kitchen::isPlantCookeryAllowed(id);
+        const bool seed_allowed = Kitchen::isSeedCookeryAllowed(id);
+
+        // if the player allowed the plant since the last cycle, a later ban is the player's
+        bool seedwatch_banned_plant = !plant_allowed && entry.second.get_bool(SEED_CONFIG_SEEDWATCH_BANNED_PLANT);
+
+        if (accessible_counts[id] <= target && (plant_allowed || seed_allowed)) {
             DEBUG(cycle,out).print("disabling seed mat: {}\n", id);
             if (num_disabled_seed_types)
                 ++*num_disabled_seed_types;
             Kitchen::denyPlantSeedCookery(id);
+            seedwatch_banned_plant |= plant_allowed;
         } else if (target + TARGET_BUFFER < accessible_counts[id] &&
-                (!Kitchen::isPlantCookeryAllowed(id) ||
-                 !Kitchen::isSeedCookeryAllowed(id))) {
+                (seedwatch_banned_plant || !seed_allowed)) {
             DEBUG(cycle,out).print("enabling seed mat: {}\n", id);
             if (num_enabled_seed_types)
                 ++*num_enabled_seed_types;
-            Kitchen::allowPlantSeedCookery(id);
+            allow_cookery(id, item_type::SEEDS, plant_material_def::seed);
+            if (seedwatch_banned_plant)
+                allow_cookery(id, item_type::PLANT, plant_material_def::basic_mat);
+            seedwatch_banned_plant = false;
         }
+        entry.second.set_bool(SEED_CONFIG_SEEDWATCH_BANNED_PLANT, seedwatch_banned_plant);
     }
 }
 

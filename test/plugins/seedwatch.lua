@@ -109,3 +109,71 @@ end
 function test.missing_target()
     expect.false_(seedwatch.parse_commandline('all'))
 end
+
+function test.manual_plant_ban_is_kept()
+    local idx, id = get_seed_plant()
+    local unit = dfhack.units.getCitizens(true)[1]
+    if not idx or not unit then return end
+
+    local defs = df.global.world.raws.plants.all[idx].material_defs
+    local PLANT = {df.item_type.PLANT, -1, defs.type.basic_mat, defs.idx.basic_mat}
+    local SEEDS = {df.item_type.SEEDS, -1, defs.type.seed, defs.idx.seed}
+    local LOW_TARGET, HIGH_TARGET = 1, 1000000
+
+    local function is_banned(item)
+        return dfhack.kitchen.findExclusion({Cook=true}, table.unpack(item)) >= 0
+    end
+    local function set_ban(item, banned)
+        local set = banned and dfhack.kitchen.addExclusion or dfhack.kitchen.removeExclusion
+        set({Cook=true}, table.unpack(item))
+    end
+    local function expect_after_cycle(target, plant_banned, seeds_banned, comment)
+        seedwatch.seedwatch_setTarget(id, target)
+        -- enabling the plugin runs a cycle
+        seedwatch.setEnabled(false)
+        seedwatch.setEnabled(true)
+        expect.eq(plant_banned, is_banned(PLANT), comment .. ': plant')
+        expect.eq(seeds_banned, is_banned(SEEDS), comment .. ': seeds')
+    end
+
+    -- watch only the tested plant, so seedwatch bans no others; this also lifts seedwatch's own bans before they are saved below
+    seedwatch.seedwatch_setTarget('all', 0)
+    local was_enabled = seedwatch.isEnabled()
+    local plant_was_banned, seeds_were_banned = is_banned(PLANT), is_banned(SEEDS)
+    local created = {}
+    dfhack.with_finalize(function()
+        for _, item in ipairs(created) do dfhack.items.remove(item) end
+        set_ban(PLANT, plant_was_banned)
+        set_ban(SEEDS, seeds_were_banned)
+        seedwatch.setEnabled(was_enabled)
+    end, function()
+        for _ = 1, 30 do
+            for _, item in ipairs(dfhack.items.createItem(unit, table.unpack(SEEDS))) do
+                table.insert(created, item)
+            end
+        end
+        set_ban(PLANT, false)
+        set_ban(SEEDS, false)
+
+        expect_after_cycle(HIGH_TARGET, true, true, 'too few seeds')
+        expect_after_cycle(LOW_TARGET, false, false, 'enough seeds again')
+
+        set_ban(PLANT, true)
+        expect_after_cycle(LOW_TARGET, true, false, 'plant banned by player after seedwatch allowed it')
+        set_ban(PLANT, false)
+
+        expect_after_cycle(HIGH_TARGET, true, true, 'too few seeds again')
+        seedwatch.seedwatch_setTarget(id, 0)
+        expect.false_(is_banned(PLANT), 'taken off the watch list: ban by seedwatch is lifted')
+
+        set_ban(PLANT, true)
+        expect_after_cycle(LOW_TARGET, true, false, 'plant banned by player')
+        expect_after_cycle(HIGH_TARGET, true, true, 'plant banned by player, too few seeds')
+        expect_after_cycle(LOW_TARGET, true, false, 'plant banned by player, enough seeds again')
+
+        -- seedwatch did not ban a plant that was already banned when it was added to the watch list
+        set_ban(SEEDS, true)
+        seedwatch.seedwatch_setTarget(id, 0)
+        expect_after_cycle(LOW_TARGET, true, false, 'both banned before being watched')
+    end)
+end
