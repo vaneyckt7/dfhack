@@ -115,3 +115,20 @@ function test.df_expr_to_ref()
         end)
     end)
 end
+
+function test.df_expr_eval()
+    expect.eq(utils.df_expr_eval('1 + 2'), 3)
+    expect.table_eq({utils.df_expr_eval('1, nil, 3')}, {1, nil, 3})
+    expect.eq(utils.df_expr_eval('world.event.engravings'), df.global.world.event.engravings)
+    expect.eq(utils.df_expr_eval('#df.global.world.units.all'), #df.global.world.units.all)
+
+    mock.patch(dfhack.gui, 'getSelectedUnit', mock.func({id=5}), function()
+        expect.eq(utils.df_expr_eval('unit.id + 1'), 6)
+    end)
+
+    utils.df_expr_eval('(function() leaked = 1 end)()')
+    expect.nil_(utils.df_expr_eval('leaked'))
+
+    expect.error_match('unexpected symbol', function() utils.df_expr_eval('1 +* 2') end)
+    expect.error_match('expected near', function() utils.df_expr_eval('x = 1') end)
+end

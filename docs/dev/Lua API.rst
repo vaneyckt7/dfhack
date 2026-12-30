@@ -4352,6 +4352,16 @@ utils
 
   A ``prompt_input`` ``checkfun`` that verifies a number input.
 
+* ``utils.df_expr_eval(expr)``
+
+  Evaluates the string ``expr`` as a Lua expression and returns its value or
+  values. The expression can use everything a script can, the fields of
+  ``df.global`` without that prefix (e.g. ``world``), and these names for what
+  is selected or shown in the UI: ``unit``, ``item``, ``job``, ``wsjob`` (or
+  ``workshop_job``), ``bld`` (or ``building``), ``plant``, and ``scr`` (or
+  ``screen``). Throws an error if ``expr`` is not a valid expression. Returns
+  nothing if ``expr`` is empty.
+
 argparse
 ========
 
