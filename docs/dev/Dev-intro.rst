@@ -97,6 +97,26 @@ Scripts included in DFHack live in a separate
 submodule if you have `cloned DFHack <compile-how-to-get-the-code>`, or the
 ``hack/scripts`` folder of an installed copy of DFHack.
 
+If your editor supports the `Lua language server <https://luals.github.io/>`__
+(for VS Code, install the
+`Lua extension <https://marketplace.visualstudio.com/items?itemName=sumneko.lua>`__),
+open the root folder of your DFHack clone. The :source:`.luarc.json` file there
+tells the language server which globals DFHack defines and where the library
+modules and scripts are.
+
+To also get completion and type information for ``df`` structures, ``dfhack``
+functions and the string methods that DFHack adds (such as ``startswith``), clone
+the community-maintained
+`dfhack-lua-definitions <https://github.com/vallode/dfhack-lua-definitions>`__
+repository and add the full path of its ``dist/library`` folder to the
+``Lua.workspace.library`` setting of your editor. Use this instead of the setup in
+that project's README, which would stop "go to definition" from following
+``reqscript``; :source:`.luarc.json` turns it off. The definitions are generated
+and incomplete: expect many false warnings, for example about ``widgets.Label`` or
+about missing arguments when a function also accepts a position. "Go to
+definition" on a ``require`` of a DFHack module may open the definitions instead
+of the source.
+
 Core
 ----
 

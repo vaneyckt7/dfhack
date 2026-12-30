@@ -161,6 +161,12 @@ the game. The ``+`` at the front of the path means to search that directory
 first, before any other script directory (like :file:`hack/scripts` or other
 versions of your mod in the DF mod folders).
 
+If your editor supports the Lua language server, copy DFHack's
+:source:`.luarc.json` file to the root of your mod folder and open that folder in
+the editor. It then knows DFHack's globals, such as ``df`` and ``dfhack``. See
+:doc:`/docs/dev/Dev-intro` for how to set up the editor and how to add type
+information.
+
 The structure of the game
 -------------------------
 

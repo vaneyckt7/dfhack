@@ -73,6 +73,7 @@ Template for new versions:
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- Development overview, modding guide: how to set up VS Code and other editors for DFHack Lua code; the new ``.luarc.json`` file tells the Lua language server which globals DFHack defines (issue #2499)
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
