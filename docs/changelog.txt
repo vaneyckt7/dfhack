@@ -73,6 +73,7 @@ Template for new versions:
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- Source links in the docs of a release now point to the files of that release instead of the latest development version
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans

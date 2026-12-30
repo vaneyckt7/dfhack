@@ -19,6 +19,7 @@ import os
 import re
 import shlex  # pylint:disable=unused-import
 import sphinx
+import subprocess
 import sys
 
 sys.path.append(os.path.join(os.path.abspath(os.path.dirname(__file__)), 'docs', 'sphinx_extensions'))
@@ -140,6 +141,25 @@ sphinx_major_version = sphinx.version_info[0]
 def get_caption_str(prefix=''):
     return prefix + (sphinx_major_version >= 5 and '%s' or '')
 
+def get_git_output(*args):
+    """Return the output of a git command run on this repo, or None if it fails."""
+    try:
+        # name .git explicitly so sources without one don't pick up a repo in a parent directory
+        return subprocess.check_output(('git', '--git-dir=.git') + args, stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+def get_tag_name():
+    """Return the release tag that the docs are built from, or None if the commit has no release tag."""
+    # Read the Docs doesn't fetch the tag itself when it builds the "stable" version
+    if os.environ.get('READTHEDOCS_VERSION_TYPE') == 'tag':
+        return os.environ['READTHEDOCS_GIT_IDENTIFIER']
+    return get_git_output('describe', '--tags', '--exact-match', '--match', '*-r[0-9]*')
+
+tag_name = get_tag_name()
+# the scripts repo doesn't have all of our tags (e.g. release candidates), so link to its commit instead
+scripts_commit = tag_name and get_git_output('rev-parse', '--verify', 'HEAD:scripts')
+
 # This config value must be a dictionary of external sites, mapping unique
 # short alias names to a base URL and a prefix.
 # See http://sphinx-doc.org/ext/extlinks.html
@@ -151,9 +171,9 @@ extlinks = {
              get_caption_str('DFFD file ')),
     'bug': ('https://dwarffortressbugtracker.com/view.php?id=%s',
             get_caption_str('Bug ')),
-    'source': ('https://github.com/DFHack/dfhack/tree/develop/%s',
+    'source': ('https://github.com/DFHack/dfhack/tree/' + (tag_name or 'develop') + '/%s',
                get_caption_str()),
-    'source-scripts': ('https://github.com/DFHack/scripts/tree/master/%s',
+    'source-scripts': ('https://github.com/DFHack/scripts/tree/' + (scripts_commit or 'master') + '/%s',
                        get_caption_str()),
     'issue': ('https://github.com/DFHack/dfhack/issues/%s',
                get_caption_str('Issue ')),
