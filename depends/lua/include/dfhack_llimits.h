@@ -30,10 +30,11 @@ redistribute it freely, subject to the following restrictions:
 #endif
 
 #include <stdlib.h>
+#include <random>
 
 /*! \file dfhack_llimits.h
  * dfhack specific lua porting header that overrides lua defaults for thread
- * safety.
+ * safety and for the numbers behind math.random.
  */
 
 #ifdef _MSC_VER
@@ -70,3 +71,9 @@ struct lua_extra_state {
 #define lua_lock(L) pthread_mutex_lock(luai_mutex(L))
 #define lua_unlock(L) pthread_mutex_unlock(luai_mutex(L))
 #endif
+
+// The C library's rand() is never seeded, so on Windows it gives every thread the same numbers in every run
+inline std::mt19937 lua_rng{std::random_device{}()};
+#define l_rand() lua_rng()
+#define l_srand(x) lua_rng.seed(x)
+#define L_RANDMAX 0xffffffff

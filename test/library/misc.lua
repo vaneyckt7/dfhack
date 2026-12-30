@@ -57,3 +57,10 @@ function test.script_get_flags()
             end
         end)
 end
+
+function test.math_random_not_c_rand()
+    -- the C library's generator, which is not seeded, only gives multiples of 1/32768 on Windows
+    local finer = false
+    for _=1,100 do finer = finer or (math.random() * 32768) % 1 ~= 0 end
+    expect.true_(finer)
+end
