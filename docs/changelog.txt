@@ -160,6 +160,7 @@ Template for new versions:
 - Source links in the docs of a release now point to the files of that release instead of the latest development version
 - Removed tools: descriptions of removed scripts can now be added in the scripts repo, in ``docs/about/Removed.rst``; they are shown on the same page as the other removed tools (issue #3729)
 - `contributing`: list everything that can make the automatic checks (CI) on a pull request fail
+- Development overview, modding guide: how to set up VS Code and other editors for DFHack Lua code; the new ``.luarc.json`` file tells the Lua language server which globals DFHack defines (issue #2499)
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans

@@ -168,6 +168,12 @@ running, refresh the cache with this command::
 
     :lua require('helpdb').refresh()
 
+If your editor supports the Lua language server, copy DFHack's
+:source:`.luarc.json` file to the root of your mod folder and open that folder in
+the editor. It then knows DFHack's globals, such as ``df`` and ``dfhack``. See
+:doc:`/docs/dev/Dev-intro` for how to set up the editor and how to add type
+information.
+
 The structure of the game
 -------------------------
 

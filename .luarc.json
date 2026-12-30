@@ -1,0 +1,26 @@
+{
+    "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+    "runtime.version": "Lua 5.3",
+    "runtime.path": ["library/lua/?.lua", "scripts/?.lua", "scripts_modactive/?.lua", "scripts_modinstalled/?.lua"],
+    "runtime.special": {
+        "qerror": "error",
+        "reqscript": "require",
+        "dfhack.reqscript": "require"
+    },
+    "workspace.checkThirdParty": "Disable",
+    "workspace.ignoreDir": ["/build", "/depends", "!buildingplan/"],
+    "workspace.ignoreSubmodules": false,
+    "diagnostics.disable": ["lowercase-global"],
+    "diagnostics.globalsRegex": ["^COLOR_", "^CR_", "^SC_"],
+    "diagnostics.globals": [
+        "df", "dfhack", "dfhack_flags", "moduleMode", "NULL",
+        "mkmodule", "reload", "Script",
+        "DEFAULT_NIL", "defclass", "mkinstance", "rawset_default",
+        "curry", "safecall",
+        "COMMA", "NEWLINE", "PERIOD",
+        "printall", "printall_ipairs", "printall_recurse", "safe_pairs",
+        "copyall", "ensure_key", "ensure_keys", "safe_index",
+        "get_path_xy", "get_path_xyz", "pos2xy", "pos2xyz", "same_xy", "same_xyz", "xy2pos", "xyz2pos",
+        "config", "delay", "delay_until", "expect", "mock", "test"
+    ]
+}
