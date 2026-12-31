@@ -101,7 +101,7 @@ function QualityAndMaterialsPage:init()
                     view_id='search',
                     frame={l=26, t=3},
                     label_text='Search: ',
-                    on_char=function(ch) return ch:match('[%l -]') end,
+                    on_char=function(ch) return ch:match('[%l ()-]') end,
                 },
                 widgets.Label{
                     frame={l=1, b=0},
@@ -236,6 +236,13 @@ function QualityAndMaterialsPage:init()
                     on_activate=self:callback('invert_materials'),
                 },
                 widgets.HotkeyLabel{
+                    frame={l=30, t=1},
+                    label='Allow all shown',
+                    auto_width=true,
+                    key='CUSTOM_SHIFT_A',
+                    on_activate=self:callback('allow_shown_materials'),
+                },
+                widgets.HotkeyLabel{
                     frame={l=30, t=2},
                     label='Delete filter',
                     auto_width=true,
@@ -274,6 +281,9 @@ end
 local function make_mat_choice(name, props, enabled, cats)
     local quantity = tonumber(props.count)
     local text = ('%5d - %s'):format(quantity, name)
+    if props.color ~= '' then
+        text = ('%s (%s)'):format(text, props.color)
+    end
     local icon = nil
     if not cats.unset then
         icon = enabled and MAT_ENABLED_PEN or MAT_DISABLED_PEN
@@ -352,6 +362,7 @@ function QualityAndMaterialsPage:refresh()
         summary = summary .. (' of %s'):format(table.concat(enabled_mat_names, ', '))
     end
 
+    self.enabled_mat_names = enabled_mat_names
     self.summary = summary
     self.dirty = false
     self:updateLayout()
@@ -402,6 +413,20 @@ function QualityAndMaterialsPage:invert_materials()
             table.insert(mats, c.name)
         end
     end
+    require('plugins.buildingplan').setMaterialFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1, mats)
+    self.dirty = true
+end
+
+function QualityAndMaterialsPage:allow_shown_materials()
+    -- several keys can arrive before the next draw
+    if self.dirty then self:refresh() end
+    -- enabled_mat_names is empty if no type or material was chosen yet
+    local mats = copyall(self.enabled_mat_names)
+    for _,c in ipairs(self.subviews.materials_mats:getVisibleChoices()) do
+        table.insert(mats, c.name)
+    end
+    -- an empty list would allow every material
+    if #mats == 0 then return end
     require('plugins.buildingplan').setMaterialFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1, mats)
     self.dirty = true
 end
@@ -545,7 +570,7 @@ end
 FilterSelection = defclass(FilterSelection, widgets.Window)
 FilterSelection.ATTRS{
     frame_title='Choose filters',
-    frame={w=55, h=53, l=30, t=8},
+    frame={w=75, h=53, l=30, t=8},
     frame_inset={t=1},
     resizable=true,
     index=DEFAULT_NIL,
