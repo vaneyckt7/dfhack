@@ -10,6 +10,7 @@
 #include "TileTypes.h"
 
 #include "modules/Buildings.h"
+#include "modules/Constructions.h"
 #include "modules/EventManager.h"
 #include "modules/Gui.h"
 #include "modules/Job.h"
@@ -21,6 +22,7 @@
 
 #include "df/building.h"
 #include "df/builtin_mats.h"
+#include "df/construction.h"
 #include "df/historical_entity.h"
 #include "df/item.h"
 #include "df/map_block.h"
@@ -440,6 +442,51 @@ static bool is_mushroom_cap_or_fire(df::tiletype tt) {
         mat == df::tiletype_material::CAMPFIRE;
 }
 
+// if there is a constructed wall below pos, puts a floor of the same material at pos, as DF does
+static void cover_constructed_wall(MapExtras::MapCache &map, const DFCoord &pos) {
+    DFCoord pos_below(pos.x, pos.y, pos.z-1);
+    df::construction *wall = Constructions::findAtTile(pos_below);
+    if (!wall || !is_wall(map, pos_below))
+        return;
+
+    auto floor = df::allocate<df::construction>();
+    floor->pos = pos;
+    floor->item_type = wall->item_type;
+    floor->item_subtype = wall->item_subtype;
+    floor->mat_type = wall->mat_type;
+    floor->mat_index = wall->mat_index;
+    floor->flags.bits.top_of_wall = true;
+    floor->original_tile = df::tiletype::OpenSpace;
+    floor->sec_i_sc1 = -1;
+    floor->sec_i_sc2 = -1;
+    if (!Constructions::insert(floor))
+        delete floor;
+    map.setTiletypeAt(pos, df::tiletype::ConstructedFloor);
+}
+
+// in DF, light from pos also passes down through constructions that were built in open space, but not into natural walls
+static void light_below_constructions(MapExtras::MapCache &map, const DFCoord &pos) {
+    df::tile_designation td = map.designationAt(pos);
+    bool is_below_construction = false;
+    DFCoord above(pos), below(pos.x, pos.y, pos.z-1);
+    for (; map.ensureBlockAt(below); --above.z, --below.z) {
+        df::construction *construction = Constructions::findAtTile(above);
+        df::tiletype_shape shape = tileShape(construction ? construction->original_tile : map.tiletypeAt(above));
+        if (shape != df::tiletype_shape::EMPTY && shape != df::tiletype_shape::RAMP_TOP)
+            return;
+        if (is_wall(map, below) && !Constructions::findAtTile(below))
+            return;
+        is_below_construction = is_below_construction || construction;
+        if (!is_below_construction)
+            continue;
+        df::tile_designation td_below = map.designationAt(below);
+        td_below.bits.light = td.bits.light;
+        td_below.bits.subterranean = td.bits.subterranean;
+        td_below.bits.outside = false;
+        map.setDesignationAt(below, td_below);
+    }
+}
+
 static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
                      const DFCoord &pos, df::tile_dig_designation designation,
                      std::vector<dug_tile_info> &dug_tiles) {
@@ -471,10 +518,13 @@ static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
         case df::tile_dig_designation::Channel:
         {
             DFCoord pos_below(pos.x, pos.y, pos.z-1);
-            if (can_dig_channel(tt) && map.ensureBlockAt(pos_below)
-                    && is_diggable(map, pos_below, map.tiletypeAt(pos_below))) {
+            bool has_tile_below = map.ensureBlockAt(pos_below);
+            df::tiletype tt_below = map.tiletypeAt(pos_below);
+            // miners channel tiles above constructions too, and leave the construction as it is
+            if (can_dig_channel(tt) && has_tile_below
+                    && (tileMaterial(tt_below) == df::tiletype_material::CONSTRUCTION || is_diggable(map, pos_below, tt_below))) {
                 TRACE(channels).print("dig_tile: channeling at ({}) [can_dig_channel: true]\n", pos_below);
-                target_type = df::tiletype::OpenSpace;
+                target_type = tileShape(tt_below) == df::tiletype_shape::RAMP ? df::tiletype::RampTop : df::tiletype::OpenSpace;
                 DFCoord pos_above(pos.x, pos.y, pos.z+1);
                 if (map.ensureBlockAt(pos_above)) {
                     remove_ramp_top(map, pos_above);
@@ -549,6 +599,11 @@ static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
     dug_tiles.emplace_back(map, pos);
     TRACE(general).print("dig_tile: digging the designation tile at ({})\n",pos);
     dig_type(map, pos, target_type);
+    if (designation == df::tile_dig_designation::Channel) {
+        map.propagateVerticalFlags(pos);
+        cover_constructed_wall(map, pos);
+        light_below_constructions(map, pos);
+    }
 
     clean_ramps(map, pos);
     return true;
