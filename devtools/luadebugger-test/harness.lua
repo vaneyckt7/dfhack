@@ -26,6 +26,7 @@ local json = dofile(DIR .. '/json_stub.lua')
 local inbound = {}      -- {msg=string, when='any'|'stopped'}
 local outbound = {}     -- raw JSON strings sent by the debuggee
 local conn = {connected = true}
+local unloaded = false  -- true: the plugin's functions fail
 local results = {}
 
 local function note(s)
@@ -72,6 +73,7 @@ function debugger_recv(timeout_ms)
     return ''
 end
 function debugger_send(msg)
+    if unloaded then error('plugin has been unloaded') end
     outbound[#outbound + 1] = msg
     return true
 end
@@ -84,6 +86,9 @@ local dfhack = {
     run_script = function(name) return ('ran %s'):format(name) end,
     enable_script = function(name, en) return en end,
     interpreter = function() return 'interp' end,
+    -- the letter e with an accent, in CP437 and in UTF-8
+    df2utf = function(s) return (s:gsub('\x82', '\u{e9}')) end,
+    utf2df = function(s) return (s:gsub('\u{e9}', '\x82')) end,
 }
 _G.dfhack = dfhack
 
@@ -326,7 +331,8 @@ req('attach', {})
 req('configurationDone')
 req('pause')
 req('continue', {threadId = 1}, 'stopped')
-req('disconnect')
+-- only read if the script stops again
+req('disconnect', nil, 'stopped')
 
 mod.poll()
 
@@ -457,7 +463,7 @@ io.write('--- scenario 6: names and game objects ---\n')
 
 -- Acts like a game object: userdata whose fields come from pairs(), that keeps
 -- only 16 bits of a number and refuses unknown fields.
-local fields = {name = 'Urist', age = 40}
+local fields = {name = 'Urist', age = 40, nickname = 'caf\x82'}
 local unit = io.tmpfile()
 debug.setmetatable(unit, {
     __pairs = function() return next, fields end,
@@ -471,11 +477,12 @@ local broken = io.tmpfile()
 debug.setmetatable(broken, {__pairs = function() error('cannot list') end})
 
 local names_env = setmetatable({unit = unit, broken = broken,
-                                empty = 'global'}, {__index = _G})
+                                empty = 'global', no_limit = 'global'},
+                               {__index = _G})
 local names_fn = assert(load([[
-local word = 'upvalue'
+local word, limit, no_limit = 'upvalue', 1, nil
 local function f()
-    local seen = word, unit   -- unit is a global
+    local seen = word, unit, limit, no_limit   -- unit is a global
     local word, empty = 'local', nil
     local out
     for i = 1, 1 do
@@ -486,7 +493,7 @@ local function f()
     local t = {['7'] = 'text', [true] = 'bool', [8] = 'number', ['8'] = 'text'}
     local many = {}
     for n = 1, 1500 do many[n] = n end
-    return out, t
+    return out, t, limit
 end
 return f()
 ]], '@names.lua', 't', names_env))
@@ -527,6 +534,21 @@ do
     check(res[2] == 99, 'edits the inner of two locals with the same name')
     check(missing.success == false, 'editing an unknown local fails')
 
+    local rows, outer
+    res, rows, outer = run_names(8, {
+        {'variables', {variablesReference = 1}}, set(1, 'i (hidden)', '99')})
+    local shown_as = {}
+    for _, v in ipairs(rows.body.variables) do shown_as[v.name] = v.value end
+    check(shown_as['i (hidden)'] == '1' and shown_as.i == '5',
+          'the outer of two locals with the same name is marked')
+    check(outer.success == false and res[2] == 5, 'and it cannot be edited')
+
+    local no_limit
+    res, _, no_limit = run_names(12, {
+        set(2, 'limit', '7'), evaluate('no_limit')})   -- 2 is Upvalues
+    check(res[4] == 7, 'edits an upvalue')
+    check(no_limit.body.result == 'nil', 'a nil upvalue hides a global')
+
     local word, empty
     res, word, empty = run_names(12, {evaluate('word'), evaluate('empty')})
     check(word.body.result == '"local"', 'a local hides an upvalue')
@@ -565,6 +587,9 @@ do
     local shown = {}
     for _, v in ipairs(list.body.variables or {}) do shown[v.name] = v.value end
     check(shown.name == '"Urist"' and shown.age == '40', 'its fields are listed')
+    check(shown.nickname == '"caf\u{e9}"', 'text of the game arrives as UTF-8')
+    res = run_names(12, {evaluate('unit'), set(4, 'nickname', '"\u{e9}t\u{e9}"')})
+    check(fields.nickname == '\x82t\x82', 'edited text is stored in CP437')
     check(fields.age == 4464 and age.body and age.body.value == '4464',
           'an edited field shows the value the game kept')
     check(unknown.success == false, 'editing an unknown field fails')
@@ -577,8 +602,107 @@ do
         __pairs = function() return next, fields end})
     res, obj, list = run_names(12, {
         evaluate('global_table'), {'variables', {variablesReference = 4}}})
-    check(obj.body.namedVariables == nil and #list.body.variables == 2,
+    check(obj.body.namedVariables == nil and #list.body.variables == 3,
           'lists a table that has its own pairs()')
+
+    -- a list and a set of flags: both have a length, only the list has numbers
+    local function object_of(length, key)
+        local o = io.tmpfile()
+        debug.setmetatable(o, {
+            __len = function() return length end,
+            __pairs = function() return function(_, k)
+                k = k and k + 1 or 0
+                if k < length then return key(k), k end
+            end, o end})
+        return o
+    end
+    names_env.list = object_of(5000, function(k) return k end)
+    names_env.flags = object_of(5000, function(k) return 'flag' .. k end)
+    names_env.short = object_of(3, function(k) return k end)
+    local long, tail, flags, short
+    res, long, tail, flags, short = run_names(12, {
+        evaluate('list'), {'variables', {variablesReference = 4,
+            filter = 'indexed', start = 4900, count = 100}},
+        evaluate('flags'), evaluate('short')})
+    check(long.body.indexedVariables == 5000 and #tail.body.variables == 100 and
+          tail.body.variables[100].name == '4999', 'a long game list has pages')
+    check(flags.body.indexedVariables == nil and flags.body.variablesReference > 0,
+          'flags are not read as a list')
+    check(short.body.indexedVariables == nil, 'a short list is read whole')
+
+    -- references of an earlier pause are gone
+    _G.unit = unit
+    conn.connected = true
+    dap_seq = 0
+    req('initialize', {adapterID = 'harness'})
+    req('attach', {})
+    req('setBreakpoints', {source = {path = 'names.lua'},
+                           breakpoints = {{line = 12}}})
+    req('configurationDone')
+    req('evaluate', {expression = 'unit', frameId = 1}, 'stopped')
+    req('continue', {threadId = 2}, 'stopped')
+    mod.poll()
+    drain_outbound()
+    coroutine.resume(coroutine.create(names_fn))
+    local reference = find(drain_outbound(), function(m)
+        return m.command == 'evaluate' end).body.variablesReference
+    req('variables', {variablesReference = reference})
+    mod.poll()
+    list = find(drain_outbound(), function(m) return m.command == 'variables' end)
+    check(reference > 0 and #list.body.variables == 0,
+          'an object of an earlier pause can no longer be read')
+    clear_inbound()
+
+    -- top-level code of a module, and a coroutine that waits meanwhile
+    local module_fn = assert(load([[
+local _ENV = mkmodule('x')
+word = 'module value'
+local waiting = coroutine.create(function()
+    local inside = 'waits'
+    coroutine.yield()
+    return inside
+end)
+coroutine.resume(waiting)
+local done = 1
+coroutine.resume(waiting)
+return done
+]], '@module.lua', 't', _G))
+    conn.connected = true
+    dap_seq = 0
+    req('initialize', {adapterID = 'harness'})
+    req('attach', {})
+    req('setBreakpoints', {source = {path = 'module.lua'},
+                           breakpoints = {{line = 9}}})
+    req('configurationDone')
+    req('stackTrace', {threadId = 2}, 'stopped')
+    req('evaluate', {expression = 'word', frameId = 1}, 'stopped')
+    -- frame 1 is the module, 2 is yield(), 3 is the waiting function
+    req('stackTrace', {threadId = 3}, 'stopped')
+    for frame = 2, 3 do
+        req('evaluate', {expression = 'inside', frameId = frame}, 'stopped')
+    end
+    req('disconnect', nil, 'stopped')
+    mod.poll()
+    drain_outbound()
+    coroutine.resume(coroutine.create(module_fn))
+    local values = {}
+    for _, m in ipairs(drain_outbound()) do
+        if m.command == 'evaluate' then values[#values + 1] = m.body.result end
+    end
+    check(values[1] == '"module value"', "reads a module's globals")
+    check(values[2] == 'nil' and values[3] == '"waits"',
+          'reads a local of a waiting coroutine')
+    clear_inbound()
+
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    req('attach', {})
+    mod.poll()
+    unloaded = true
+    check(pcall(_G.print, 'printed after an unload'),
+          'print still works when the plugin was unloaded during a session')
+    unloaded = false
+    clear_inbound()
 
     -- while the game runs, it may free an object before its fields are read
     conn.connected = true

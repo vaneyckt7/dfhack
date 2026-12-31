@@ -67,8 +67,16 @@ local function next_seq()
     return seq_counter
 end
 
+-- DAP messages are UTF-8, but the game's own text is CP437: convert each quoted
+-- string that is not UTF-8.
+local function send_message(message)
+    send_raw((json.encode(message):gsub('[^"]+', function(s)
+        if not utf8.len(s) then return dfhack.df2utf(s) end
+    end)))
+end
+
 local function send_response(req, body, ok, message)
-    send_raw(json.encode{
+    send_message{
         seq = next_seq(),
         type = 'response',
         request_seq = req.seq,
@@ -76,16 +84,16 @@ local function send_response(req, body, ok, message)
         success = ok ~= false,
         message = message,
         body = body,
-    })
+    }
 end
 
 local function send_event(event, body)
-    send_raw(json.encode{
+    send_message{
         seq = next_seq(),
         type = 'event',
         event = event,
         body = body,
-    })
+    }
 end
 
 local function tostring_safe(v)
@@ -183,6 +191,16 @@ end
 
 local function frame_func_env(co, level)
     if co == stopped_co then level = level + 1 end   -- skip this function's own frame
+    -- a module's top-level code has its globals in `local _ENV = mkmodule(...)`
+    local env
+    local i = 1
+    while true do
+        local name, v = debug.getlocal(co, level, i)
+        if not name then break end
+        if name == '_ENV' then env = v end
+        i = i + 1
+    end
+    if env then return env end
     local info = debug.getinfo(co, level, 'f')
     if info and info.func then
         local i = 1
@@ -285,6 +303,13 @@ local function var_entry(name, v)
         -- only list them during a pause
         if t == 'userdata' and stopped_co and has_pairs(v) then
             e.variablesReference = make_var_ref{kind = 'table', t = v}
+            -- VSCode reads a list in pages only if it knows the length. Flags
+            -- have a length too, but names instead of numbers.
+            local ok, length = pcall(function() return #v end)
+            if ok and length > MAX_CHILDREN and
+               math.type(pairs(v)(v)) == 'integer' then
+                e.indexedVariables = length
+            end
         end
     end
     return e
@@ -474,11 +499,15 @@ request_handlers.variables = function(req, args)
         else
             local level = user_base_for(entry.co) + entry.rel
             if entry.kind == 'locals' then
+                local shown = {}    -- name -> its last entry
                 local i = 1
                 while true do
                     local n, v = debug.getlocal(entry.co, level, i)
                     if not n then break end
-                    vars[#vars + 1] = var_entry(n, v)
+                    -- the client edits by name, which means the inner local
+                    if shown[n] then shown[n].name = n .. ' (hidden)' end
+                    shown[n] = var_entry(n, v)
+                    vars[#vars + 1] = shown[n]
                     i = i + 1
                 end
                 i = -1
@@ -579,6 +608,9 @@ request_handlers.setVariable = function(req, args)
             t = frame_func_env(entry.co, level) or dfhack.BASE_G
         end
         local key = find_key(t, args.name)
+        if type(t) == 'userdata' and type(parsed) == 'string' then
+            parsed = dfhack.utf2df(parsed)
+        end
         t[key] = parsed
         parsed = t[key]    -- a small field of a game object stores 4464 for 70000
     else
@@ -845,7 +877,8 @@ local function patch_entry_points()
         for i = 1, select('#', ...) do
             parts[#parts + 1] = tostring_safe(select(i, ...))
         end
-        send_event('output', {
+        -- fails if the plugin was unloaded during a session
+        pcall(send_event, 'output', {
             category = 'stdout',
             output = table.concat(parts, '\t') .. '\n',
         })

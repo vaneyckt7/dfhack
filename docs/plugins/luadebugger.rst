@@ -36,8 +36,11 @@ Usage
     enabled; use this to restart it or change the port.
 ``luadebugger stop``
     Stop the debug server and disconnect any attached client. If a script is
-    paused at a breakpoint, it runs on. ``disable luadebugger`` instead waits
-    until the client continues or disconnects.
+    paused at a breakpoint, it runs on. If you started that script from the
+    DFHack console, the console is busy until the script ends: run
+    ``dfhack-run luadebugger stop`` from a terminal instead.
+    ``disable luadebugger`` always waits until the client continues or
+    disconnects.
 
 The server accepts a single client connection at a time. When a client
 attaches, the Lua-side debuggee installs line hooks on the main Lua thread and
@@ -101,6 +104,9 @@ Notes and limitations
 - Game objects such as units can be expanded to see their fields, but only while
   a script is paused: the running game can free an object at any time. Editing a
   field changes the game.
+- If a script keeps a game object in a variable after the object was freed (for
+  example a finished job after a ``sleep``), do not expand it. DFHack cannot
+  tell that it is gone, and reading it can crash the game.
 - The listener binds to loopback only. Do not expose the port to the network;
   the protocol has no authentication and grants full code execution in the
   Lua environment.
