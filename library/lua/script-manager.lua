@@ -6,7 +6,7 @@ local utils = require('utils')
 -- enabled API
 
 -- for each script that can be loaded as a module, calls cb(script_name, env)
-function foreach_module_script(cb, preprocess_script_file_fn)
+function foreach_module_script(cb)
     for _,script_path in ipairs(dfhack.internal.getScriptPaths()) do
         local files = dfhack.filesystem.listdir_recursive(
                                             script_path, nil, false)
@@ -17,9 +17,6 @@ function foreach_module_script(cb, preprocess_script_file_fn)
                     f.path:startswith('test/') or
                     f.path:startswith('internal/') then
                 goto continue
-            end
-            if preprocess_script_file_fn then
-                preprocess_script_file_fn(script_path, f.path)
             end
             local script_name = f.path:sub(1, #f.path - 4) -- remove '.lua'
             local ok, script_env = pcall(reqscript, script_name)
@@ -49,16 +46,15 @@ end
 
 function reload(refresh_active_mod_scripts)
     enabled_map = utils.OrderedTable()
-    local force_refresh_fn = refresh_active_mod_scripts and function(script_path, script_name)
-        if script_path:find('scripts_modactive') then
-            local full_path = script_path..'/'..script_name
-            internal_script = dfhack.internal.scripts[full_path]
-            if internal_script then
-                dfhack.internal.scripts[full_path] = nil
+    if refresh_active_mod_scripts then
+        -- forget the scripts of active mods so they run again, even if their files haven't changed
+        for path in pairs(dfhack.internal.scripts) do
+            if path:find('scripts_modactive') then
+                dfhack.internal.scripts[path] = nil
             end
         end
-    end or nil
-    foreach_module_script(process_script, force_refresh_fn)
+    end
+    foreach_module_script(process_script)
 end
 
 local function ensure_loaded()

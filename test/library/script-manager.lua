@@ -23,3 +23,25 @@ function test.get_mod_info_metadata()
             end
         end)
 end
+
+function test.reload_forgets_active_mod_scripts()
+    -- on Windows, script paths use backslashes, but the keys of the loaded scripts use forward slashes
+    local INSTALLED = 'C:/mod/scripts_modinstalled/c.lua'
+    local scripts = {
+        ['C:/mod/scripts_modactive/a.lua']=true,
+        ['C:/mod/scripts_modactive/internal/b.lua']=true,
+        [INSTALLED]=true,
+    }
+    local all_scripts = copyall(scripts)
+    dfhack.with_finalize(sm.reload, function()
+        mock.patch({
+            {dfhack.internal, 'scripts', scripts},
+            {dfhack.internal, 'getScriptPaths', mock.func({})},
+        }, function()
+            sm.reload()
+            expect.table_eq(all_scripts, scripts)
+            sm.reload(true)
+            expect.table_eq({[INSTALLED]=true}, scripts)
+        end)
+    end)
+end
