@@ -1654,7 +1654,7 @@ static int gui_showPopupAnnouncement(lua_State *state)
     {   // Use the defaults in Gui.h
         default:
         case 3:
-            Gui::showPopupAnnouncement(message, color, bright);
+            Gui::showPopupAnnouncement(message, color, bright, luaL_optinteger(state, 4, -1));
             break;
         case 2:
             Gui::showPopupAnnouncement(message, color);

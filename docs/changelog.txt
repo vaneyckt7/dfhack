@@ -70,6 +70,7 @@ Template for new versions:
 - `sort`: item preferences on the elevate to barony screen stay next to the right units when the list grows taller while scrolled to the bottom (issue #5461)
 - `script-manager`: scripts in a mod's ``scripts_modactive`` folder are loaded again each time a world with the mod is loaded, also on Windows and also those in ``internal`` folders (issue #5469)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- ``dfhack.gui.showPopupAnnouncement``: popups no longer show the portrait left over from an earlier popup
 
 ## Misc Improvements
 - Most DFHack search boxes and the `sort` search overlays: put double quotes around words to match them as one phrase, e.g. ``"urist ur"`` finds Urist Urirur but not every Urist (issue #5336)
@@ -81,6 +82,7 @@ Template for new versions:
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+- ``Gui::showPopupAnnouncement``: new optional ``portrait_hfid`` parameter; ``Gui::autoDFAnnouncement`` now passes on the ``portrait_hfid`` of its ``announcement_infost``
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
@@ -88,6 +90,7 @@ Template for new versions:
 - ``widgets.List``: setting ``cursor_pen`` to ``DEFAULT_NIL`` now inverts the brightness of the selected entry's text, including text that has its own color
 - ``widgets.List``: the brackets around an entry's shortcut key are no longer invisible while the mouse is over the entry
 - ``defclass``: passing ``DEFAULT_NIL`` for an attribute in a constructor now sets the attribute to nil
+- ``dfhack.gui.showPopupAnnouncement``: new optional ``portrait_hfid`` parameter to show a historical figure's portrait in the popup
 
 ## Removed
 
