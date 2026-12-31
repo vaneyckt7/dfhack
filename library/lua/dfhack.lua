@@ -1035,6 +1035,7 @@ function dfhack.run_script(name,...)
     if not checked_scripts[name] then
         checked_scripts[name] = true
         local helpdb = require('helpdb')
+        helpdb.add_if_missing(name)
         if helpdb.has_tag(name, 'unavailable') then
             dfhack.printerr(('UNTESTED WARNING: the "%s" script has not been validated to work well with this version of DF.'):format(name))
             dfhack.printerr('It may not work as expected, or it may corrupt your game.')
@@ -1086,6 +1087,7 @@ function dfhack.run_script_with_env(envVars, name, flags, ...)
     if scripts[file] == nil then
         scripts[file] = Script(file)
     end
+    require('helpdb').add_if_missing(name)
     local script_flags = scripts[file]:get_flags()
     if script_flags.alias then
         flags.alias_count = (flags.alias_count or 0) + 1
