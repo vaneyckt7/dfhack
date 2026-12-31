@@ -2,14 +2,19 @@
 
 #include "modules/Buildings.h"
 #include "modules/Maps.h"
+#include "modules/Materials.h"
 
 #include "df/block_square_event.h"
+#include "df/block_square_event_item_spatterst.h"
 #include "df/block_square_event_material_spatterst.h"
 #include "df/building.h"
 #include "df/builtin_mats.h"
 #include "df/item_actual.h"
 #include "df/map_block.h"
+#include "df/material.h"
 #include "df/plant.h"
+#include "df/plant_growth.h"
+#include "df/plant_raw.h"
 #include "df/plant_spatter.h"
 #include "df/spatter.h"
 #include "df/unit.h"
@@ -25,23 +30,46 @@ DFHACK_PLUGIN("cleaners");
 REQUIRE_GLOBAL(world);
 REQUIRE_GLOBAL(cursor);
 
-static void clean_mud_safely(df::block_square_event_material_spatterst *spatter,
+// returns whether there was mud to remove
+static bool clean_mud_safely(df::block_square_event_material_spatterst *spatter,
     const df::coord &block_pos, const df::coord &offset)
 {
+    auto &amount = spatter->amount[offset.x][offset.y];
+    if (!amount)
+        return false;
     df::coord pos = block_pos + offset;
     auto bld = Buildings::findAtTile(pos);
-    if (!bld || bld->getType() != building_type::FarmPlot)
-        spatter->amount[offset.x][offset.y] = 0;
+    if (bld && bld->getType() == building_type::FarmPlot)
+        return false;
+    amount = 0;
+    return true;
 }
 
-command_result cleanmap (color_ostream &out, bool snow, bool mud, bool item_spatter)
+static bool is_blood(df::block_square_event_material_spatterst *spatter)
+{
+    MaterialInfo mat(spatter);
+    return mat.isValid() && mat.material->flags.is_set(material_flags::BLOOD_MAP_DESCRIPTOR);
+}
+
+static bool is_leaves(df::block_square_event_item_spatterst *spatter)
+{
+    if (spatter->item_type != item_type::PLANT_GROWTH)
+        return false;
+    // flowers and fruit are plant growths too; the subtype is the index of the growth in the plant raws
+    MaterialInfo mat(spatter->mattype, spatter->matindex);
+    auto growth = mat.plant ? vector_get(mat.plant->growths, spatter->item_subtype) : NULL;
+    return growth && growth->id == "LEAVES";
+}
+
+command_result cleanmap (color_ostream &out, bool only, bool snow, bool mud, bool item_spatter, bool leaves, bool blood)
 {
     // Invoked from clean(), already suspended
     int num_blocks = 0;
     for (auto block : world->map.map_blocks)
     {
         bool cleaned = false;
-        for(int x = 0; x < 16; x++)
+        // arrow debris has no option of its own, so "only" keeps it
+        for(int x = 0; !only && x < 16; x++)
         {
             for(int y = 0; y < 16; y++)
             {
@@ -57,30 +85,28 @@ command_result cleanmap (color_ostream &out, bool snow, bool mud, bool item_spat
                 // type verified - recast to subclass
                 df::block_square_event_material_spatterst *spatter = (df::block_square_event_material_spatterst *)evt;
 
-                // filter snow
-                if(!snow
-                    && spatter->mat_type == builtin_mats::WATER
+                if (spatter->mat_type == builtin_mats::WATER
                     && spatter->mat_state == (short)matter_state::Powder)
-                    continue;
-                // filter mud
-                if(!mud
-                    && spatter->mat_type == builtin_mats::MUD
-                    && spatter->mat_state == (short)matter_state::Solid)
-                    continue;
-                // save the farm plots
-                if(mud
-                    && spatter->mat_type == builtin_mats::MUD
+                {
+                    if (!snow)
+                        continue;
+                }
+                else if (spatter->mat_type == builtin_mats::MUD
                     && spatter->mat_state == (short)matter_state::Solid)
                 {
-                    for (size_t x = 0; x < 16; ++x)
-                        for (size_t y = 0; y < 16; ++y)
-                            clean_mud_safely(spatter, block->map_pos, df::coord(x, y, 0));
+                    // save the farm plots
+                    if (mud)
+                        for (size_t x = 0; x < 16; ++x)
+                            for (size_t y = 0; y < 16; ++y)
+                                cleaned |= clean_mud_safely(spatter, block->map_pos, df::coord(x, y, 0));
                     continue;
                 }
+                else if (only && !(blood && is_blood(spatter)))
+                    continue;
             }
             else if (evt->getType() == block_square_event_type::item_spatter)
             {
-                if (!item_spatter)
+                if (!item_spatter && !(leaves && is_leaves((df::block_square_event_item_spatterst *)evt)))
                     continue;
             }
             else
@@ -200,9 +226,12 @@ command_result spotclean (color_ostream &out, vector <string> & parameters)
 command_result clean (color_ostream &out, vector <string> & parameters)
 {
     bool map = false;
+    bool only = false;
     bool snow = false;
     bool mud = false;
     bool item_spatter = false;
+    bool leaves = false;
+    bool blood = false;
     bool units = false;
     bool items = false;
     bool plants = false;
@@ -229,14 +258,25 @@ command_result clean (color_ostream &out, vector <string> & parameters)
             mud = true;
         else if(parameters[i] == "item")
             item_spatter = true;
+        else if(parameters[i] == "leaves")
+            leaves = true;
+        else if(parameters[i] == "blood")
+            blood = true;
+        else if(parameters[i] == "only")
+            only = true;
         else
             return CR_WRONG_USAGE;
     }
     if(!map && !units && !items && !plants)
         return CR_WRONG_USAGE;
+    // refuse combinations that would remove more than what was named
+    if(only && (units || items || plants || !(snow || mud || item_spatter || leaves || blood)))
+        return CR_WRONG_USAGE;
+    if(blood && !only)
+        return CR_WRONG_USAGE;
 
     if(map)
-        cleanmap(out,snow,mud,item_spatter);
+        cleanmap(out,only,snow,mud,item_spatter,leaves,blood);
     if(units)
         cleanunits(out);
     if(items)
