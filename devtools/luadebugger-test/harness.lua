@@ -393,5 +393,55 @@ mod.poll()
 check(debug.gethook() == nil and print == plain_print,
       'stop outside a pause ends the session')
 
+clear_inbound()
+
+------------------------------------------------------------------------
+-- scenario 5: read and edit variables
+------------------------------------------------------------------------
+io.write('--- scenario 5: read and edit variables ---\n')
+
+conn.connected = true
+dap_seq = 0
+req('initialize', {adapterID = 'harness'})
+req('attach', {})
+req('setBreakpoints', {source = {path = target_path},
+                       breakpoints = {{line = 10}, {line = 15}}})
+req('configurationDone')
+-- line 10, first time: edit a local (1 is the Locals scope)
+req('stackTrace', {threadId = 2}, 'stopped')
+req('scopes', {frameId = 1}, 'stopped')
+req('setVariable', {variablesReference = 1, name = 'acc', value = '100'}, 'stopped')
+req('setBreakpoints', {source = {path = target_path},
+                       breakpoints = {{line = 15}}}, 'stopped')
+req('continue', {threadId = 2}, 'stopped')
+-- line 15: read and edit a global of the target (3 is the Globals scope)
+req('stackTrace', {threadId = 2}, 'stopped')
+req('scopes', {frameId = 1}, 'stopped')
+req('variables', {variablesReference = 3}, 'stopped')
+req('evaluate', {expression = 'target_global', frameId = 1}, 'stopped')
+req('setVariable', {variablesReference = 3, name = 'target_global',
+                    value = '"edited"'}, 'stopped')
+req('disconnect', nil, 'stopped')
+
+mod.poll()
+drain_outbound()
+local target_env = setmetatable({target_global = 'original'}, {__index = _G})
+co = coroutine.create(assert(loadfile(target_path, 't', target_env)))
+co_ok, co_res = coroutine.resume(co)
+
+do
+    local msgs = drain_outbound()
+    local globals = find(msgs, function(m) return m.command == 'variables' end)
+    check(globals and #globals.body.variables == 1 and
+          globals.body.variables[1].name == 'target_global',
+          "Globals lists the target's globals")
+    local eval = find(msgs, function(m) return m.command == 'evaluate' end)
+    check(eval and eval.body.result == '"original"', 'evaluate reads a global')
+    check(target_env.target_global == 'edited', 'edited global has the new value')
+    -- 46 without the edit
+    check(co_ok and co_res == 146, 'edited local has the new value (got ' ..
+          tostring(co_res) .. ')')
+end
+
 io.write(('=== %d passed, %d failed ===\n'):format(n_pass, n_fail))
 os.exit(n_fail > 0 and 1 or 0)

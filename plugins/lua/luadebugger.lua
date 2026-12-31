@@ -182,6 +182,7 @@ local function frame_source(info)
 end
 
 local function frame_func_env(co, level)
+    if co == stopped_co then level = level + 1 end   -- skip this function's own frame
     local info = debug.getinfo(co, level, 'f')
     if info and info.func then
         local i = 1
@@ -525,7 +526,8 @@ request_handlers.setVariable = function(req, args)
         return
     end
     local chunk = load('return ' .. args.value, '=(debug setvar)', 't', {})
-    local ok, parsed = chunk and pcall(chunk)
+    local ok, parsed
+    if chunk then ok, parsed = pcall(chunk) end
     if not ok then
         send_response(req, nil, false, 'cannot parse value: ' .. args.value)
         return
