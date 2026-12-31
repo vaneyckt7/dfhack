@@ -38,7 +38,7 @@ struct cameras {
         const auto shift = virtual_camera.shift_px(zoom);
         const auto check = [&](int32_t shift_px, float pos, int32_t df_camera, int32_t window_px) {
             const int32_t tile_px = zoom / 4;                            // as DF rounds it for the number of tiles
-            const int32_t dim = (window_px + tile_px - 1) / tile_px + 1; // with the extra tile
+            const int32_t dim = (window_px + tile_px - 1) / tile_px + 1; // with the extra tile that shows
             assert(shift_px <= 0 && shift_px > -(zoom + 3) / 4);
             assert(shift_px + dim * zoom / 4 >= window_px);
             assert(std::fabs(float(shift_px) - (float(df_camera) - pos) * float(zoom) / 4) < 1.01f);
