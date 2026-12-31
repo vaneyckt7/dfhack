@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 - `pet-uncapper`: the population cap can now be set per race, e.g. ``pet-uncapper cap 20 DOG CAT`` (issue #4358)
 - `autofarm`: new ``plant this crop in all seasons`` button on the farm plot information sheet copies the crop of the shown season to the other seasons it can grow in (issue #4362)
+- `orders`: new ``orders.autosort`` overlay (disabled by default) sorts the manager orders whenever a new order is created
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
@@ -76,6 +77,7 @@ Template for new versions:
 - `dig-now`: ramps with carved tracks now become floors instead of invalid tiles when the last wall next to them is dug
 - Fort-mode plugins (e.g. `autobutcher`, `autochop`, `suspendmanager`, `tailor`): no longer turn themselves on when an adventurer visits a fort where they were enabled (issue #4727)
 - `stockflow`: no longer creates work orders when an adventurer visits a fort (issue #4727)
+- `orders`: ``orders sort`` no longer reverses the orders of different workshops every time it runs, and sorts them by repeat frequency too
 
 ## Misc Improvements
 - `sort`: the page for choosing the symbols of a noble or administrator now has a search box (issue #4455)

@@ -29,9 +29,12 @@ Usage
     Sorts current manager orders by repeat frequency so repeating orders don't
     prevent one-time orders from ever being completed. The sorting order is:
     one-time orders first, then yearly, seasonally, monthly, and finally, daily.
+    Orders for a specific workshop come before the general ones, and are sorted
+    the same way.
 
-You can keep your orders automatically sorted by adding the following command to
-your ``dfhack-config/init/onMapLoad.init`` file::
+To sort your orders every time you create a new one, enable the
+`orders.autosort`_ overlay. You can also sort them once a day by adding the
+following command to your ``dfhack-config/init/onMapLoad.init`` file::
 
     repeat -name orders-sort -time 1 -timeUnits days -command [ orders sort ]
 
@@ -62,6 +65,14 @@ Adds a panel to the fort-wide work orders screen that allows access to `orders`
 plugin functionality. There are hotkeys assigned to export, import, sort,
 clear, and recheck conditions. You can also click on the hotkey hints as if
 they were buttons. Clearing will ask for confirmation before acting.
+
+orders.autosort
+~~~~~~~~~~~~~~~
+
+Sorts your manager orders, like ``orders sort`` does, as soon as a new order is
+created, so a new general one-time order goes above your repeating general
+orders right away. If you move orders by hand, they stay where you put them
+until the next new order. This overlay is disabled by default.
 
 orders.recheck
 ~~~~~~~~~~~~~~
