@@ -47,7 +47,8 @@ function parse_commandline(...)
     elseif command == 'reset' then
         resetFilters()
     elseif command == 'ignore' and positionals then
-        setIgnoreBurrow(positionals[1] or "")
+        local burrow = positionals[1] and dfhack.burrows.findByName(positionals[1])
+        setIgnoreBurrow(burrow and burrow.id or -1)
     else
         return false
     end

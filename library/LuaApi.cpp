@@ -3199,6 +3199,7 @@ static bool burrows_setAssignedBlockTile(df::burrow *burrow, df::map_block *bloc
 }
 
 static const LuaWrapper::FunctionReg dfhack_burrows_module[] = {
+    WRAPM(Burrows, getName),
     WRAPM(Burrows, findByName),
     WRAPM(Burrows, clearUnits),
     WRAPM(Burrows, isAssignedUnit),

@@ -85,7 +85,8 @@ Examples
 ``buildingplan ignore [<burrow>]``
     Do not use items from the selected burrow as building materials. If no
     burrow is specified, or if the specified burrow does not exist, revert to
-    using all available items.
+    using all available items. You can also choose the burrow on the "Global
+    settings" tab of the filter dialog.
 
 .. _buildingplan-settings:
 

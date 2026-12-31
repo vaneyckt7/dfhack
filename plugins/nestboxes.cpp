@@ -148,7 +148,7 @@ static void printStatus(color_ostream &out){
         auto burrow = getBurrow(out);
         if (burrow)
         {
-            out.print("only protecting eggs inside burrow: {}\n", burrow->name);
+            out.print("only protecting eggs inside burrow: {}\n", Burrows::getName(burrow));
         }
         else
         {

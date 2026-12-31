@@ -68,3 +68,38 @@ function test.do_now_flag_survives_registration()
             expect.true_(buildingplan.getDoNow(bld))
         end)
 end
+
+function test.ignore_burrow()
+    local burrows = df.global.plotinfo.burrows
+    local prev_id = buildingplan.getGlobalSettings().ignore_burrow
+    local function add_burrow(name)
+        burrows.list:insert('#', {new=true, id=burrows.next_id, name=name})
+        burrows.next_id = burrows.next_id + 1
+        return burrows.list[#burrows.list-1].id
+    end
+    local unnamed_id, named_id = add_burrow(''), add_burrow('DFHACK_TEST_BURROW')
+    dfhack.with_finalize(
+        function()
+            buildingplan.setIgnoreBurrow(prev_id)
+            for _ = 1, 2 do
+                burrows.list[#burrows.list-1]:delete()
+                burrows.list:erase(#burrows.list-1)
+            end
+        end,
+        function()
+            expect.eq(('Burrow %d'):format(unnamed_id + 1), dfhack.burrows.getName(df.burrow.find(unnamed_id)))
+            buildingplan.setIgnoreBurrow(unnamed_id)
+            expect.eq(unnamed_id, buildingplan.getGlobalSettings().ignore_burrow)
+            buildingplan.parse_commandline('ignore', 'DFHACK_TEST_BURROW')
+            expect.eq(named_id, buildingplan.getGlobalSettings().ignore_burrow)
+            buildingplan.parse_commandline('ignore', ('Burrow %d'):format(unnamed_id + 1))
+            expect.eq(unnamed_id, buildingplan.getGlobalSettings().ignore_burrow)
+            buildingplan.parse_commandline('ignore', '')
+            expect.eq(-1, buildingplan.getGlobalSettings().ignore_burrow, 'an empty name matches no burrow')
+            buildingplan.parse_commandline('ignore', 'DFHACK_TEST_BURROW')
+            buildingplan.parse_commandline('ignore')
+            expect.eq(-1, buildingplan.getGlobalSettings().ignore_burrow)
+            buildingplan.setIgnoreBurrow(burrows.next_id)
+            expect.eq(-1, buildingplan.getGlobalSettings().ignore_burrow, 'a burrow that does not exist')
+        end)
+end

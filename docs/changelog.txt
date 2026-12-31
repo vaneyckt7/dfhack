@@ -68,8 +68,13 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `buildingplan`: the item counts in the filter dialog are now updated after a change on its "Global settings" tab
+- `buildingplan`, `burrow`, `nestboxes`: an empty burrow name no longer selects a burrow that has no name; use the placeholder name DF shows (e.g. ``Burrow 1``)
+- `buildingplan`, `nestboxes`: the status now shows the placeholder name of a burrow that has no name, instead of a blank
+- ``dfhack.burrows.getName``: now available in Lua, as documented
 
 ## Misc Improvements
+- `buildingplan`: the burrow to ignore items in can now be chosen on the "Global settings" tab of the filter dialog, including burrows without a name
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
@@ -79,6 +84,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``dfhack.burrows.findByName`` (and ``Burrows::findByName``): burrows without a name are now found by their placeholder name (e.g. ``Burrow 1``) instead of by an empty name
 
 ## Removed
 
