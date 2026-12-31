@@ -92,6 +92,20 @@ local dfhack = {
 }
 _G.dfhack = dfhack
 
+-- objects are told apart by address; a table is its own address here
+_G.df = {
+    job = {},
+    global = {world = {jobs = {list = {}}}},
+    new = function() return {} end,
+    sizeof = function(v) return 8, v end,
+}
+dfhack.with_temp_object = function(object, fn) return fn(object) end
+dfhack.internal = {memscan = function(list, count, _, address)
+    for i = 1, count do
+        if list[i] == address.value then return i end
+    end
+end}
+
 local function mkmodule(name)
     return setmetatable({}, {__index = _G})
 end
@@ -100,6 +114,7 @@ _G.mkmodule = mkmodule
 local real_require = require
 local function require_stub(name)
     if name == 'json' then return json end
+    if name == 'utils' then return {listpairs = ipairs} end
     return real_require(name)
 end
 _G.require = require_stub
@@ -693,6 +708,80 @@ return done
     check(values[2] == 'nil' and values[3] == '"waits"',
           'reads a local of a waiting coroutine')
     clear_inbound()
+
+    -- objects that the game has deleted, and that it has not
+    local function object_in(object_type)
+        local o = io.tmpfile()
+        debug.setmetatable(o, {
+            __index = function(_, k)
+                if k == '_type' then return object_type end
+                error('read a field')
+            end,
+            __pairs = function() return next, {child = names_env.dead} end})
+        return o
+    end
+    local unit_list = {_field = function(self) return self end}
+    local unit_type = {get_vector = function() return unit_list end}
+    names_env.dead = object_in(unit_type)
+    names_env.alive = object_in(unit_type)
+    names_env.old_job, names_env.job = object_in(df.job), object_in(df.job)
+    df.global.world.jobs.list[1] = names_env.job
+    local function expandable(name)
+        local _, answer = run_names(12, {evaluate(name)})
+        return answer.body.variablesReference > 0, answer.body.result
+    end
+    check(not expandable('alive'), 'an empty list has no living objects')
+    unit_list[1] = names_env.alive
+    check(expandable('alive'), 'a living object can be expanded')
+    local can, text = expandable('dead')
+    check(not can and text:find('may be deleted') ~= nil,
+          'an object that may be deleted cannot be expanded')
+    check(expandable('job') and not expandable('old_job'), 'the same for jobs')
+    res, _, list = run_names(12, {
+        evaluate('alive'), {'variables', {variablesReference = 4}}})
+    check(list.body.variables[1].variablesReference > 0,
+          'an object read from a living one is not checked')
+
+    -- fields that share memory cannot be expanded, other fields can
+    local part = object_in(nil)
+    local union = io.tmpfile()
+    local address_of = {first = 1, second = 1, third = 2}
+    debug.setmetatable(union, {
+        __index = function(_, k)
+            if k == '_field' then return function(_, name) return address_of[name] end end
+            error('no field ' .. k)
+        end,
+        __pairs = function()
+            return next, {first = part, second = part, third = part}
+        end})
+    names_env.union = union
+    res, _, list = run_names(12, {
+        evaluate('union'), {'variables', {variablesReference = 4}}})
+    local can_expand = {}
+    for _, v in ipairs(list.body.variables) do
+        can_expand[v.name] = v.variablesReference > 0
+    end
+    check(can_expand.first == false and can_expand.second == false and
+          can_expand.third == true, 'fields sharing memory cannot be expanded')
+
+    -- the way out of a pause is printed once in a session
+    local printed = 0
+    local real_print = _G.print
+    _G.print = function(s) if s:find('dfhack%-run') then printed = printed + 1 end end
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    req('attach', {})
+    req('setBreakpoints', {source = {path = 'names.lua'},
+                           breakpoints = {{line = 12}, {line = 13}}})
+    req('configurationDone')
+    req('continue', {threadId = 2}, 'stopped')
+    req('disconnect', nil, 'stopped')
+    mod.poll()
+    coroutine.resume(coroutine.create(names_fn))
+    check(printed == 1, 'how to end a pause is printed once')
+    clear_inbound()
+    drain_outbound()
+    _G.print = real_print
 
     conn.connected = true
     req('initialize', {adapterID = 'harness'})

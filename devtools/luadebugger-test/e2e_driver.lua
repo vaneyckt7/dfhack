@@ -16,7 +16,8 @@ dfhack = { BASE_G=_G, is_core_context=true, run_script=function(n) return n end,
 mkmodule = function(n) return setmetatable({},{__index=_G}) end
 local json = dofile(DIR .. '/json_stub.lua')
 local real_require = require
-require = function(n) if n=='json' then return json end return real_require(n) end
+require = function(n) if n=='json' then return json end
+    if n=='utils' then return {} end return real_require(n) end
 
 local inbound = {}
 local connected = true

@@ -21,6 +21,7 @@
 local _ENV = mkmodule('plugins.luadebugger')
 
 local json = require('json')
+local utils = require('utils')
 
 local recv_raw = debugger_recv
 local send_raw = debugger_send
@@ -42,6 +43,7 @@ local attach_args = nil         -- arguments from the attach request
 local stopped_co = nil          -- coroutine currently blocked in debug_loop
 local stopped_depth = 0         -- stack depth of stopped_co measured in hook
 local pause_requested = false
+local pause_explained = false   -- told the user how to end a pause
 local stepping = nil            -- {mode='in'|'over'|'out', co=thread, depth=int}
 local seq_counter = 0
 
@@ -271,7 +273,31 @@ local function has_pairs(v)
     return mt and rawget(mt, '__pairs') ~= nil
 end
 
-local function var_entry(name, v)
+-- The game keeps lists of its units, items, jobs and so on. Returns false if v
+-- should be in such a list but is not, which means that it may be deleted. Only
+-- compares addresses: reading a deleted object can crash the game.
+local function may_be_alive(v)
+    local ok, object_type = pcall(function() return v._type end)
+    if not ok then return true end
+    if df.job and object_type == df.job then
+        for _, job in utils.listpairs(df.global.world.jobs.list) do
+            if job == v then return true end
+        end
+        return false
+    end
+    local has_list, list = pcall(function() return object_type.get_vector() end)
+    if not has_list then return true end
+    if #list == 0 then return false end
+    return dfhack.with_temp_object(df.new('uintptr_t'), function(address)
+        local size = df.sizeof(address)
+        address.value = select(2, df.sizeof(v))
+        return dfhack.internal.memscan(
+            list:_field(0), #list, size, address, size) ~= nil
+    end)
+end
+
+-- from_game: v was just read from a game object, so it is not deleted
+local function var_entry(name, v, from_game)
     local t = type(v)
     local e = {name = tostring_safe(name), type = t, variablesReference = 0}
     if t == 'string' then
@@ -302,6 +328,10 @@ local function var_entry(name, v)
         -- the running game may free an object before its fields are read, so
         -- only list them during a pause
         if t == 'userdata' and stopped_co and has_pairs(v) then
+            if not from_game and not may_be_alive(v) then
+                e.value = e.value .. " (not in the game's list, may be deleted)"
+                return e
+            end
             e.variablesReference = make_var_ref{kind = 'table', t = v}
             -- VSCode reads a list in pages only if it knows the length. Flags
             -- have a length too, but names instead of numbers.
@@ -313,6 +343,26 @@ local function var_entry(name, v)
         end
     end
     return e
+end
+
+-- Returns the names of the listed fields of a game object that share their memory
+-- with another listed field (a C++ union). Only one of those is in use, and
+-- reading the others can crash the game. If DFHack knows which one is in use,
+-- pairs() lists only that one.
+local function fields_sharing_memory(object)
+    local sharing, name_at = {}, {}
+    for name in pairs(object) do
+        if type(name) ~= 'string' then break end    -- a list
+        local ok, _, address = pcall(function()
+            return df.sizeof(object:_field(name))
+        end)
+        if ok and address then
+            local other = name_at[address]
+            if other then sharing[name], sharing[other] = true, true end
+            name_at[address] = name
+        end
+    end
+    return sharing
 end
 
 -- Lists the values in a table or the fields of a game object.
@@ -328,6 +378,8 @@ local function children(t, args)
                            type = 'string', variablesReference = 0}
     end
     local ok, err = pcall(function()
+        local from_game = type(t) == 'userdata'
+        local sharing = from_game and fields_sharing_memory(t) or {}
         for k, v in pairs(t) do
             local indexed = type(k) == 'number'
             if not filter or (filter == 'indexed') == indexed then
@@ -337,7 +389,12 @@ local function children(t, args)
                         if not count then add_note('(truncated)') end
                         break
                     end
-                    vars[#vars + 1] = var_entry(k, v)
+                    local e = var_entry(k, v, from_game)
+                    if sharing[k] and e.variablesReference > 0 then
+                        e.variablesReference = 0
+                        e.value = e.value .. ' (shares memory, may not be in use)'
+                    end
+                    vars[#vars + 1] = e
                 end
             end
         end
@@ -727,6 +784,12 @@ local function debug_loop(reason, co)
     frame_refs = {}
     next_frame_id = 1
 
+    if not pause_explained then
+        pause_explained = true
+        -- a script started from the DFHack console keeps that console busy
+        saved.print('luadebugger: a script is paused. Continue it in your debugger, ' ..
+                    'or run "dfhack-run luadebugger stop" in a terminal.')
+    end
     send_event('stopped', {
         reason = reason,
         threadId = thread_id(co),
@@ -903,6 +966,7 @@ end
 function activate()
     if active then return end
     active = true
+    pause_explained = false
     patch_entry_points()
     install_thread_hook(main_thread)
     send_event('output', {

@@ -104,9 +104,19 @@ Notes and limitations
 - Game objects such as units can be expanded to see their fields, but only while
   a script is paused: the running game can free an object at any time. Editing a
   field changes the game.
-- If a script keeps a game object in a variable after the object was freed (for
-  example a finished job after a ``sleep``), do not expand it. DFHack cannot
-  tell that it is gone, and reading it can crash the game.
+- A script can keep a game object in a variable after the game deleted it, for
+  example a finished job after a ``sleep``. Such an object is shown as "not in
+  the game's list, may be deleted" and cannot be expanded, because reading it
+  can crash the game. The same goes for an object that the script itself just
+  made. If you know that an object exists, expand it from ``df.global``.
+- This check works for objects that the game lists, such as units, items,
+  buildings and jobs. It does not work for a part of one: do not expand a
+  variable that holds ``unit.name`` when the unit may be deleted.
+- Some fields share the same memory, such as the ``goal_...`` fields in the
+  ``data`` of an army controller, and only one of them is in use. If DFHack does
+  not know which one, they are shown as "shares memory, may not be in use" and
+  cannot be expanded, because reading the wrong one can crash the game. If you
+  know which one is in use, evaluate it, for example ``controller.data.goal_camp``.
 - The listener binds to loopback only. Do not expose the port to the network;
   the protocol has no authentication and grants full code execution in the
   Lua environment.
