@@ -240,7 +240,8 @@ void before_fill() {
 
     std::lock_guard<std::mutex> lock(mtx);
     const uint32_t now = now_ms();
-    const uint32_t ms = std::min(now - frame_ms, smooth_scroll::max_frame_ms);
+    // The limits below are for DF's next viewports only once it has made them: until then the virtual camera stands still.
+    const uint32_t ms = gps->main_thread_requesting_reshape ? 0 : std::min(now - frame_ms, smooth_scroll::max_frame_ms);
     frame_ms = now;
     const float tiles_per_ms = tiles_per_second / 1000;
     const df::coord2d old_df_camera = df_camera_now();
@@ -422,15 +423,16 @@ public:
 
 // Whether these keys only repeat a scroll that goes on. DF's own move is undone then, so the size of the viewport does not
 // matter, and waiting for the main thread at each repeat would slow the game down. At the last columns or rows it does
-// matter: DF would stop a tile too early there, and that would end the scroll. With the middle of the view before the first
-// column or row it does too: DF puts the camera back on the map, and would do so a tile too far off. And with a mouse
-// button or another key: DF can center a place for a click or a hotkey, and keeps the middle of the view for a zoom.
+// matter: DF would stop one or two tiles too early there, and that would end the scroll. With the middle of the view on
+// the first column or row, or before it, it does too: DF would move the camera one or two tiles too far off the map.
+// And with a mouse button or another key: DF can center a place for a click or a hotkey, and keeps the middle of the view
+// for a zoom.
 bool only_repeats_scroll(const std::set<df::interface_key> &keys) {
     if (enabler->mouse_lbut || enabler->mouse_rbut)
         return false;
     const df::coord2d dim = dim_without_extra_tiles();
     const df::coord2d middle = df_camera_now() + df::coord2d(dim.x / 2, dim.y / 2);
-    if (middle.x < 0 || middle.y < 0 || middle.x >= world->map.x_count - smooth_scroll::extra_tiles.x ||
+    if (middle.x <= 0 || middle.y <= 0 || middle.x >= world->map.x_count - smooth_scroll::extra_tiles.x ||
             middle.y >= world->map.y_count - smooth_scroll::extra_tiles.y)
         return false;
     std::lock_guard<std::mutex> lock(key_mtx);
@@ -452,8 +454,8 @@ bool clicked_extra_tile() {
 }
 
 // DF centers the unit or item that it follows at the end of each tick, for a viewport with the extra tiles. Its
-// camera then ends a tile too far left or up. This puts it where it is without the extra tiles. Call after a
-// tick. It only moves a camera that is where DF puts it.
+// camera then ends one or two tiles too far left or up. This puts it where it is without the extra tiles. Call
+// after a tick. It only moves a camera that is where DF puts it.
 void center_followed() {
     if (!active())
         return;
@@ -476,8 +478,8 @@ void center_followed() {
     put_right(*window_y, place.y, gps->main_viewport->dim_y, smooth_scroll::extra_tiles.y, world->map.y_count);
 }
 
-// DF shows the place of some announcements during a tick, for a viewport with the extra tiles. Its camera can then end up
-// to 10 tiles from where it is without them. This does the same moves again from the old camera, for the size without them.
+// DF shows the place of some announcements during a tick, for a viewport with the extra tiles. Its camera can then end
+// about 10 tiles from where it is without them. This does the same moves again from the old camera, for the size without them.
 // It only moves a camera that is where those moves put it with the extra tiles.
 void center_announced(df::coord2d old_df_camera, int32_t first_new_report) {
     const int32_t dim_x = gps->main_viewport->dim_x, dim_y = gps->main_viewport->dim_y;

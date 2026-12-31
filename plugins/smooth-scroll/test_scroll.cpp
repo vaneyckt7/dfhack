@@ -45,6 +45,8 @@ struct cameras {
         };
         check(shift.x, virtual_camera.pos.x, df_x(), window_w);
         check(shift.y, virtual_camera.pos.y, df_y(), window_h);
+        // One extra tile shows, and the top of a wagon is drawn one column and two rows from the wagon's own tile.
+        assert(smooth_scroll::extra_tiles.x >= 1 + 1 && smooth_scroll::extra_tiles.y >= 1 + 2);
     }
 };
 
