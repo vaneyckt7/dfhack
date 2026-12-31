@@ -272,7 +272,7 @@ static void remove_zone_from_all_buildings(df::building* zone_as_building)
         return;
 
     // this is a paranoid check and slower than it could be. Zones contain a list of children
-    // good for fixing potentially bad game states when deleting a zone
+    // good for fixing potentially bad game states
     for (auto bld : world->buildings.other.IN_PLAY)
         remove_building_from_zone(bld, zone);
 }
@@ -1297,9 +1297,9 @@ static void delete_assigned_unit_links(df::building_civzonest* zone)
     }
 }
 
+// DF's removeUses() already unlinks the contained buildings and unassigns units and items
 static void on_civzone_delete(df::building_civzonest* civzone)
 {
-    remove_zone_from_all_buildings(civzone);
     delete_civzone_squad_links(civzone);
     delete_assigned_unit_links(civzone);
 }
