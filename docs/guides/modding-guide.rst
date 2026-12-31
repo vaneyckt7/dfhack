@@ -65,7 +65,8 @@ Let's go through that line by line.
     these directories on the :wiki:`Modding` wiki page.
 - Any `quickfort` blueprints included with your mod go in the
     :file:`blueprints` folder. Note that your mod can *just* be blueprints and
-    the :file:`info.txt` file if you like. See the next section for an example.
+    the :file:`info.txt` file if you like. See `modding-guide-blueprints` for an
+    example.
 - A control script in :file:`scripts_modactive/` directory that handles
     system-level event hooks (e.g. reloading state when a world is loaded),
     registering `overlays <overlay-dev-guide>`, and
@@ -94,6 +95,83 @@ time.
 DFHack will discover scripts in your mod's ``scripts_modinstalled/`` directory
 and other DFHack-relevant data files (like blueprints) regardless of whether
 the mod has been marked "active" for any player world.
+
+When do your scripts run?
+-------------------------
+
+Players should not have to run a command to start your mod every time they play.
+DFHack loads the scripts in your mod for you, but only the ones that contain this
+line::
+
+    --@ module=true
+
+"Loading" means that DFHack runs the script from top to bottom with
+``dfhack_flags.module`` set. The line is needed even if no other script ever
+imports yours with `reqscript <reqscript>`: it tells DFHack that the script is safe
+to load without being asked to by the player. What a script should do when it is
+loaded is define its functions and register its event handlers. Anything that
+should only happen when the player runs the script as a command goes after this
+check::
+
+    if dfhack_flags.module then
+        return
+    end
+
+When a script is loaded depends on the directory it is in:
+
+- Scripts in ``scripts_modinstalled/`` are loaded when DFHack starts, or the next
+  time a world is loaded or unloaded if the mod was installed later. They stay
+  loaded whichever world the player loads. If a world uses another version of your
+  mod, the scripts of that version are loaded too. This is the place for mods that
+  only add tools or UI features.
+- Scripts in ``scripts_modactive/`` are loaded each time a world is loaded where
+  the mod is active, just before the ``SC_WORLD_LOADED`` event. This is the place
+  for scripts that implement the gameplay of your mod.
+
+Scripts in an :file:`internal/` subdirectory are only loaded when another script
+imports them.
+
+DFHack does not undo what a script did when the world is unloaded, so a script in
+``scripts_modactive/`` has to remove its own event handlers. Otherwise, they would
+still run in the next world, where your mod might not be active. For example, this
+is all that a mod needs if it should always run in the worlds where it is active::
+
+    --@ module=true
+
+    local GLOBAL_KEY = 'mymodname'
+
+    local function start()
+        -- initialization tasks, such as hooking events
+    end
+
+    local function stop()
+        -- cleanup tasks, such as removing event hooks
+    end
+
+    dfhack.onStateChange[GLOBAL_KEY] = function(sc)
+        if sc == SC_MAP_LOADED then
+            start()
+        elseif sc == SC_MAP_UNLOADED then
+            stop()
+        elseif sc == SC_WORLD_UNLOADED then
+            dfhack.onStateChange[GLOBAL_KEY] = nil
+        end
+    end
+
+Remove the state change handler on ``SC_WORLD_UNLOADED``, not on
+``SC_MAP_UNLOADED``. A player can load a world and leave it again without ever
+loading a map, and then there is no ``SC_MAP_UNLOADED`` event. In a script in
+``scripts_modinstalled/``, do not remove the handler at all, since the script is not
+loaded again for the next world.
+
+If players should be able to turn your mod on and off, also implement the
+`enable API <script-enable-api>`. DFHack does not turn your mod on for the
+player: the script has to do that when the map is loaded, as shown in the
+`full example <modding-guide-full-example>` below. To have your mod on until the
+player disables it, read the saved state in that example with
+``dfhack.persistent.getSiteData(GLOBAL_KEY, {enabled=true})``.
+
+.. _modding-guide-blueprints:
 
 What if I just want to distribute quickfort blueprints?
 -------------------------------------------------------
@@ -154,12 +232,13 @@ game immediately: no copying, no restarting.
 How does this magic work? Just add a line like this to your
 ``dfhack-config/script-paths.txt`` file::
 
-    +/path/to/mymods/example-mod/scripts_modinstalled
+    +/path/to/mymods/example-mod/scripts_modactive
 
 Then that directory will be searched when you run DFHack commands from inside
 the game. The ``+`` at the front of the path means to search that directory
 first, before any other script directory (like :file:`hack/scripts` or other
-versions of your mod in the DF mod folders).
+versions of your mod in the DF mod folders). Scripts in that directory are loaded
+in every world, even if your mod is not active there.
 
 The structure of the game
 -------------------------
@@ -298,11 +377,13 @@ itself is enabled (if the mod can be dynamically enabled/disabled -- see the
     dfhack.onStateChange[GLOBAL_KEY] = function(sc)
         if sc == SC_MAP_UNLOADED then
             do_disable()
+            return
+        end
 
+        if sc == SC_WORLD_UNLOADED then
             -- ensure our mod doesn't run when a different
             -- world is loaded where we are *not* active
             dfhack.onStateChange[GLOBAL_KEY] = nil
-
             return
         end
 
@@ -573,11 +654,13 @@ inefficient**. In a real mod, you would likely want to cache which units are
 equipping pegasus boots so you don't have to scan every inventory item of every
 active unit on every tick.
 
+.. _modding-guide-full-example:
+
 Putting it all together
 -----------------------
 
 Ok, you're all set up! Now, let's take a look at an example
-``scripts_modinstalled/example-mod.lua`` file::
+``scripts_modactive/example-mod.lua`` file::
 
     -- main file for the example-mod mod
 
@@ -669,11 +752,13 @@ Ok, you're all set up! Now, let's take a look at an example
     dfhack.onStateChange[GLOBAL_KEY] = function(sc)
         if sc == SC_MAP_UNLOADED then
             do_disable()
+            return
+        end
 
+        if sc == SC_WORLD_UNLOADED then
             -- ensure our mod doesn't run when a different
             -- world is loaded where we are *not* active
             dfhack.onStateChange[GLOBAL_KEY] = nil
-
             return
         end
 
@@ -697,8 +782,8 @@ Ok, you're all set up! Now, let's take a look at an example
     if not dfhack_flags.enable then
         print(dfhack.script_help())
         print()
-        print(('Example mod is currently '):format(
-                enabled and 'enabled' or 'disabled'))
+        print(('Example mod is currently %s'):format(
+                state.enabled and 'enabled' or 'disabled'))
         return
     end
 
@@ -712,7 +797,7 @@ Ok, you're all set up! Now, let's take a look at an example
 
     persist_state()
 
-The ``scripts_modinstalled/internal/example-mod/module-a.lua`` file could look
+The ``scripts_modactive/internal/example-mod/module-a.lua`` file could look
 something like this::
 
     --@ module=true
