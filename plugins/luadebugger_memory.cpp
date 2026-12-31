@@ -32,7 +32,8 @@ using namespace DFHack;
 
 static const char *const unreadable = "cannot be read, it may be deleted or not in use";
 
-// The parts of memory that can be read: start address -> end address.
+// The parts of memory that can be read, as far as they were looked up: start address ->
+// end address. Two parts can overlap or touch.
 static std::map<uintptr_t, uintptr_t> readable_memory;
 
 // Call this when the game may have run since the last check.
@@ -40,58 +41,67 @@ void forget_readable_memory() {
     readable_memory.clear();
 }
 
-static void add_readable_memory(uintptr_t start, uintptr_t end) {
-    if (!readable_memory.empty() && readable_memory.rbegin()->second == start)
-        readable_memory.rbegin()->second = end;
-    else
-        readable_memory[start] = end;
-}
-
-static void find_readable_memory() {
+static void look_up_memory(uintptr_t address) {
 #ifdef WIN32
-    // Process::getMemRanges also looks up file names, which takes 50 ms
+    // only the part with this address: all memory of the game takes up to 200 ms
     const DWORD unreadable = PAGE_NOACCESS | PAGE_EXECUTE | PAGE_GUARD;
     MEMORY_BASIC_INFORMATION info;
-    uintptr_t address = 0;
-    while (VirtualQuery((void *)address, &info, sizeof(info))) {
-        address = (uintptr_t)info.BaseAddress + info.RegionSize;
-        if (info.State == MEM_COMMIT && !(info.Protect & unreadable))
-            add_readable_memory((uintptr_t)info.BaseAddress, address);
-    }
+    if (VirtualQuery((void *)address, &info, sizeof(info)) &&
+            info.State == MEM_COMMIT && !(info.Protect & unreadable))
+        readable_memory[(uintptr_t)info.BaseAddress] =
+            (uintptr_t)info.BaseAddress + info.RegionSize;
 #else
+    if (!readable_memory.empty())
+        return; // it has all parts already
     std::vector<t_memrange> ranges;
     Process::getMemRanges(ranges);
     for (auto &range : ranges)
         if (range.valid && range.read)
-            add_readable_memory((uintptr_t)range.start, (uintptr_t)range.end);
+            readable_memory[(uintptr_t)range.start] = (uintptr_t)range.end;
 #endif
 }
 
-// How many bytes can be read from this address on.
-static size_t readable_bytes(const void *address) {
-    if (readable_memory.empty())
-        find_readable_memory();
-    auto after = readable_memory.upper_bound((uintptr_t)address);
-    if (after == readable_memory.begin())
-        return 0;
-    uintptr_t end = std::prev(after)->second;
-    return end > (uintptr_t)address ? end - (uintptr_t)address : 0;
+// How many bytes can be read from this address on. There can be more after them, in the
+// next part of the memory.
+static size_t readable_bytes(uintptr_t address) {
+    auto known_bytes = [&]() -> size_t {
+        auto after = readable_memory.upper_bound(address);
+        if (after == readable_memory.begin())
+            return 0;
+        uintptr_t end = std::prev(after)->second;
+        return end > address ? end - address : 0;
+    };
+    if (!known_bytes())
+        look_up_memory(address);
+    return known_bytes();
 }
 
 static bool can_read(const void *address, size_t size) {
-    return size <= readable_bytes(address);
+    auto start = (uintptr_t)address;
+    for (size_t done = 0; done < size;) {
+        size_t bytes = readable_bytes(start + done);
+        if (!bytes)
+            return false;
+        done += bytes;
+    }
+    return true;
 }
 
 // For std::string, and for the string inside a path.
 template<class T>
 static bool can_read_string(const T &text) {
-    return text.size() <= readable_bytes(text.data()) / sizeof(text.data()[0]);
+    return text.size() <= SIZE_MAX / sizeof(text.data()[0]) &&
+        can_read(text.data(), text.size() * sizeof(text.data()[0]));
 }
 
 // For text that ends at the first zero byte.
 static bool can_read_c_string(const char *text) {
-    size_t size = readable_bytes(text);
-    return size > 0 && memchr(text, 0, size);
+    while (size_t bytes = readable_bytes((uintptr_t)text)) {
+        if (memchr(text, 0, bytes))
+            return true;
+        text += bytes;
+    }
+    return false;
 }
 
 // DFHack finds the class of an object by following its vtable pointer to the
