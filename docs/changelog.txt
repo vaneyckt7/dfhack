@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `fastdwarf`: new fast mode 3 and tele mode 2 that also affect tame animals and friendly visitors, but not wildlife or hostiles
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items

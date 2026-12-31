@@ -8,6 +8,7 @@
 
 #include "df/unit.h"
 #include "df/unit_relationship_type.h"
+#include "df/world.h"
 
 using std::string;
 using std::vector;
@@ -149,14 +150,21 @@ static void do_tele(color_ostream &out, df::unit * unit) {
     unit->path.path.clear();
 }
 
+static bool is_friendly(df::unit *unit) {
+    return Units::isSane(unit) &&
+        (Units::isFortControlled(unit) || Units::isCitizen(unit) || Units::isResident(unit) ||
+        // caravan guards have the forest flag instead of the merchant flag
+        ((Units::isVisiting(unit) || Units::isForest(unit)) && !Units::isDanger(unit)));
+}
+
 DFhackCExport command_result plugin_onupdate(color_ostream &out) {
     DEBUG(cycle,out).print("running {} cycle\n", plugin_name);
 
     // fast mode 2 is handled by DF itself
-    bool is_fast = config.get_int(CONFIG_FAST) == 1;
-    bool is_tele = config.get_int(CONFIG_TELE) == 1;
+    int fast = config.get_int(CONFIG_FAST);
+    int tele = config.get_int(CONFIG_TELE);
 
-    Units::forCitizens([&](auto unit) {
+    auto update_unit = [&](df::unit *unit, bool is_fast, bool is_tele) {
         if (is_tele)
             do_tele(out, unit);
 
@@ -164,7 +172,17 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
             DEBUG(cycle,out).print("fastifying unit {}\n", unit->id);
             Units::setGroupActionTimers(out, unit, 1, df::unit_action_type_group::All);
         }
-    });
+    };
+
+    if (fast == 1 || tele == 1)
+        Units::forCitizens([&](auto unit) { update_unit(unit, fast == 1, tele == 1); });
+
+    if (fast == 3 || tele == 2) {
+        for (auto unit : world->units.active) {
+            if (Units::isActive(unit) && is_friendly(unit))
+                update_unit(unit, fast == 3, tele == 2);
+        }
+    }
 
     return CR_OK;
 }
@@ -195,11 +213,11 @@ static command_result do_command(color_ostream &out, vector <string> & parameter
     int fast = string_to_int(parameters[0]);
     int tele = num_params >= 2 ? string_to_int(parameters[1]) : 0;
 
-    if (fast < 0 || fast > 2) {
+    if (fast < 0 || fast > 3) {
         out.printerr("Invalid value for fast: '{}'", parameters[0]);
         return CR_WRONG_USAGE;
     }
-    if (tele < 0 || tele > 1) {
+    if (tele < 0 || tele > 2) {
         out.printerr("Invalid value for tele: '{}'", parameters[1]);
         return CR_WRONG_USAGE;
     }
