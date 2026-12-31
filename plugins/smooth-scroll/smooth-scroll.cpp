@@ -240,7 +240,8 @@ void before_fill() {
 
     std::lock_guard<std::mutex> lock(mtx);
     const uint32_t now = now_ms();
-    // The limits below are for DF's next viewports only once it has made them: until then the virtual camera stands still.
+    // After a zoom, DF's camera is for its next viewports, but the limits below are for the old ones until DF has made them.
+    // Until then the virtual camera stands still.
     const uint32_t ms = gps->main_thread_requesting_reshape ? 0 : std::min(now - frame_ms, smooth_scroll::max_frame_ms);
     frame_ms = now;
     const float tiles_per_ms = tiles_per_second / 1000;
@@ -532,6 +533,10 @@ Gui::DwarfmodeDims window_dims() {
     return dims;
 }
 
+// From when DF starts to make its minimap until it has drawn the map screen: the box on the minimap is as large as DF's
+// main viewport.
+std::optional<without_extra_tiles> making_minimap;
+
 // Around the hooks of DFHack's overlays, which have priority 100.
 struct map_screen_hook : df::viewscreen_dwarfmodest {
     typedef df::viewscreen_dwarfmodest interpose_base;
@@ -622,9 +627,14 @@ struct dwarfmode_hook : df::viewscreen_dwarfmodest {
             center_followed();
     }
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
+        const bool first_minimap = !game->minimap.texpos;
         INTERPOSE_NEXT(render)(curtick);
-        if (active())
-            after_fill();
+        making_minimap.reset();
+        if (!active())
+            return;
+        if (first_minimap) // DF did not clean its texture, so the box has the extra tiles
+            game->minimap.mustmake = 1;
+        after_fill();
     }
 };
 IMPLEMENT_VMETHOD_INTERPOSE(dwarfmode_hook, render);
@@ -688,6 +698,13 @@ struct renderer_hook : df::renderer_2d_base {
         INTERPOSE_NEXT(update_all)();
     }
 
+    // DF cleans the texture of its minimap right before it makes the minimap again. The map is filled by then.
+    DEFINE_VMETHOD_INTERPOSE(void, clean_cached_tile, (int32_t texpos, float r, float g, float b, float br, float bg, float bb, uint32_t flag)) {
+        if (drawing_map_screen && texpos == game->minimap.texpos)
+            making_minimap.emplace(active());
+        INTERPOSE_NEXT(clean_cached_tile)(texpos, r, g, b, br, bg, bb, flag);
+    }
+
     // DF makes its viewports right after this call: in one of the three after it, or in its main loop. The main loop
     // calls tidy_tile_cache before each draw.
     DEFINE_VMETHOD_INTERPOSE(void, set_viewport_zoom_factor, (int32_t nfactor)) {
@@ -719,6 +736,7 @@ IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_full_viewport);
 // (priority 0, the default): they need the shifted one.
 IMPLEMENT_VMETHOD_INTERPOSE_PRIO(renderer_hook, update_all, -100);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, set_viewport_zoom_factor);
+IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, clean_cached_tile);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, resize);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, grid_resize);
 IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, zoom);
@@ -760,7 +778,8 @@ bool set_hooks(bool on) {
            INTERPOSE_HOOK(renderer_hook, resize).apply(on) &&
            INTERPOSE_HOOK(renderer_hook, grid_resize).apply(on) &&
            INTERPOSE_HOOK(renderer_hook, zoom).apply(on) &&
-           INTERPOSE_HOOK(renderer_hook, tidy_tile_cache).apply(on);
+           INTERPOSE_HOOK(renderer_hook, tidy_tile_cache).apply(on) &&
+           INTERPOSE_HOOK(renderer_hook, clean_cached_tile).apply(on);
 }
 
 command_result smooth_scroll_command(color_ostream &out, std::vector<std::string> &params) {
