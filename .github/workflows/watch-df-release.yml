@@ -21,11 +21,11 @@ jobs:
         # steam_branch: leave blank if no DFHack steam push is desired
         include:
           - df_steam_branch: public
-#          - df_steam_branch: beta
-#          - df_steam_branch: experimental
-#            structures_ref: experimental
-#            dfhack_ref: experimental
-#            steam_branch: experimental
+          - df_steam_branch: beta
+          - df_steam_branch: experimental
+            structures_ref: experimental
+            dfhack_ref: experimental
+            steam_branch: experimental
     steps:
     - name: Fetch state
       uses: actions/cache/restore@v4
@@ -38,9 +38,15 @@ jobs:
         timeout_minutes: 5
         retry_wait_seconds: 60
         command: |
-          blob=$(wget 'https://api.steamcmd.net/v1/info/975370?pretty=1' -O- | \
-              awk '/^ *"branches"/,0' | \
-              awk '/^ *"${{ matrix.df_steam_branch }}"/,0')
+          branches=$(wget 'https://api.steamcmd.net/v1/info/975370?pretty=1' -O- | \
+              awk '/^ *"branches"/,0')
+          # the public branch always exists, so if it is not listed then the query failed
+          if ! fgrep -q '"public"' <<<"$branches"; then
+              echo "no branches result"
+              exit 1
+          fi
+          blob=$(awk '/^ *"${{ matrix.df_steam_branch }}"/,0' <<<"$branches")
+          test -z "$blob" && echo "branch does not exist; skipping" && exit 0
           buildid=$(echo "$blob" | \
               fgrep buildid | \
               head -n1 | \
