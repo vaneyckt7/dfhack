@@ -30,6 +30,8 @@
 
 using namespace DFHack;
 
+static const char *const unreadable = "cannot be read, it may be deleted or not in use";
+
 // The parts of memory that can be read: start address -> end address.
 static std::map<uintptr_t, uintptr_t> readable_memory;
 
@@ -267,7 +269,6 @@ static const type_identity *get_object_type(lua_State *state) {
 // item. is_live means that the object was reached from df.global. The second result
 // is is_live for the values inside the object.
 int debugger_read_problem(lua_State *state) {
-    const char *unreadable = "cannot be read, it may be deleted or not in use";
     auto type = get_object_type(state);
     auto header = LuaWrapper::get_object_ref_header(state, 1);
     auto object = (uint8_t *)header->ptr;
@@ -310,6 +311,16 @@ int debugger_read_problem(lua_State *state) {
     bool is_unsure = type->type() == IDTYPE_UNION && !header->tag_ptr;
     lua_pushboolean(state, lua_toboolean(state, 3) && !is_unsure);
     return 2;
+}
+
+// Lua: debugger_cast_problem(df.unit._identity, address)
+// Returns why df.reinterpret_cast(df.unit, address) can crash, or nil if it cannot: the
+// cast already reads the memory at the address to find the class of the object.
+int debugger_cast_problem(lua_State *state) {
+    auto type = (const type_identity *)lua_touserdata(state, 1);
+    auto address = (void *)lua_tointeger(state, 2);
+    lua_pushstring(state, can_read_pointer(type, address) ? nullptr : unreadable);
+    return 1;
 }
 
 // Lua: debugger_field_names(object)

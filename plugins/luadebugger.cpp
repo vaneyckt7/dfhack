@@ -48,6 +48,7 @@ DFHACK_PLUGIN_IS_ENABLED(is_enabled);
 // in luadebugger_memory.cpp
 void forget_readable_memory();
 int debugger_read_problem(lua_State *state);
+int debugger_cast_problem(lua_State *state);
 int debugger_field_names(lua_State *state);
 
 namespace DFHack {
@@ -402,6 +403,7 @@ DFHACK_PLUGIN_LUA_FUNCTIONS {
 
 DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(debugger_read_problem),
+    DFHACK_LUA_COMMAND(debugger_cast_problem),
     DFHACK_LUA_COMMAND(debugger_field_names),
     DFHACK_LUA_END
 };

@@ -13,7 +13,7 @@ local real_print = print
 local real_write = io.write
 dfhack = { BASE_G=_G, is_core_context=true, run_script=function(n) return n end,
     enable_script=function(n,e) return e end, interpreter=function() return nil end }
-df = {}
+df = {is_instance = print, isnull = print, isvalid = print, sizeof = print}
 mkmodule = function(n) return setmetatable({},{__index=_G}) end
 local json = dofile(DIR .. '/json_stub.lua')
 local real_require = require
@@ -39,6 +39,7 @@ function debugger_connected() return connected end
 function debugger_port() return 43030 end
 function debugger_read_problem() end    -- no game objects here
 function forget_readable_memory() end
+function debugger_cast_problem() end
 function debugger_field_names() return {} end
 
 local mod = dofile(DIR .. '/../../plugins/lua/luadebugger.lua')

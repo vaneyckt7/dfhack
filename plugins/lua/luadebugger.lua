@@ -642,6 +642,10 @@ for _, library in ipairs{dfhack.BASE_G, string, table, math, utf8, coroutine, de
     end
 end
 lua_functions[ipairs{}] = true      -- the function that gets the next item
+-- these only look at the type and the address of an object
+for _, name in ipairs{'is_instance', 'isnull', 'isvalid', 'sizeof'} do
+    lua_functions[df[name]] = true
+end
 
 local function is_game_object(v)
     return type(v) == 'userdata' and has_pairs(v)
@@ -688,17 +692,23 @@ local function run_checked(chunk)
         return marks
     end
 
+    -- Raises an error if read_problem(...) gives a problem, else returns is_live.
+    local function check_memory(read_problem, ...)
+        local problem, is_live = read_problem(...)
+        if problem then
+            -- the expression may have made the object after the memory was listed
+            forget_readable_memory()
+            problem, is_live = read_problem(...)
+        end
+        if problem then error(problem, 0) end
+        return is_live
+    end
+
     -- Returns the marks for the values inside the object.
     local function check_read(object, key)
         local marks = get_marks(object)
         if object == df.global then return marks end
-        local problem, is_live = debugger_read_problem(object, key, marks.is_live)
-        if problem then
-            -- the expression may have made the object after the memory was listed
-            forget_readable_memory()
-            problem, is_live = debugger_read_problem(object, key, marks.is_live)
-        end
-        if problem then error(problem, 0) end
+        local is_live = check_memory(debugger_read_problem, object, key, marks.is_live)
         return {is_live = is_live, in_game = marks.in_game}
     end
 
@@ -754,15 +764,33 @@ local function run_checked(chunk)
             -- the arguments and the results
             local name, v = debug.getlocal(3, i)
             if not name then break end
-            -- an argument already has marks, and may be deleted now
-            if is_game_object(v) and (f == df.new or not all_marks[object_id(v)]) then
+            -- An argument already has marks, and may be deleted now. A new object can
+            -- have the address of a deleted one, and so its marks.
+            if is_game_object(v) and (f == df.new and i > 1 or
+                                      not all_marks[object_id(v)]) then
                 all_marks[object_id(v)] = {is_live = true, in_game = true}
             end
             i = i + 1
         end
     end
 
+    -- A function outside Lua is about to get this value.
+    local function check_value(v, f)
+        if is_game_object(v) then
+            check_argument(v, f)
+        elseif type(v) == 'table' and not debug.getmetatable(v) then
+            for _, item in next, v do
+                if is_game_object(item) then check_argument(item, f) end
+            end
+        end
+    end
+
     local function check_call(event)
+        if event == 'count' then
+            -- "luadebugger stop" also ends an expression that never finishes
+            if not is_connected() then error('the debug session ended', 0) end
+            return
+        end
         local info = debug.getinfo(2, 'fS')
         local f = info.func
         if event == 'return' then
@@ -776,7 +804,9 @@ local function run_checked(chunk)
             if f == mt.__index then
                 return check_index(object, key)
             elseif f == mt.__newindex then
-                return check_in_game(check_read(object, key), 'writing to it')
+                check_in_game(check_read(object, key), 'writing to it')
+                local _, value = debug.getlocal(2, 3)
+                return check_value(value, f)
             elseif object ~= df.global then
                 if f == mt.__len or f == mt.__tostring then
                     check_read(object)
@@ -793,33 +823,34 @@ local function run_checked(chunk)
         end
         if info.what ~= 'C' then return end
 
-        -- a coroutine has its own hook, and coroutine.wrap() keeps it in an upvalue
-        local _, co = debug.getupvalue(f, 1)
-        if type(co) == 'thread' then check_thread(co) end
-        -- A function that calls Lua, such as dfhack.safecall, can return any object.
-        -- The last two return an object at any address that the user types.
-        gives_objects[f] = not lua_functions[f] and type(co) ~= 'thread' and
-            f ~= df.reinterpret_cast and f ~= df._displace
-        local i = 1
-        while true do
-            local name, v = debug.getlocal(2, i)
-            if not name then break end
-            if type(v) == 'thread' or type(v) == 'function' then
-                gives_objects[f] = false
-            end
-            if type(v) == 'thread' then
-                check_thread(v)
-            elseif not lua_functions[f] then
-                if is_game_object(v) then
-                    check_argument(v, f)
-                elseif type(v) == 'table' and not debug.getmetatable(v) then
-                    for _, item in next, v do
-                        if is_game_object(item) then check_argument(item, f) end
-                    end
-                end
-            end
-            i = i + 1
+        if f == df.reinterpret_cast and type(object) == 'table' then
+            local _, address = debug.getlocal(2, 2)
+            if is_game_object(address) then _, address = df.sizeof(address) end
+            check_memory(debugger_cast_problem, object._identity, address)
         end
+        -- The last two return an object at any address that the user types.
+        gives_objects[f] = not lua_functions[f] and
+            f ~= df.reinterpret_cast and f ~= df._displace
+        -- coroutine.wrap() and dfhack.curry() keep what they call in an upvalue
+        for _, get_value in ipairs{debug.getupvalue, debug.getlocal} do
+            local i = 1
+            while true do
+                local name, v = get_value(get_value == debug.getlocal and 2 or f, i)
+                if not name then break end
+                -- a function that calls Lua can return any object
+                if type(v) == 'thread' or type(v) == 'function' then
+                    gives_objects[f] = false
+                end
+                if type(v) == 'thread' then
+                    check_thread(v)     -- a coroutine has its own hook
+                elseif not lua_functions[f] then
+                    check_value(v, f)
+                end
+                i = i + 1
+            end
+        end
+        -- the function may free memory
+        if not lua_functions[f] then forget_readable_memory() end
         if f == df.delete and is_game_object(object) then
             all_marks = {[object_id(object)] = {in_game = false, is_looked_up = true}}
         end
@@ -828,15 +859,24 @@ local function run_checked(chunk)
     function check_thread(co)
         if debug.gethook(co) == check_call then return end
         old_hooks[co] = table.pack(debug.gethook(co))
-        debug.sethook(co, check_call, 'cr')
+        debug.sethook(co, check_call, 'cr', 100000)
     end
 
     -- hooks are off in this coroutine while the script is paused in one
-    local co = (saved.create or coroutine.create)(function() return pcall(chunk) end)
+    local co = (saved.create or coroutine.create)(function()
+        local ok, res = pcall(chunk)
+        -- the error can be a game object, and its text is checked too
+        if not ok then res = tostring_safe(res) end
+        return ok, res
+    end)
     check_thread(co)
     local resumed, ok, res = coroutine.resume(co)
     check_thread = nil
-    for thread, hook in pairs(old_hooks) do debug.sethook(thread, table.unpack(hook, 1, 3)) end
+    for thread, hook in pairs(old_hooks) do
+        -- DFHack's own hook is not a Lua function, so Lua cannot put it back
+        if type(hook[1]) ~= 'function' then hook = {} end
+        debug.sethook(thread, table.unpack(hook, 1, 3))
+    end
     forget_readable_memory()    -- the expression may have made or deleted objects
     if not resumed then return false, ok end
     if coroutine.status(co) ~= 'dead' then return false, 'cannot yield here' end
@@ -857,7 +897,7 @@ request_handlers.evaluate = function(req, args)
     end
     local ok, res, marks = run_checked(chunk)
     if not ok then
-        send_response(req, nil, false, tostring_safe(res))
+        send_response(req, nil, false, res)
         return
     end
     local e = var_entry('result', res, marks)

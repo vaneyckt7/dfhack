@@ -126,8 +126,12 @@ Notes and limitations
   ``#unit.name.words`` gives an error if the unit's memory cannot be read. A
   function of DFHack, such as ``dfhack.units.getReadableName(unit)``, refuses an
   object that is not in the game's list, or a part such as ``local name =
-  unit.name``: open it from ``df.global`` instead. Commands that an expression
-  starts, such as ``dfhack.run_command('...')``, are not checked.
+  unit.name``: open it from ``df.global`` instead. Parts with only plain values,
+  such as positions, are allowed. Lua code that DFHack starts for an expression,
+  such as ``dfhack.run_command('...')`` or showing a screen, is not checked.
+- A typed expression runs in its own coroutine, so ``debug.traceback()`` does not
+  show the paused script. If an expression never finishes, type ``luadebugger
+  stop`` in the DFHack console.
 - The listener binds to loopback only. Do not expose the port to the network;
   the protocol has no authentication and grants full code execution in the
   Lua environment.

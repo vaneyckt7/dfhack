@@ -81,6 +81,8 @@ local function send(client, command, arguments)
 end
 
 function test.pause_and_evaluate()
+    -- made before the session, so it still has DFHack's own hook
+    local old = coroutine.create(print)
     local client = connect()
     send(client, 'initialize', {adapterID = 'test'})
     send(client, 'attach', {})
@@ -94,15 +96,20 @@ function test.pause_and_evaluate()
     local values = rawget(dfhack, 'luadebugger_test')
     values.nowhere = df.reinterpret_cast(df.language_name, 8)
     values.unit = df.unit:new()
+    values.old = old
     for name, expression in pairs{
             count = '#df.global.world.units.all',
             unreadable = '#dfhack.luadebugger_test.nowhere.words',
+            status = 'coroutine.status(dfhack.luadebugger_test.old)',
+            curried = 'dfhack.units.getReadableName(dfhack.curry(function() ' ..
+                'return dfhack.luadebugger_test.unit end, 1)())',
+            cast = 'df.reinterpret_cast(df.unit, 8)',
             refused = 'dfhack.units.getReadableName(dfhack.luadebugger_test.unit)'} do
         send(client, 'evaluate', {expression = ('rawset(dfhack.luadebugger_test, ' ..
             '"%s", select(2, pcall(function() return %s end)))'):format(name, expression)})
     end
     -- sent before the pause, which would otherwise never end
-    send(client, 'continue', {threadId = 1})
+    send(client, 'disconnect', {})
 
     local script = load('local paused = true\nreturn paused\n', '@luadebugger_pause.lua')
     local finished = coroutine.wrap(script)()
@@ -114,5 +121,8 @@ function test.pause_and_evaluate()
     -- there is no frame between the script and these lines, so it did pause
     expect.eq(#df.global.world.units.all, values.count)
     expect.str_find('cannot be read', values.unreadable or '')
+    expect.str_find('cannot be read', values.cast or '')
+    expect.eq('suspended', values.status)
+    expect.str_find('may be deleted', values.curried or '')
     expect.str_find('may be deleted', values.refused or '')
 end

@@ -148,6 +148,11 @@ local safecall = xpcall         -- calls a Lua function, like dfhack.safecall
 _G.xpcall = nil
 df.delete = os.clock
 os.clock = nil
+local ignore = math.type        -- takes anything and gives nil
+math.type = nil
+df.is_instance, df.isnull, df.isvalid = ignore, ignore, ignore
+local copy_object = debug.getuservalue  -- also takes anything
+debug.getuservalue = nil
 
 ------------------------------------------------------------------------
 -- load the debuggee
@@ -521,6 +526,9 @@ local function problem_of(object, key, is_live)
 end
 function _G.debugger_read_problem(object, key, is_live)
     return problem_of(object, key, is_live), (is_live and not unsure[object]) or false
+end
+function _G.debugger_cast_problem(type_identity, address)
+    if type_identity == 'unit identity' and address == 8 then return 'bad address' end
 end
 function _G.debugger_field_names(object)
     if not field_names[object] then error('cannot list') end
@@ -967,6 +975,11 @@ return done
             {'df.delete(position)', 'deleted'},
             {'dead.age', '40', true}, {'#game.units', '10', true},
             {'with_method.run', 'deleted'},
+            {'(function() alive.name.friend = dead end)()', 'deleted'},
+            {'(function() alive.name.friend = {dead} end)()', 'deleted'},
+            {'(function() alive.name.friend = position end)()', 'nil', true},
+            {'error(gone)', 'tostring failed'}, {'nil', 'nil', true}, {'false', 'false', true},
+            {'df.isnull(dead)', 'nil', true},
             {'(function() part.nickname = "x" end)()', 'deleted'},
             {'(function() alive.name.nickname = "x" end)()', 'nil', true},
             {'(function() for _, o in ipairs{gone} do return 1 end end)()', '1', true},
@@ -978,6 +991,32 @@ return done
               not text:find('CRASH'), expression .. ' gives ' .. wanted ..
               ' (got ' .. text .. ')')
     end
+    local old_new = df.new
+    df.new = copy_object
+    local _, copied = run_names(12, {evaluate(
+        '(function() df.new(position) df.delete(position) end)()')})
+    df.new = old_new
+    check(copied.message and copied.message:find('deleted') ~= nil,
+          'df.new(object) does not make the object itself one of the game')
+
+    names_env.end_session = function() conn.connected = false end
+    local _, endless = run_names(12, {evaluate(
+        '(function() end_session() for i = 1, 1000000 do end end)()')})
+    conn.connected = true
+    check(endless.message == 'the debug session ended', 'a long expression ends with the session')
+
+    -- DFHack's own hook, which is not a Lua function
+    local get_hook = debug.gethook
+    names_env.old = coroutine.create(print)
+    debug.gethook = function(co)
+        if co == names_env.old and not get_hook(co) then return 'external hook', '', 16384 end
+        return get_hook(co)
+    end
+    local _, status = run_names(12, {evaluate('coroutine.status(old)')})
+    debug.gethook = get_hook
+    check(status.body and status.body.result == '"suspended"' and not get_hook(names_env.old),
+          'a coroutine with a hook of DFHack can be used')
+
     local evaluated_in, line_hook
     names_env.new_coroutine = function()
         evaluated_in = coroutine.create(function() coroutine.yield() end)
@@ -1014,6 +1053,18 @@ return done
     names_env.made = {object = names_env.words}
     setmetatable(names_env.made, {})
     names_env.make_object = make_object
+    names_env.unit_type = {_identity = 'unit identity'}
+    df.reinterpret_cast = make_object
+    local address_of_alive = addresses[names_env.alive]
+    addresses[names_env.alive] = 8
+    for expression, wanted in pairs{['unit_type, 8'] = 'bad address', ['unit_type, 16'] = 'nil',
+                                    ['unit_type, alive'] = 'bad address'} do
+        local _, cast = run_names(12, {evaluate('make_object(' .. expression .. ')')})
+        check((cast.message or cast.body.result) == wanted,
+              'a cast of ' .. expression .. ' gives ' .. wanted)
+    end
+    addresses[names_env.alive] = address_of_alive
+    df.reinterpret_cast = nil
     for _, name in ipairs{'none', '_displace', 'reinterpret_cast'} do
         df[name] = make_object
         local _, answer = run_names(12, {evaluate('api(make_object(made, "object"))')})
