@@ -156,7 +156,19 @@ function QualityAndMaterialsPage:init()
                         {label='Yes', value=true},
                     },
                     enabled=enable_item_quality,
-                    on_change=self:callback('set_decorated'),
+                    on_change=self:callback('save_quality'),
+                },
+                widgets.CycleHotkeyLabel{
+                    view_id='total',
+                    frame={r=1, t=1, w=22},
+                    key='CUSTOM_SHIFT_T',
+                    label='Quality type:',
+                    options={
+                        {label='Core', value=false},
+                        {label='Total', value=true},
+                    },
+                    enabled=enable_item_quality,
+                    on_change=self:callback('save_quality'),
                 },
                 widgets.CycleHotkeyLabel{
                     view_id='min_quality',
@@ -311,6 +323,7 @@ function QualityAndMaterialsPage:refresh()
 
     local quality = buildingplan.getQualityFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1)
     subviews.decorated:setOption(quality.decorated ~= 0)
+    subviews.total:setOption(quality.total ~= 0)
     subviews.min_quality:setOption(quality.min_quality)
     subviews.max_quality:setOption(quality.max_quality)
 
@@ -411,10 +424,11 @@ function QualityAndMaterialsPage:clear_filter()
     self.dirty = true
 end
 
-function QualityAndMaterialsPage:set_decorated(decorated)
+function QualityAndMaterialsPage:save_quality()
     local subviews = self.subviews
     require('plugins.buildingplan').setQualityFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1,
-            decorated and 1 or 0, subviews.min_quality:getOptionValue(), subviews.max_quality:getOptionValue())
+            subviews.decorated:getOptionValue() and 1 or 0, subviews.total:getOptionValue() and 1 or 0,
+            subviews.min_quality:getOptionValue(), subviews.max_quality:getOptionValue())
     self.dirty = true
 end
 
@@ -425,9 +439,7 @@ function QualityAndMaterialsPage:set_min_quality(idx)
     if subviews.max_quality:getOptionValue() < idx then
         subviews.max_quality:setOption(idx)
     end
-    require('plugins.buildingplan').setQualityFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1,
-            subviews.decorated:getOptionValue() and 1 or 0, idx, subviews.max_quality:getOptionValue())
-    self.dirty = true
+    self:save_quality()
 end
 
 function QualityAndMaterialsPage:set_max_quality(idx)
@@ -437,9 +449,7 @@ function QualityAndMaterialsPage:set_max_quality(idx)
     if subviews.min_quality:getOptionValue() > idx then
         subviews.min_quality:setOption(idx)
     end
-    require('plugins.buildingplan').setQualityFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1,
-            subviews.decorated:getOptionValue() and 1 or 0, subviews.min_quality:getOptionValue(), idx)
-    self.dirty = true
+    self:save_quality()
 end
 
 function QualityAndMaterialsPage:onRenderFrame(dc, rect)

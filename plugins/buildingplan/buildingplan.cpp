@@ -1078,7 +1078,7 @@ static int getSpecials(lua_State *L) {
 }
 
 static void setQualityFilter(color_ostream &out, df::building_type type, int16_t subtype, int32_t custom, int index,
-        int decorated, int min_quality, int max_quality) {
+        int decorated, int total, int min_quality, int max_quality) {
     DEBUG(control,out).print("entering setQualityFilter\n");
     BuildingTypeKey key(type, subtype, custom);
     auto &filters = get_item_filters(out, key).getItemFilters();
@@ -1086,6 +1086,7 @@ static void setQualityFilter(color_ostream &out, df::building_type type, int16_t
         return;
     ItemFilter filter = filters[index];
     filter.setDecoratedOnly(decorated != 0);
+    filter.setTotalQuality(total != 0);
     filter.setMinQuality(min_quality);
     filter.setMaxQuality(max_quality);
     get_item_filters(out, key).setItemFilter(out, filter, index);
@@ -1110,6 +1111,7 @@ static int getQualityFilter(lua_State *L) {
     auto &filter = filters[index];
     map<string, int> ret;
     ret.emplace("decorated", filter.getDecoratedOnly());
+    ret.emplace("total", filter.getTotalQuality());
     ret.emplace("min_quality", filter.getMinQuality());
     ret.emplace("max_quality", filter.getMaxQuality());
     Lua::Push(L, ret);
