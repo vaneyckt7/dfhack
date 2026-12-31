@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `pet-uncapper`: the population cap can now be set per race, e.g. ``pet-uncapper cap 20 DOG CAT`` (issue #4358)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items

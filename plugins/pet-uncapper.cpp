@@ -5,6 +5,7 @@
 #include "modules/Units.h"
 #include "modules/World.h"
 
+#include "df/creature_raw.h"
 #include "df/unit.h"
 #include "df/world.h"
 
@@ -31,6 +32,9 @@ static int32_t cycle_timestamp = 0;  // world->frame_counter at last cycle
 
 static const string CONFIG_KEY = string(plugin_name) + "/config";
 static PersistentDataItem config;
+
+// a race with its own population cap has an item with this prefix plus the race's creature id; the cap is in ival 0
+static const string RACE_CAP_KEY_PREFIX = string(plugin_name) + "/cap/";
 
 enum ConfigValues {
     CONFIG_IS_ENABLED = 0,
@@ -64,7 +68,6 @@ void impregnateMany(color_ostream &out, bool verbose = false) {
     std::random_device seed;
     std::mt19937 gen{seed()};
 
-    const int popcap = config.get_int(CONFIG_POP_CAP);
     int pregnancies = 0;
 
     for (auto unit : world->units.active) {
@@ -98,6 +101,9 @@ void impregnateMany(color_ostream &out, bool verbose = false) {
         if (!males.contains(race))
             continue;
 
+        auto race_cap = World::GetPersistentSiteData(RACE_CAP_KEY_PREFIX + Units::getRaceNameById(race));
+        const int popcap = race_cap.isValid() ? race_cap.get_int(0) : config.get_int(CONFIG_POP_CAP);
+
         for (auto female : femalesList) {
             if (popcap > 0 && popcount[race] >= popcap)
                 break;
@@ -124,6 +130,28 @@ void impregnateMany(color_ostream &out, bool verbose = false) {
     }
 }
 
+static command_result set_race_caps(color_ostream &out, const string &cap, const vector<string> &races) {
+    const int val = string_to_int(cap);
+    if (cap != "default" && std::to_string(val) != cap)
+        return CR_WRONG_USAGE;
+
+    for (auto &race : races) {
+        if (linear_index(world->raws.creatures.all, &df::creature_raw::creature_id, race) < 0) {
+            out.printerr("race not found: '{}'\n", race);
+            return CR_FAILURE;
+        }
+    }
+
+    for (auto &race : races) {
+        const string key = RACE_CAP_KEY_PREFIX + race;
+        if (cap == "default")
+            World::DeletePersistentData(World::GetPersistentSiteData(key));
+        else
+            World::GetPersistentSiteData(key, true).set_int(0, std::max(0, val));
+    }
+    return CR_OK;
+}
+
 command_result do_command(color_ostream &out, vector<string> & parameters) {
     if (!Core::getInstance().isMapLoaded() || !World::isFortressMode()) {
         out.printerr("Cannot run {} without a loaded fort.\n", plugin_name);
@@ -133,15 +161,27 @@ command_result do_command(color_ostream &out, vector<string> & parameters) {
     if (parameters.size() == 0 || parameters[0] == "status") {
         out.print("{} is {}\n\n", plugin_name, is_enabled ? "enabled" : "not enabled");
         out.print("population cap per species: {}\n", config.get_int(CONFIG_POP_CAP));
+        vector<PersistentDataItem> race_caps;
+        World::GetPersistentSiteData(&race_caps, RACE_CAP_KEY_PREFIX, true);
+        for (auto &race_cap : race_caps)
+            out.print("  {}: {}\n", race_cap.key().substr(RACE_CAP_KEY_PREFIX.size()), race_cap.get_int(0));
         out.print("updating pregnancies every {} ticks\n", config.get_int(CONFIG_FREQ));
         out.print("pregancies last {} ticks\n", config.get_int(CONFIG_PREG_TIME));
     } else if (parameters[0] == "now") {
+        if (parameters.size() > 1)
+            return CR_WRONG_USAGE;
         impregnateMany(out, true);
     } else {
         if (parameters.size() < 2)
             return CR_WRONG_USAGE;
         string command = parameters[0];
-        int val = std::max(0, string_to_int(parameters[1]));
+        if (command == "cap" && parameters.size() > 2)
+            return set_race_caps(out, parameters[1], vector<string>(parameters.begin() + 2, parameters.end()));
+        int val = string_to_int(parameters[1]);
+        // string_to_int turns "DOG" into 0, which would remove the cap, and "10,000" into 10
+        if (parameters.size() > 2 || std::to_string(val) != parameters[1])
+            return CR_WRONG_USAGE;
+        val = std::max(0, val);
         if (command == "cap")
             config.set_int(CONFIG_POP_CAP, val);
         else if (command == "every")
