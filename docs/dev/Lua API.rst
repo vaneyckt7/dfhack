@@ -4559,9 +4559,10 @@ the script sources (for scripts) or the string passed to the ``PluginCommand``
 initializer (for plugins). See `documentation` for details on how DFHack's help
 system works.
 
-The database is loaded when DFHack initializes, but can be explicitly refreshed
-with a call to ``helpdb.refresh()`` if docs are added/changed during a play
-session.
+The database is loaded when DFHack initializes and refreshed when a world is
+loaded. A script that has no entry yet is added when it is run or loaded. The
+database can be explicitly refreshed with a call to ``helpdb.refresh()`` if
+existing docs are changed during a play session.
 
 Each entry has several properties associated with it:
 

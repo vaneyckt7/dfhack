@@ -3,6 +3,7 @@
 local _ENV = mkmodule('helpdb')
 
 local argparse = require('argparse')
+local utils = require('utils')
 
 -- paths
 local RENDERED_PATH = dfhack.getHackPath() .. '/docs/docs/tools/'
@@ -261,14 +262,15 @@ local function make_script_entry(old_entry, entry_name, kwargs)
     end
     kwargs.source_timestamp, kwargs.entry_type = source_timestamp
     local entry = make_default_entry(entry_name, HELP_SOURCES.SCRIPT, kwargs)
-    local ok, lines = pcall(io.lines, source_path)
-    if not ok then
+    local f = io.open(source_path)
+    if not f then
         return entry
     end
-    update_entry(entry, lines,
+    update_entry(entry, f:lines(),
             {begin_marker=SCRIPT_DOC_BEGIN,
              end_marker=SCRIPT_DOC_END,
              first_line_is_short_help='%-%-'})
+    f:close() -- update_entry stops at the end marker, so the file is still open
     return entry
 end
 
@@ -345,9 +347,19 @@ local function scan_plugins(old_db)
     end
 end
 
+local function never_gets_entry(script)
+    return script:startswith('test/') or script:startswith('internal/')
+end
+
+local function add_script(old_db, script_name, source_path)
+    update_db(old_db, script_name, script_name,
+              has_rendered_help(script_name) and
+                    HELP_SOURCES.RENDERED or HELP_SOURCES.SCRIPT,
+              {entry_types={[ENTRY_TYPES.COMMAND]=true}, source_path=source_path})
+end
+
 -- scan for scripts and add their help to the db
 local function scan_scripts(old_db)
-    local entry_types = {[ENTRY_TYPES.COMMAND]=true}
     for _,script_path in ipairs(dfhack.internal.getScriptPaths()) do
         local files = dfhack.filesystem.listdir_recursive(
                                             script_path, nil, false)
@@ -355,17 +367,11 @@ local function scan_scripts(old_db)
         for _,f in ipairs(files) do
             if f.isdir or
                     not f.path:endswith('.lua') or
-                    f.path:startswith('test/') or
-                    f.path:startswith('internal/') then
+                    never_gets_entry(f.path) then
                 goto continue
             end
             local dot_index = f.path:find('%.[^.]*$')
-            local entry_name = f.path:sub(1, dot_index - 1)
-            local source_path = script_path .. '/' .. f.path
-            update_db(old_db, entry_name, entry_name,
-                      has_rendered_help(entry_name) and
-                            HELP_SOURCES.RENDERED or HELP_SOURCES.SCRIPT,
-                      {entry_types=entry_types, source_path=source_path})
+            add_script(old_db, f.path:sub(1, dot_index - 1), script_path .. '/' .. f.path)
             ::continue::
         end
         ::skip_path::
@@ -439,6 +445,30 @@ dfhack.onStateChange[GLOBAL_KEY] = function(sc)
     end
     -- pick up widgets from active mods
     refresh()
+end
+
+-- whether the folder has a file with exactly this path. Windows also opens gui/launcher.lua as "GUI/Launcher.lua" or
+-- "gui//launcher.lua", but a scan would never use those names for an entry.
+local function has_file(folder, path)
+    for _,name in ipairs(path:split('/')) do
+        if not utils.linear_index(dfhack.filesystem.listdir(folder) or {}, name) then return false end
+        folder = folder .. '/' .. name
+    end
+    return dfhack.filesystem.isfile(folder)
+end
+
+-- adds the entry of a script that is new since the last refresh.
+-- if the db isn't loaded yet, its first use will find the script.
+function add_if_missing(script_name)
+    if needs_refresh or entrydb[script_name] or never_gets_entry(script_name) then return end
+    for _,script_path in ipairs(dfhack.internal.getScriptPaths()) do
+        if has_file(script_path, script_name .. '.lua') then
+            add_script(textdb, script_name, script_path .. '/' .. script_name .. '.lua')
+            for tag in pairs(textdb[script_name].tags) do table.insert(tag_index[tag], script_name) end
+            if has_tag(script_name, 'armok') then dfhack.internal.setArmokTools(get_tag_data('armok')) end
+            return
+        end
+    end
 end
 
 local function parse_blocks(text)
