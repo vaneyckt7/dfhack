@@ -24,7 +24,7 @@ local to_pen = dfhack.pen.parse
 ---@field selected integer
 ---@field text_pen dfhack.color|dfhack.pen
 ---@field text_hpen? dfhack.color|dfhack.pen
----@field cursor_pen dfhack.color|dfhack.pen
+---@field cursor_pen? dfhack.color|dfhack.pen
 ---@field inactive_pen? dfhack.color|dfhack.pen
 ---@field icon_pen? dfhack.color|dfhack.pen
 ---@field on_select? function
@@ -51,7 +51,7 @@ List = defclass(List, Widget)
 List.ATTRS{
     text_pen = COLOR_CYAN,
     text_hpen = DEFAULT_NIL, -- hover color, defaults to inverting the FG/BG pens for each text object
-    cursor_pen = COLOR_LIGHTCYAN,
+    cursor_pen = COLOR_LIGHTCYAN, -- nil inverts the brightness of each text object
     inactive_pen = DEFAULT_NIL,
     icon_pen = DEFAULT_NIL,
     on_select = DEFAULT_NIL,
@@ -252,19 +252,16 @@ function List:onRenderBody(dc)
     end
 
     local hoveridx = self:getIdxUnderMouse()
+    -- cursor_pen and cur_dpen can't be integers or background colors get
+    -- messed up in render_text for subsequent renders
+    local cur_dpen = to_pen(self.text_pen or COLOR_GREY)
+    local cursor_pen = self.cursor_pen and to_pen(self.cursor_pen) or Label.invert_brightness(cur_dpen)
+    local inactive_pen = not getval(self.active) and self.inactive_pen
     for i = top,iend do
         local obj = choices[i]
         local current = (i == self.selected)
         local hovered = (i == hoveridx)
-        -- cur_pen and cur_dpen can't be integers or background colors get
-        -- messed up in render_text for subsequent renders
-        local cur_pen = to_pen(self.cursor_pen)
-        local cur_dpen = to_pen(self.text_pen)
-        local active_pen = (current and cur_pen or cur_dpen)
-
-        if not getval(self.active) then
-            cur_pen = self.inactive_pen or self.cursor_pen
-        end
+        local active_pen = (current and cursor_pen or cur_dpen)
 
         local y = (i - top)*self.row_height
         local icon = getval(obj.icon)
@@ -274,14 +271,15 @@ function List:onRenderBody(dc)
             paint_icon(icon, obj)
         end
 
-        Label.render_text(obj, dc, iw or 0, y, cur_pen, cur_dpen, not current, self.text_hpen, hovered)
+        Label.render_text(obj, dc, iw or 0, y, inactive_pen or cursor_pen, cur_dpen, not current, self.text_hpen, hovered,
+            not (inactive_pen or self.cursor_pen))
 
         local ip = dc.width
 
         if obj.key then
             local keystr = gui.getKeyDisplay(obj.key)
             ip = ip-3-#keystr
-            dc:seek(ip,y):pen(self.text_pen)
+            dc:seek(ip,y):pen(cur_dpen)
             dc:string('('):string(keystr,COLOR_LIGHTGREEN):string(')')
         end
 

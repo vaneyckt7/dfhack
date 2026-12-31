@@ -256,6 +256,12 @@ function test.default_nil()
     local instance2 = MyClass({optional = 'provided'})
     expect.eq(instance2.optional, 'provided')
     expect.eq(instance2.required, 'default')
+
+    local instance3 = MyClass({required = DEFAULT_NIL})
+    expect.nil_(instance3.required)
+
+    local value = setmetatable({}, {__eq=function() error('must not be called') end})
+    expect.true_(rawequal(value, MyClass({required = value}).required))
 end
 
 function test.class_reload()

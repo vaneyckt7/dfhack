@@ -92,13 +92,13 @@ end
 local function apply_attrs(obj, attrs, init_table)
     for k,v in pairs(attrs) do
         local init_v = init_table[k]
-        if init_v ~= nil then
-            obj[k] = init_v
-        elseif v == DEFAULT_NIL then
-            obj[k] = nil
-        else
-            obj[k] = v
+        if init_v == nil then
+            init_v = v
         end
+        if rawequal(init_v, DEFAULT_NIL) then
+            init_v = nil
+        end
+        obj[k] = init_v
     end
 end
 

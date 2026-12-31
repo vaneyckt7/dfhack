@@ -52,3 +52,18 @@ function test.scroll()
     txt:scroll(100)
     expect.eq(10, txt.start_line_num)
 end
+
+function test.nil_pens_draw_grey()
+    local function get_drawn_colors(args)
+        args.text = {{text='r', pen=COLOR_RED}, 'x'}
+        local label = widgets.Label(args)
+        local colors = {}
+        mock.patch(dfhack.screen, 'paintString', function(pen) table.insert(colors, pen.fg) end, function()
+            label:onRenderBody(gui.Painter.new(gui.mkdims_wh(0, 0, 20, 5)))
+        end)
+        return colors
+    end
+
+    expect.table_eq({COLOR_RED, COLOR_GREY}, get_drawn_colors{text_pen=DEFAULT_NIL})
+    expect.table_eq({COLOR_RED, COLOR_GREY}, get_drawn_colors{text_dpen=DEFAULT_NIL, disabled=true})
+end

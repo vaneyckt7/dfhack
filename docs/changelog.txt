@@ -79,6 +79,9 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``widgets.List``: setting ``cursor_pen`` to ``DEFAULT_NIL`` now inverts the brightness of the selected entry's text, including text that has its own color
+- ``widgets.List``: the brackets around an entry's shortcut key are no longer invisible while the mouse is over the entry
+- ``defclass``: passing ``DEFAULT_NIL`` for an attribute in a constructor now sets the attribute to nil
 
 ## Removed
 
