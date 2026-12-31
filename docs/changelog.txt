@@ -80,6 +80,7 @@ Template for new versions:
 ## Documentation
 - `modding-guide`: explain when DFHack loads the scripts of a mod and how a mod starts and stops by itself; fix the example mod so it also works after the first world (issue #5469)
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- `cleanconst`: explain why some construction items stay in the stocks, and that building in the same tile as a cleaned construction loses its item (issue #5745)
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
