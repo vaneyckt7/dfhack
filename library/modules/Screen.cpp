@@ -698,6 +698,30 @@ std::set<df::interface_key> Screen::normalize_text_keys(const std::set<df::inter
     return combined_keys;
 }
 
+void Screen::simulateInput(df::viewscreen *screen, const std::vector<df::interface_key> &keys)
+{
+    CHECK_NULL_POINTER(screen);
+
+    auto text_key = std::find_if(keys.begin(), keys.end(), [](df::interface_key k) { return keyToChar(k) > 0; });
+    std::set<df::interface_key> key_set(keys.begin(), keys.end());
+
+    if (text_key == keys.end())
+    {
+        screen->feed(&key_set);
+        return;
+    }
+
+    // if we're injecting a text keybinding, ensure it is reflected in the enabler text buffer
+    auto text_input = (char *)&enabler->last_text_input[0];
+    string prev_input = text_input;
+    text_input[0] = keyToChar(*text_key);
+    text_input[1] = '\0';
+
+    screen->feed(&key_set);
+
+    strcpy(text_input, prev_input.c_str());
+}
+
 string Screen::getKeyDisplay(df::interface_key key)
 {
     int c = keyToChar(key);

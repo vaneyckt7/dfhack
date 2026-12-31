@@ -287,3 +287,17 @@ function test.blink_visible()
     local result = gui.blink_visible(100)
     expect.eq(type(result), 'boolean')
 end
+
+function test.simulateInput_text_key()
+    local text
+    local screen = gui.Screen{}
+    function screen:onInput(keys) text = keys._STRING end
+    local text_buffer = df.global.enabler.last_text_input
+    screen:show()
+    text_buffer[0] = 65
+    gui.simulateInput(dfhack.gui.getCurViewscreen(true), 'STRING_A067', 'STRING_A066')
+    expect.eq(67, text, 'the first text key is the typed text')
+    expect.eq(65, text_buffer[0], 'the text buffer is restored')
+    text_buffer[0] = 0
+    screen:dismiss()
+end

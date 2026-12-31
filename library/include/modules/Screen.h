@@ -37,6 +37,7 @@ distribution.
 
 #include <set>
 #include <memory>
+#include <vector>
 
 namespace df
 {
@@ -237,6 +238,10 @@ namespace DFHack
 
         // returns a new set of interface keys that ensures that string input matches the DF text buffer
         DFHACK_EXPORT std::set<df::interface_key> normalize_text_keys(const std::set<df::interface_key>& keys);
+
+        /// Feed the keys to the screen. The first text key (STRING_A001 to STRING_A255) is also put in the DF text buffer
+        /// during the call, since that is where screens read typed text from. Mouse button state is not changed.
+        DFHACK_EXPORT void simulateInput(df::viewscreen *screen, const std::vector<df::interface_key> &keys);
 
         /// Retrieve the string representation of the bound key.
         DFHACK_EXPORT std::string getKeyDisplay(df::interface_key key);
