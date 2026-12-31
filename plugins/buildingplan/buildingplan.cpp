@@ -13,9 +13,12 @@
 
 #include "df/construction_type.h"
 #include "df/burrow.h"
+#include "df/descriptor_color.h"
+#include "df/descriptor_pattern.h"
 #include "df/global_objects.h"
 #include "df/item.h"
 #include "df/job_item.h"
+#include "df/material.h"
 #include "df/organic_mat_category.h"
 #include "df/world.h"
 
@@ -975,7 +978,7 @@ static int getMaterialFilter(lua_State *L) {
     scanAvailableItems(*out, type, subtype, custom, index, false, false, NULL, NULL, &counts);
     HeatSafety heat = get_heat_safety_filter(key);
     const df::job_item *jitem = get_job_items(*out, key)[index];
-    // name -> {count=int, enabled=bool, category=string, heat=string}
+    // name -> {count=int, enabled=bool, category=string, color=string}
     map<string, map<string, string>> ret;
     for (auto & entry : mat_cache) {
         auto &mat = entry.second.first;
@@ -997,6 +1000,10 @@ static int getMaterialFilter(lua_State *L) {
         props.emplace("count", count);
         props.emplace("enabled", (!mat_filter.size() || mat_filter.count(mat)) ? "true" : "false");
         props.emplace("category", cat);
+        // state_color is the index of a color pattern, which holds one or more colors
+        auto pattern = df::descriptor_pattern::find(mat.material->state_color[df::matter_state::Solid]);
+        auto color = pattern ? df::descriptor_color::find(vector_get(pattern->colors, 0, int16_t(-1))) : NULL;
+        props.emplace("color", color ? color->name : "");
         ret.emplace(name, props);
     }
     Lua::Push(L, ret);

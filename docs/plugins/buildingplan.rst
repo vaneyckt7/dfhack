@@ -174,6 +174,16 @@ that it is perfectly fine to choose materials that currently show zero quantity.
 `buildingplan` will patiently wait for items made of materials you have
 selected to become available.
 
+The color of each material is shown after its name. This is the color that the
+game uses for the material in graphics mode. To choose materials by color, type
+a color in the search box, like ``gray``, and click on "Allow all shown" (or hit
+:kbd:`A`). If no type or material was chosen yet, only the shown materials will
+be allowed. Otherwise, they are added to the materials that are already allowed,
+so you can repeat this for similar colors, like ``charcoal``. The search also
+matches material names. Type ``(gray)`` to find only materials of exactly that
+color. To allow only the gray stones, allow all gray materials first and then
+turn off the other types.
+
 You can save up to 10 filters to the favorites panel, which can be useful if you
 find yourself frequently switching between a small number of material filters
 (e.g. when using differently coloured stones for different parts of the fort).

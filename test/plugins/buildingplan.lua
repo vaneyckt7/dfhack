@@ -1,7 +1,9 @@
 config.mode = 'fortress'
 config.target = 'buildingplan'
 
+local gui = require('gui')
 local buildingplan = require('plugins.buildingplan')
+local filterselection = require('plugins.buildingplan.filterselection')
 
 local function find_floor_pos()
     for _, unit in ipairs(df.global.world.units.active) do
@@ -66,5 +68,62 @@ function test.do_now_flag_survives_registration()
             -- suspend/cycle handling must not clear it
             buildingplan.doCycle()
             expect.true_(buildingplan.getDoNow(bld))
+        end)
+end
+
+local function get_allowed_materials()
+    local allowed = {}
+    for name, props in pairs(buildingplan.getMaterialFilter(df.building_type.Box, -1, -1, 0)) do
+        if props.enabled == 'true' then table.insert(allowed, name) end
+    end
+    table.sort(allowed)
+    return allowed
+end
+
+function test.allow_materials_shown_by_color()
+    local uibs = df.global.buildreq
+    local prev = {uibs.building_type, uibs.building_subtype, uibs.custom_type}
+    uibs.building_type, uibs.building_subtype, uibs.custom_type = df.building_type.Box, -1, -1
+    buildingplan.clearFilter(df.building_type.Box, -1, -1, 0)
+    dfhack.with_finalize(
+        function()
+            buildingplan.setHeatSafetyFilter(df.building_type.Box, -1, -1, 0)
+            buildingplan.clearFilter(df.building_type.Box, -1, -1, 0)
+            uibs.building_type, uibs.building_subtype, uibs.custom_type = table.unpack(prev)
+        end,
+        function()
+            local page = filterselection.QualityAndMaterialsPage{index=1, desc='box'}
+            page:updateLayout(gui.ViewRect{rect=gui.mkdims_wh(0, 0, 73, 53)})
+            page.subviews.hide_zero:setOption(false)
+            -- no refresh between the keys, like when several arrive before the next draw
+            local function allow_shown(search)
+                page.subviews.materials_mats:setFilter(search)
+                page:allow_shown_materials()
+            end
+            expect.true_(page.subviews.search.on_char('('))
+            expect.true_(page.subviews.search.on_char(')'))
+            allow_shown('(blue-gray)')
+            expect.table_eq({'steel'}, get_allowed_materials())
+            allow_shown('no such color')
+            expect.table_eq({'steel'}, get_allowed_materials())
+            allow_shown('(russet)')
+            expect.table_eq({'slate', 'steel'}, get_allowed_materials())
+
+            -- a chosen type stays allowed
+            buildingplan.clearFilter(df.building_type.Box, -1, -1, 0)
+            buildingplan.setMaterialMaskFilter(df.building_type.Box, -1, -1, 0, {'stone'})
+            page:refresh()
+            local stone_and_steel = copyall(page.enabled_mat_names)
+            table.insert(stone_and_steel, 'steel')
+            table.sort(stone_and_steel)
+            allow_shown('(blue-gray)')
+            expect.table_eq(stone_and_steel, get_allowed_materials())
+
+            -- no cloth is magma safe, so there is nothing to allow; the chosen type must stay
+            buildingplan.clearFilter(df.building_type.Box, -1, -1, 0)
+            buildingplan.setMaterialMaskFilter(df.building_type.Box, -1, -1, 0, {'cloth'})
+            buildingplan.setHeatSafetyFilter(df.building_type.Box, -1, -1, 2)
+            allow_shown('no such color')
+            expect.false_(buildingplan.getMaterialMaskFilter(df.building_type.Box, -1, -1, 0).unset)
         end)
 end
