@@ -17,6 +17,7 @@
 #include "df/viewscreen_dwarfmodest.h"
 #include "df/world.h"
 
+#include <algorithm>
 #include <random>
 
 using namespace DFHack;
@@ -246,6 +247,8 @@ public:
     }
 } unit_history;
 
+static std::deque<int32_t> enqueued_units; // ids of the units to follow before choosing a random one
+
 /////////////////////////////////////////////////////
 // RecentUnits
 
@@ -307,6 +310,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector <Plugin
 static void on_disable(color_ostream &out, bool skip_restore_settings = false) {
     EventManager::unregisterAll(plugin_self);
     announcement_settings.reset(out, skip_restore_settings);
+    enqueued_units.clear();
 }
 
 static bool is_squads_open() {
@@ -436,6 +440,10 @@ static bool is_in_combat(df::unit *unit) {
     return false;
 }
 
+static bool is_followable(df::unit *unit) {
+    return !Units::isDead(unit) && Units::isActive(unit) && !unit->flags1.bits.caged && !unit->flags1.bits.chained && !Units::isHidden(unit);
+}
+
 static void get_dwarf_buckets(color_ostream &out,
     vector<df::unit*> &citizen_combat_units,
     vector<df::unit*> &other_combat_units,
@@ -444,7 +452,7 @@ static void get_dwarf_buckets(color_ostream &out,
     vector<df::unit*> &other_units)
 {
     for (auto unit : world->units.active) {
-        if (Units::isDead(unit) || !Units::isActive(unit) || unit->flags1.bits.caged || unit->flags1.bits.chained || Units::isHidden(unit))
+        if (!is_followable(unit))
             continue;
         if (!config.include_animals && Units::isAnimal(unit))
             continue;
@@ -511,7 +519,23 @@ static void add_bucket(const vector<df::unit*> &bucket, vector<df::unit*> &units
         DEBUG(cycle,out).print("  {}\n", (int)f); \
     }
 
+static bool follow_enqueued_unit(color_ostream &out) {
+    while (!enqueued_units.empty()) {
+        auto unit = df::unit::find(enqueued_units.front());
+        enqueued_units.pop_front();
+        if (unit && is_followable(unit)) {
+            set_next_cycle_unpaused_ms(out);
+            unit_history.add_and_follow(out, unit);
+            return true;
+        }
+    }
+    return false;
+}
+
 static void follow_a_dwarf(color_ostream &out) {
+    if (follow_enqueued_unit(out))
+        return;
+
     DEBUG(cycle,out).print("choosing a unit to follow\n");
 
     vector<df::unit*> citizen_combat_units;
@@ -618,10 +642,25 @@ static void spectate_addToHistory(color_ostream &out, int32_t unit_id) {
     unit_history.add_to_history(out, unit_id);
 }
 
+static void spectate_enqueueUnit(color_ostream &out, int32_t unit_id) {
+    DEBUG(control,out).print("entering spectate_enqueueUnit; unit_id={}\n", unit_id);
+    if (!is_enabled) {
+        DEBUG(control,out).print("not enabled; not enqueuing unit\n");
+        return;
+    }
+    if (!df::unit::find(unit_id)) {
+        WARN(control,out).print("unit with id {} not found; not enqueuing\n", unit_id);
+        return;
+    }
+    if (std::ranges::find(enqueued_units, unit_id) == enqueued_units.end())
+        enqueued_units.push_back(unit_id);
+}
+
 DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(spectate_setSetting),
     DFHACK_LUA_FUNCTION(spectate_followPrev),
     DFHACK_LUA_FUNCTION(spectate_followNext),
     DFHACK_LUA_FUNCTION(spectate_addToHistory),
+    DFHACK_LUA_FUNCTION(spectate_enqueueUnit),
     DFHACK_LUA_END
 };

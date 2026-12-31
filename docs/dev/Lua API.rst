@@ -7600,6 +7600,26 @@ sort
 The `sort <sort>` plugin does not export any native functions as of now.
 Instead, it calls Lua code to perform the actual ordering of list items.
 
+.. _spectate-api:
+
+spectate
+========
+
+Native functions provided by the `spectate` plugin:
+
+* ``spectate_enqueueUnit(unit_id)``: Follow this unit the next time `spectate`
+  switches targets. Units are followed in the order they were enqueued, each for
+  the usual ``follow-seconds``, and then `spectate` goes back to choosing units
+  itself. The ``include-*`` settings do not apply to enqueued units. A unit that
+  is already waiting is not enqueued twice. A unit that is dead, off the map,
+  hidden, caged, or chained when its turn comes is skipped. Does nothing if
+  `spectate` is not enabled, and disabling `spectate` clears the queue.
+
+Example of showing a unit that a script has just given a nickname::
+
+    dfhack.units.setNickname(unit, 'Urist')
+    require('plugins.spectate').spectate_enqueueUnit(unit.id)
+
 tiletypes
 =========
 

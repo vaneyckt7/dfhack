@@ -106,6 +106,7 @@ Template for new versions:
 - ``dfhack.screen.zoom``: available again; changes the size of the interface tiles (issue #3434)
 - ``dfhack.timeout``, ``dfhack.timeout_until``: new optional ``name`` parameter that lists the time spent in the callback under that name in the performance report
 - ``dfhack.burrows.findByName`` (and ``Burrows::findByName``): burrows without a name are now found by their placeholder name (e.g. ``Burrow 1``) instead of by an empty name
+- ``plugins.spectate``: new ``spectate_enqueueUnit`` function for scripts to choose which unit `spectate` follows next
 
 ## Removed
 
