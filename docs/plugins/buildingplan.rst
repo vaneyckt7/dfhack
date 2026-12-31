@@ -162,7 +162,10 @@ select the item with the :kbd:`q` or :kbd:`Q` keys and hit :kbd:`f` to bring up
 the filter dialog.
 
 You can select whether the item must be decorated, and you can drag the ends of
-the "Item quality" slider to set your desired quality range. Note that blocks,
+the "Item quality" slider to set your desired quality range. Set "Quality type"
+to "Total" to go by the best of the item's own quality and the quality of its
+decorations, so an ordinary bed with a masterful decoration counts as masterful.
+"Core" looks only at the item's own quality. Note that blocks,
 boulders, logs, and bars don't have a quality, and the quality options are
 disabled for those types. As you change the quality settings, the number of
 currently available matched items of each material is adjusted in the materials

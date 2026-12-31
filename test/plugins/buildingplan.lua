@@ -101,5 +101,30 @@ function test.ignore_burrow()
             expect.eq(-1, buildingplan.getGlobalSettings().ignore_burrow)
             buildingplan.setIgnoreBurrow(burrows.next_id)
             expect.eq(-1, buildingplan.getGlobalSettings().ignore_burrow, 'a burrow that does not exist')
+
+function test.total_quality_counts_decorations()
+    local iron = dfhack.matinfo.find('INORGANIC:IRON')
+    local bed = dfhack.items.createItem(dfhack.units.getCitizens(true)[1], df.item_type.BED, -1, iron.type, iron.index)[1]
+    local type, subtype, custom, index = df.building_type.Bed, -1, -1, 0
+    -- number of beds that match when only masterful ones are allowed
+    local function count_masterful(total)
+        buildingplan.setQualityFilter(type, subtype, custom, index, 0, total, 5, 5)
+        return #buildingplan.getAvailableItems(type, subtype, custom, index)
+    end
+    dfhack.with_finalize(
+        function()
+            buildingplan.clearFilter(type, subtype, custom, index)
+            dfhack.items.remove(bed)
+        end,
+        function()
+            bed.quality = df.item_quality.Ordinary
+            local core, total = count_masterful(0), count_masterful(1)
+            expect.eq(1, buildingplan.getQualityFilter(type, subtype, custom, index).total)
+            expect.true_(buildingplan.hasFilter(type, subtype, custom, index))
+            bed.improvements:insert('#', {new=df.itemimprovement_coveredst, quality=df.item_quality.Masterful})
+            expect.eq(core, count_masterful(0))
+            expect.eq(total + 1, count_masterful(1))
+            buildingplan.clearFilter(type, subtype, custom, index)
+            expect.eq(0, buildingplan.getQualityFilter(type, subtype, custom, index).total)
         end)
 end

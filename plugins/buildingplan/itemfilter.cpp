@@ -24,6 +24,7 @@ void ItemFilter::clear() {
     min_quality = df::item_quality::Ordinary;
     max_quality = default_max_quality;
     decorated_only = false;
+    total_quality = false;
     mat_mask.whole = 0;
     materials.clear();
 }
@@ -32,6 +33,7 @@ bool ItemFilter::isEmpty() const {
     return min_quality == df::item_quality::Ordinary
             && max_quality == default_max_quality
             && !decorated_only
+            && !total_quality
             && !mat_mask.whole
             && materials.empty();
 }
@@ -81,9 +83,11 @@ ItemFilter::ItemFilter(color_ostream &out, const string& serialized) : ItemFilte
 
     if (tokens.size() >= 6)
         default_max_quality = static_cast<df::item_quality>(atoi(tokens[5].c_str()));
+    if (tokens.size() >= 7)
+        total_quality = static_cast<bool>(atoi(tokens[6].c_str()));
 }
 
-// format: mat,mask,elements/materials,list/minq/maxq/decorated
+// format: mat,mask,elements/materials,list/minq/maxq/decorated/defaultmaxq/total
 string ItemFilter::serialize() const {
     std::ostringstream ser;
     ser << bitfield_to_string(mat_mask, ",") << "/";
@@ -95,6 +99,7 @@ string ItemFilter::serialize() const {
     ser << "/" << static_cast<int>(max_quality);
     ser << "/" << static_cast<int>(decorated_only);
     ser << "/" << static_cast<int>(default_max_quality);
+    ser << "/" << static_cast<int>(total_quality);
     return ser.str();
 }
 
@@ -129,6 +134,10 @@ void ItemFilter::setDecoratedOnly(bool decorated) {
     decorated_only = decorated;
 }
 
+void ItemFilter::setTotalQuality(bool total) {
+    total_quality = total;
+}
+
 void ItemFilter::setMaterialMask(uint32_t mask) {
     mat_mask.whole = mask;
 }
@@ -153,7 +162,8 @@ bool ItemFilter::matches(DFHack::MaterialInfo &material) const {
 }
 
 bool ItemFilter::matches(df::item *item) const {
-    int16_t quality = (item->flags.bits.artifact ? df::item_quality::Artifact : item->getQuality());
+    int16_t quality = item->flags.bits.artifact ? df::item_quality::Artifact :
+            total_quality ? item->getOverallQuality() : item->getQuality();
     if (quality < min_quality || quality > max_quality) {
         TRACE(cycle).print("item outside of quality range ({} not between {} and {})\n",
                 ENUM_AS_STR(static_cast<df::item_quality>(quality)), ENUM_AS_STR(min_quality), ENUM_AS_STR(max_quality));

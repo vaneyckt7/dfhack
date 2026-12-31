@@ -21,12 +21,14 @@ public:
     void setMinQuality(int quality);
     void setMaxQuality(int quality, bool is_default = false);
     void setDecoratedOnly(bool decorated);
+    void setTotalQuality(bool total);
     void setMaterialMask(uint32_t mask);
     void setMaterials(const std::set<DFHack::MaterialInfo> &materials);
 
     df::item_quality getMinQuality() const { return min_quality; }
     df::item_quality getMaxQuality() const {return max_quality; }
     bool getDecoratedOnly() const { return decorated_only; }
+    bool getTotalQuality() const { return total_quality; }
     df::dfhack_material_category getMaterialMask() const { return mat_mask; }
     std::set<DFHack::MaterialInfo> getMaterials() const { return materials; }
 
@@ -39,6 +41,7 @@ private:
     df::item_quality max_quality;
     df::item_quality default_max_quality;
     bool decorated_only;
+    bool total_quality; // compare the best of the item's own quality and its decorations' quality
     df::dfhack_material_category mat_mask;
     std::set<DFHack::MaterialInfo> materials;
 };

@@ -94,6 +94,7 @@ Template for new versions:
 - `fastdwarf`: new optional ``<speed>`` parameter that sets how much to take off action timers each tick, for citizens that are faster than normal but not at maximum speed
 - `help`, `ls`, `gui/launcher`: a script added while the game is running shows up with its help text once it has been run (issue #5079)
 - `clean`: new ``only`` option for ``clean map`` that removes just the kinds of spatter you name, and new ``leaves`` and ``blood`` options, e.g. ``clean map only leaves`` (issue #5273)
+- `buildingplan`: the item quality filter can now go by total quality, which counts decorations, instead of only the item's own quality
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
