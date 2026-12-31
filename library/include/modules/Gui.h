@@ -141,7 +141,7 @@ namespace DFHack
         // Show a plain announcement, or a titan-style popup message
         DFHACK_EXPORT void showAnnouncement(std::string message, int color = 7, bool bright = true);
         DFHACK_EXPORT void showZoomAnnouncement(df::announcement_type type, df::coord pos, std::string message, int color = 7, bool bright = true);
-        DFHACK_EXPORT void showPopupAnnouncement(std::string message, int color = 7, bool bright = true);
+        DFHACK_EXPORT void showPopupAnnouncement(std::string message, int color = 7, bool bright = true, int32_t portrait_hfid = -1);
 
         // Show an announcement with effects determined by announcements.txt
         DFHACK_EXPORT void showAutoAnnouncement(df::announcement_type type, df::coord pos, std::string message, int color = 7, bool bright = true,

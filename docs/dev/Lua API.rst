@@ -1303,13 +1303,15 @@ Announcements
   Like above, but also specifies a position you can zoom to from the announcement menu,
   as well as being able to set the announcement type.
 
-* ``dfhack.gui.showPopupAnnouncement(text[,color[,is_bright]])``
+* ``dfhack.gui.showPopupAnnouncement(text[,color[,is_bright[,portrait_hfid]]])``
 
   Displays a megabeast-style modal announcement window.
   DF is currently ignoring the color and brightness settings
   (see: `bug report <https://dwarffortressbugtracker.com/view.php?id=12672>`_.)
   Add ``[C:`` color ``:0:`` bright ``]`` (where color is 0-7 and bright is 0-1)
   in front of your text string to force the popup text to be colored.
+  Pass a historical figure id as ``portrait_hfid`` (e.g. ``unit.hist_figure_id``)
+  to show that figure's portrait in the popup. The default of ``-1`` shows no portrait.
 
   Text is run through a parser as it is converted into a markup text box.
   The parser accepts tokens in square brackets (``[`` ``]``.)

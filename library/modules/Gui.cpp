@@ -2036,12 +2036,13 @@ void Gui::showZoomAnnouncement(df::announcement_type type, df::coord pos, std::s
     makeAnnouncement(type, mode, pos, message, color, bright);
 }
 
-void Gui::showPopupAnnouncement(std::string message, int color, bool bright)
+void Gui::showPopupAnnouncement(std::string message, int color, bool bright, int32_t portrait_hfid)
 {
     df::popup_message *popup = new df::popup_message();
     popup->text = message;
     popup->color = color; // Doesn't do anything anymore? Popups are always [C:7:0:0] gray text
     popup->bright = bright; // See: https://dwarffortressbugtracker.com/view.php?id=12672
+    popup->portrait_hfid = portrait_hfid;
 
     auto &popups = world->status.popups;
     popups.push_back(popup);
@@ -2049,6 +2050,7 @@ void Gui::showPopupAnnouncement(std::string message, int color, bool bright)
     Gui::MTB_clean(&world->status.mega_text);
     Gui::MTB_parse(&world->status.mega_text, popups[0]->text);
     Gui::MTB_set_width(&world->status.mega_text);
+    world->status.mega_portrait_hfid = popups[0]->portrait_hfid;
 
     if (gps->force_full_display_count < 2)
         gps->force_full_display_count = 2;
@@ -2159,7 +2161,7 @@ bool Gui::autoDFAnnouncement(df::announcement_infost info, string message)
         adv_unconscious = adv->counters.unconscious > 0;
 
     if (a_flags.bits.DO_MEGA && !adv_unconscious)
-        showPopupAnnouncement(message, info.color, info.bright);
+        showPopupAnnouncement(message, info.color, info.bright, info.portrait_hfid);
 
     // Play announcement sound
     //if (!adv_unconscious) // TODO: Find out if sounds will be played while unconscious
