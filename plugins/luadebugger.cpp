@@ -31,6 +31,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <csignal>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -108,26 +109,24 @@ struct DapFramer {
     int32_t content_length = -1;
 
     // Append received bytes; push each complete message body to `out`.
-    void feed(const uint8_t *data, size_t len, std::deque<std::string> &out) {
+    // Returns false if the client does not speak DAP. This keeps web pages out:
+    // a browser can send requests to this port, but they start with "POST" or
+    // "GET", and evaluate would run any Lua in their body.
+    bool feed(const uint8_t *data, size_t len, std::deque<std::string> &out) {
         buf.append(reinterpret_cast<const char *>(data), len);
         for (;;) {
             if (content_length < 0) {
                 size_t hdr_end = buf.find("\r\n\r\n");
                 if (hdr_end == std::string::npos)
-                    return;
+                    return true;
                 std::string header = buf.substr(0, hdr_end);
                 body_start = hdr_end + 4;
-                size_t pos = header.find("Content-Length:");
-                if (pos == std::string::npos) {
-                    // malformed; resync after this header block
-                    buf.erase(0, body_start);
-                    body_start = std::string::npos;
-                    continue;
-                }
-                content_length = (std::max)(0, std::atoi(header.c_str() + pos + 15));
+                if (header.rfind("Content-Length:", 0) != 0)
+                    return false;
+                content_length = (std::max)(0, std::atoi(header.c_str() + 15));
             }
             if (buf.size() < body_start + size_t(content_length))
-                return;
+                return true;
             out.emplace_back(buf.substr(body_start, content_length));
             buf.erase(0, body_start + content_length);
             body_start = std::string::npos;
@@ -147,6 +146,12 @@ struct DapFramer {
 bool DebugServer::start(color_ostream &out, int32_t port) {
     if (listening.load())
         return true;
+
+#ifndef _WIN32
+    // sending to a client that has left raises SIGPIPE, which ends the game
+    // unless it is ignored; Send() still reports the error
+    signal(SIGPIPE, SIG_IGN);
+#endif
 
     stopping = false;
     if (!listener.Initialize()) {
@@ -211,7 +216,7 @@ void DebugServer::client_io_loop(std::unique_ptr<CActiveSocket> sock, uint32_t i
         if (n > 0) {
             {
                 std::lock_guard<std::mutex> lk(inbound.m);
-                framer.feed(sock->GetData(), n, inbound.queue);
+                alive = framer.feed(sock->GetData(), n, inbound.queue);
             }
             inbound.cv.notify_all();
             needs_poll = true;
@@ -251,17 +256,22 @@ void DebugServer::client_io_loop(std::unique_ptr<CActiveSocket> sock, uint32_t i
     client_disconnected(id);
 }
 
-// Returns false if the connection failed or the server is stopping.
+// Returns false if the connection failed, the server is stopping, or the client
+// has read nothing for 5 seconds.
 bool DebugServer::send_all(CActiveSocket &sock, const std::string &data) {
     size_t sent = 0;
+    auto last_sent = std::chrono::steady_clock::now();
     while (sent < data.size()) {
         if (stopping.load())
             return false;
         int32_t n = sock.Send(reinterpret_cast<const uint8_t *>(data.data()) + sent,
                               data.size() - sent);
-        if (n > 0)
+        if (n > 0) {
             sent += n;
-        else if (sock.GetSocketError() == CSimpleSocket::SocketEwouldblock)
+            last_sent = std::chrono::steady_clock::now();
+        }
+        else if (sock.GetSocketError() == CSimpleSocket::SocketEwouldblock &&
+                 std::chrono::steady_clock::now() - last_sent < std::chrono::seconds(5))
             std::this_thread::sleep_for(std::chrono::milliseconds(1)); // send buffer is full
         else
             return false;

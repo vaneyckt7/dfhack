@@ -97,8 +97,8 @@ Notes and limitations
 - The listener binds to loopback only. Do not expose the port to the network;
   the protocol has no authentication and grants full code execution in the
   Lua environment.
-- Only one debug client may be connected at a time. Connecting a second
-  client replaces the first.
+- Only one debug client may be connected at a time. A second client is refused
+  while one is connected.
 - Lua output produced while a session is attached is mirrored to the client's
   debug console via DAP ``output`` events in addition to the DFHack console.
 - ``stepOut`` may not produce a stop event if the stepped-out frame

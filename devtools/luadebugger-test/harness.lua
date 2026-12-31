@@ -341,5 +341,57 @@ do
     check(stopped ~= nil, 'stopped event with reason == pause')
 end
 
+clear_inbound()
+
+------------------------------------------------------------------------
+-- scenario 4: the server is stopped during a pause
+------------------------------------------------------------------------
+io.write('--- scenario 4: stop during a pause ---\n')
+
+-- stands in for running `luadebugger stop` from the debug console
+function _G.stop_server() conn.connected = false end
+
+conn.connected = true
+dap_seq = 0
+req('initialize', {adapterID = 'harness'})
+req('attach', {})
+req('setBreakpoints', {source = {path = target_path},
+                       breakpoints = {{line = 10}}})
+req('configurationDone')
+req('evaluate', {expression = 'stop_server()'}, 'stopped')
+
+mod.poll()
+local kept_print, kept_create = print, coroutine.create
+co = coroutine.create(target_fn)
+co_ok = coroutine.resume(co)
+
+do
+    check(co_ok == true and not conn.connected, 'server stopped during the pause')
+    check(debug.gethook() == nil, 'no hook left on the main thread')
+    check(print ~= kept_print and coroutine.create ~= kept_create,
+          'original functions restored')
+
+    -- a script may keep the wrappers and call them after the session
+    check(pcall(kept_print, 'printed by a kept print'), 'kept print still works')
+    local hook = 'not run'
+    local ok = coroutine.resume(kept_create(function()
+        local _ = 1
+        _ = 2
+        hook = debug.gethook()
+    end))
+    check(ok and hook == nil, 'kept coroutine.create leaves no hook')
+end
+
+clear_inbound()
+
+-- the same, but handled by poll() instead of during a pause
+conn.connected = true
+req('initialize', {adapterID = 'harness'})
+req('evaluate', {expression = 'stop_server()'})
+local plain_print = print
+mod.poll()
+check(debug.gethook() == nil and print == plain_print,
+      'stop outside a pause ends the session')
+
 io.write(('=== %d passed, %d failed ===\n'):format(n_pass, n_fail))
 os.exit(n_fail > 0 and 1 or 0)

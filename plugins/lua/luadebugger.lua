@@ -623,6 +623,9 @@ local function handle_message(data)
         return
     end
     local ok2, resume = pcall(handler, req, req.arguments or {})
+    -- `evaluate` may have run `luadebugger stop`, and then poll() is not called
+    -- again
+    if not is_connected() then deactivate() end
     if not ok2 then
         send_response(req, nil, false,
                       'handler error: ' .. tostring_safe(resume))
@@ -718,7 +721,11 @@ local function hook_impl(event, line, info)
 end
 
 local function hook_fn(event, line)
-    if in_hook or not active then return end
+    if not active then
+        debug.sethook()     -- left over from an ended session: remove itself
+        return
+    end
+    if in_hook then return end
     in_hook = true
     -- the frame that triggered this event sits directly below this hook
     -- function (level 0 is the getinfo call itself, level 1 is hook_fn)
@@ -753,20 +760,24 @@ local function wrap_body(fn)
     end
 end
 
+-- The wrappers hold the original functions themselves: scripts may keep a
+-- wrapper and call it after the session, when `saved` is empty.
 local function patch_entry_points()
-    saved.create = coroutine.create
+    local create, wrap = coroutine.create, coroutine.wrap
+    local print, dfhack_print = dfhack.BASE_G.print, dfhack.print
+    saved.create = create
     coroutine.create = function(f, ...)
-        local co = saved.create(function(...)
+        local co = create(function(...)
             install_thread_hook(coroutine.running())
             return f(...)
         end)
         register_thread(co)
         return co
     end
-    saved.wrap = coroutine.wrap
+    saved.wrap = wrap
     coroutine.wrap = function(f, ...)
         -- wrap() does not expose the thread, so it must self-register inside
-        return saved.wrap(function(...)
+        return wrap(function(...)
             local me = coroutine.running()
             install_thread_hook(me)
             register_thread(me)
@@ -784,8 +795,8 @@ local function patch_entry_points()
         end
     end
     -- Redirect print output to the debug console while a session is active.
-    saved.print = dfhack.BASE_G.print
-    saved.dfhack_print = dfhack.print
+    saved.print = print
+    saved.dfhack_print = dfhack_print
     local function captured_print(...)
         local parts = {}
         for i = 1, select('#', ...) do
@@ -795,7 +806,7 @@ local function patch_entry_points()
             category = 'stdout',
             output = table.concat(parts, '\t') .. '\n',
         })
-        saved.print(...)
+        print(...)
     end
     dfhack.BASE_G.print = captured_print
     dfhack.print = captured_print
@@ -810,7 +821,7 @@ local function unpatch_entry_points()
     end
     if saved.print then dfhack.BASE_G.print = saved.print end
     if saved.dfhack_print then dfhack.print = saved.dfhack_print end
-    -- keep `saved`: scripts may still hold the wrappers, which call through it
+    saved = {}
 end
 
 function activate()
