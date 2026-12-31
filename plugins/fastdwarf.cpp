@@ -35,6 +35,7 @@ enum ConfigValues {
 };
 
 static command_result do_command(color_ostream &out, vector<string> & parameters);
+static command_result do_tele_command(color_ostream &out, vector<string> & parameters);
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> & commands) {
     DEBUG(control,out).print("initializing {}\n", plugin_name);
@@ -43,6 +44,10 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
         "fastdwarf",
         "Citizens walk fast and and finish jobs instantly.",
         do_command));
+    commands.push_back(PluginCommand(
+        "teledwarf",
+        "Citizens teleport to their job destinations.",
+        do_tele_command));
 
     return CR_OK;
 }
@@ -205,6 +210,26 @@ static command_result do_command(color_ostream &out, vector <string> & parameter
     }
 
     set_state(out, fast, tele);
+
+    return CR_OK;
+}
+
+static command_result do_tele_command(color_ostream &out, vector<string> & parameters)
+{
+    if (!Core::getInstance().isMapLoaded() || !World::IsSiteLoaded()) {
+        out.printerr("Cannot run teledwarf without a loaded fort.\n");
+        return CR_FAILURE;
+    }
+
+    if (parameters.empty() || (parameters.size() == 1 && parameters[0] == "status"))
+        return do_command(out, parameters);
+
+    if (parameters.size() > 1 || (parameters[0] != "0" && parameters[0] != "1"))
+        return CR_WRONG_USAGE;
+
+    DEBUG(control,out).print("setting state: tele={}\n", parameters[0]);
+    config.set_int(CONFIG_TELE, parameters[0] == "1");
+    is_enabled = config.get_int(CONFIG_FAST) || config.get_int(CONFIG_TELE);
 
     return CR_OK;
 }

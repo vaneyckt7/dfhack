@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `fastdwarf`: new ``teledwarf`` command turns teleportation on or off without changing the fast mode
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
