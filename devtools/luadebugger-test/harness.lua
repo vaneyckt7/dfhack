@@ -476,20 +476,66 @@ clear_inbound()
 ------------------------------------------------------------------------
 io.write('--- scenario 6: names and game objects ---\n')
 
--- Acts like a game object: userdata whose fields come from pairs(), that keeps
--- only 16 bits of a number and refuses unknown fields.
+-- Stand-ins for the two functions of luadebugger_memory.cpp. Reading an object, or
+-- a field of it, that has a problem is an error here and a crash in the game.
+local problems = {}         -- object -> {key = problem}, SELF for the object itself
+local field_names = {}      -- object -> its field names
+local unsure = {}           -- unions without a tag
+local SELF = {}
+local function problem_of(object, key, is_live)
+    local of_object = problems[object] or {}
+    local problem = of_object[SELF] or key ~= nil and of_object[key] or nil
+    if problem == 'scattered' and is_live then problem = nil end
+    return problem
+end
+function _G.debugger_read_problem(object, key, is_live)
+    return problem_of(object, key, is_live), (is_live and not unsure[object]) or false
+end
+function _G.debugger_field_names(object)
+    if not field_names[object] then error('cannot list') end
+    return field_names[object]
+end
+
+-- Makes a game object. meta: _kind, _type, _enum or _field; values: its fields or
+-- items; is_list: the items start at 0.
+local function new_object(values, meta, set_value)
+    local o = io.tmpfile()
+    meta = meta or {}
+    local names = {}
+    for k in pairs(values) do names[#names + 1] = k end
+    table.sort(names, function(a, b) return tostring(a) < tostring(b) end)
+    if meta._kind ~= 'container' then field_names[o] = names end
+    debug.setmetatable(o, {
+        __metatable = 'some_type',
+        __pairs = function() error('pairs() reads the object') end,
+        __len = function() return meta.length or #names end,
+        __index = function(_, k)
+            if meta[k] ~= nil then return meta[k] end
+            if k == '_enum' or k == '_kind' then return nil end
+            local problem = problem_of(o, k, true)
+            if problem then error('CRASH: read ' .. tostring(k)) end
+            if values[k] == nil then error('no field ' .. tostring(k)) end
+            return values[k]
+        end,
+        __newindex = set_value,
+    })
+    return o
+end
+
+-- the game's list for one type of object
+local kept_list = {_field = function(self) return self end}
+local kept_type = {get_vector = function() return kept_list end}
+
+-- Acts like a game object: keeps only 16 bits of a number and refuses unknown
+-- fields.
 local fields = {name = 'Urist', age = 40, nickname = 'caf\x82'}
-local unit = io.tmpfile()
-debug.setmetatable(unit, {
-    __pairs = function() return next, fields end,
-    __index = fields,
-    __newindex = function(_, k, v)
-        if fields[k] == nil then error('no field ' .. tostring(k)) end
-        fields[k] = k == 'age' and v % 65536 or v
-    end,
-})
-local broken = io.tmpfile()
-debug.setmetatable(broken, {__pairs = function() error('cannot list') end})
+local unit = new_object(fields, {_type = kept_type}, function(_, k, v)
+    if fields[k] == nil then error('no field ' .. tostring(k)) end
+    fields[k] = k == 'age' and v % 65536 or v
+end)
+kept_list[1] = unit
+local broken = new_object({})
+field_names[broken] = nil
 
 local names_env = setmetatable({unit = unit, broken = broken,
                                 empty = 'global', no_limit = 'global'},
@@ -621,19 +667,11 @@ do
           'lists a table that has its own pairs()')
 
     -- a list and a set of flags: both have a length, only the list has numbers
-    local function object_of(length, key)
-        local o = io.tmpfile()
-        debug.setmetatable(o, {
-            __len = function() return length end,
-            __pairs = function() return function(_, k)
-                k = k and k + 1 or 0
-                if k < length then return key(k), k end
-            end, o end})
-        return o
-    end
-    names_env.list = object_of(5000, function(k) return k end)
-    names_env.flags = object_of(5000, function(k) return 'flag' .. k end)
-    names_env.short = object_of(3, function(k) return k end)
+    local many = {}
+    for i = 0, 4999 do many[i] = i end
+    names_env.list = new_object(many, {_kind = 'container'})
+    names_env.flags = new_object({flag0 = true}, {_kind = 'bitfield', length = 5000})
+    names_env.short = new_object({[0] = 0, 1, 2}, {_kind = 'container'})
     local long, tail, flags, short
     res, long, tail, flags, short = run_names(12, {
         evaluate('list'), {'variables', {variablesReference = 4,
@@ -709,60 +747,158 @@ return done
           'reads a local of a waiting coroutine')
     clear_inbound()
 
-    -- objects that the game has deleted, and that it has not
-    local function object_in(object_type)
-        local o = io.tmpfile()
-        debug.setmetatable(o, {
-            __index = function(_, k)
-                if k == '_type' then return object_type end
-                error('read a field')
-            end,
-            __pairs = function() return next, {child = names_env.dead} end})
-        return o
-    end
+    -- objects in and outside the list that the game keeps for their type
     local unit_list = {_field = function(self) return self end}
     local unit_type = {get_vector = function() return unit_list end}
-    names_env.dead = object_in(unit_type)
-    names_env.alive = object_in(unit_type)
-    names_env.old_job, names_env.job = object_in(df.job), object_in(df.job)
+    local part_fields = {nickname = 'Urist'}
+    local part = new_object(part_fields, nil, function(_, k, v) part_fields[k] = v end)
+    names_env.dead = new_object({name = part, age = 40}, {_type = unit_type})
+    names_env.alive = new_object({name = part, friend = names_env.dead},
+                                 {_type = unit_type})
+    names_env.old_job = new_object({}, {_type = df.job})
+    names_env.job = new_object({}, {_type = df.job})
+    names_env.part = part
     df.global.world.jobs.list[1] = names_env.job
-    local function expandable(name)
+    local function look(name)
         local _, answer = run_names(12, {evaluate(name)})
-        return answer.body.variablesReference > 0, answer.body.result
+        return answer.body.variablesReference > 0,
+               answer.body.result:find("not in the game's list", 1, true) ~= nil
     end
-    check(not expandable('alive'), 'an empty list has no living objects')
+    -- the values inside an object, by name
+    local function inside(...)
+        local requests = {...}
+        local answers = table.pack(run_names(12, requests))
+        local found = {}
+        -- the first value is what the script returned
+        for _, v in ipairs(answers[#requests + 1].body.variables) do found[v.name] = v end
+        return found
+    end
+    local can, warned = look('alive')
+    check(can and warned, 'an empty list has no living objects')
     unit_list[1] = names_env.alive
-    check(expandable('alive'), 'a living object can be expanded')
-    local can, text = expandable('dead')
-    check(not can and text:find('may be deleted') ~= nil,
-          'an object that may be deleted cannot be expanded')
-    check(expandable('job') and not expandable('old_job'), 'the same for jobs')
-    res, _, list = run_names(12, {
-        evaluate('alive'), {'variables', {variablesReference = 4}}})
-    check(list.body.variables[1].variablesReference > 0,
-          'an object read from a living one is not checked')
+    can, warned = look('alive')
+    check(can and not warned, 'an object in the list has no warning')
+    can, warned = look('dead')
+    check(can and warned, 'an object outside the list has a warning and can be expanded')
+    can, warned = look('part')
+    check(can and not warned, 'a part has no list to be in')
+    can, warned = look('job')
+    check(can and not warned, 'a job in the list has no warning')
+    can, warned = look('old_job')
+    check(can and warned, 'a job outside the list has a warning')
+    local in_alive = inside(evaluate('alive'), {'variables', {variablesReference = 4}})
+    check(not in_alive.friend.value:find('not in the', 1, true),
+          'an object read from a listed one is not looked up')
 
-    -- fields that share memory cannot be expanded, other fields can
-    local part = object_in(nil)
-    local union = io.tmpfile()
-    local address_of = {first = 1, second = 1, third = 2}
-    debug.setmetatable(union, {
-        __index = function(_, k)
-            if k == '_field' then return function(_, name) return address_of[name] end end
-            error('no field ' .. k)
-        end,
-        __pairs = function()
-            return next, {first = part, second = part, third = part}
-        end})
-    names_env.union = union
-    res, _, list = run_names(12, {
-        evaluate('union'), {'variables', {variablesReference = 4}}})
-    local can_expand = {}
-    for _, v in ipairs(list.body.variables) do
-        can_expand[v.name] = v.variablesReference > 0
+    -- writing to an object outside the list, or to a part of it, is refused
+    local refused, refused_part
+    res, _, refused, _, refused_part = run_names(12, {
+        evaluate('dead'), set(4, 'age', '1'), {'variables', {variablesReference = 4}},
+        set(5, 'nickname', '"x"')})
+    check(not refused.success and refused.message:find('damage') ~= nil,
+          'an object outside the list cannot be edited')
+    check(not refused_part.success and refused_part.message:find('damage') ~= nil,
+          'and neither can a part of it')
+
+    -- a part can be edited only if it was reached from an object in the game
+    names_env.game = df.global
+    df.global.part = part
+    for expression, can_edit in pairs{['alive.name'] = true, ['game.part'] = true,
+                                      ['dead.name'] = false, part = false} do
+        part_fields.nickname = 'Urist'
+        local _, _, edit = run_names(12, {
+            evaluate(expression), set(4, 'nickname', '"' .. expression .. '"')})
+        check(edit.success == can_edit and
+              (part_fields.nickname == expression) == can_edit,
+              expression .. (can_edit and ' can' or ' cannot') .. ' be edited')
     end
-    check(can_expand.first == false and can_expand.second == false and
-          can_expand.third == true, 'fields sharing memory cannot be expanded')
+    local in_game = inside(evaluate('game'), {'variables', {variablesReference = 4}})
+    local _, _, _, part_edit = run_names(12, {
+        evaluate('game'), {'variables', {variablesReference = 4}},
+        set(in_game.part.variablesReference, 'nickname', '"expanded"')})
+    check(part_edit.success and part_fields.nickname == 'expanded',
+          'a part opened by expanding df.global can be edited')
+    part_fields.nickname = 'Urist'
+
+    -- memory that cannot be read
+    names_env.fresh = new_object({age = 1})
+    names_env.free_it = function() problems[names_env.fresh] = {[SELF] = 'gone'} end
+    local after = inside(evaluate('fresh'), evaluate('free_it()'),
+                         {'variables', {variablesReference = 4}})
+    check(not after.age and after['...'].value:find('gone') ~= nil,
+          'an object that was freed after it was shown is not read')
+    names_env.gone = new_object({age = 1})
+    problems[names_env.gone] = {[SELF] = 'gone'}
+    local _, gone = run_names(12, {evaluate('gone')})
+    check(gone.body.variablesReference == 0 and gone.body.result == '<some_type> (gone)',
+          'an object that cannot be read shows why')
+    names_env.half = new_object({age = 1, name = 'x', body = part}, {_type = kept_type})
+    kept_list[2] = names_env.half
+    problems[names_env.half] = {name = 'bad name'}
+    local in_half = inside(evaluate('half'), {'variables', {variablesReference = 4}})
+    check(in_half.name.value == '(bad name)' and in_half.age.value == '1' and
+          in_half.body.variablesReference > 0, 'a bad field does not hide the others')
+    local bad_edit
+    res, _, bad_edit = run_names(12, {evaluate('half'), set(4, 'name', '"y"')})
+    check(bad_edit.success == false and bad_edit.message:find('bad name') ~= nil,
+          'a field that cannot be read cannot be edited')
+
+    -- an editor evaluates the name under the mouse
+    names_env.holder = {half = names_env.half, items = new_object(
+        {[0] = names_env.half, part}, {_kind = 'container', _enum = {FIRST = 0, [0] = 'FIRST'}})}
+    problems[names_env.holder.items] = {[1] = 'bad item'}
+    names_env.one = 1
+    for expression, message in pairs{
+            ['half.name'] = 'bad name', ['holder.half.name'] = 'bad name',
+            ['holder.items[1]'] = 'bad item', ['holder.items[1.0]'] = 'bad item',
+            ['holder.items[one]'] = 'bad item',
+            ['holder.items[1].x'] = 'bad item', ['holder.items.FIRST.name'] = 'bad name',
+            [' gone.age '] = 'gone'} do
+        local _, answer = run_names(12, {evaluate(expression)})
+        check(answer.success == false and answer.message == message,
+              expression .. ' is not read')
+    end
+    local _, fine = run_names(12, {evaluate('half.body.nickname')})
+    check(fine.body and fine.body.result == '"Urist"', 'a good name is read')
+    _, fine = run_names(12, {evaluate('half.age + 1')})
+    check(fine.body and fine.body.result == '2', 'other expressions still run')
+
+    -- the names of an index enum, and the page of a list
+    local in_items = inside(evaluate('holder.items'),
+                            {'variables', {variablesReference = 4}})
+    check(in_items.FIRST and in_items['1'].value == '(bad item)',
+          'items are shown with the names of their indexes')
+
+    -- lists that can only be read when the game still has them
+    local scattered = new_object({[0] = 7}, {_kind = 'container'})
+    problems[scattered] = {[SELF] = 'scattered'}
+    local union = new_object({list = scattered})
+    unsure[union] = true
+    names_env.owner = new_object({list = scattered})
+    df.global.owner, df.global.union = names_env.owner, union
+    setmetatable(df.global, {__pairs = function(t) return next, t end})
+    check(inside(evaluate('owner'), {'variables', {variablesReference = 4}})
+          .list.variablesReference == 0, 'a scattered list is not read')
+    local in_game = inside(evaluate('game'), {'variables', {variablesReference = 4}})
+    local function in_global(name)
+        return inside(evaluate('game'), {'variables', {variablesReference = 4}},
+                      {'variables', {variablesReference = in_game[name].variablesReference}})
+    end
+    check(in_global('owner').list.variablesReference > 0,
+          'a scattered list under df.global is read')
+    local in_list = inside(evaluate('game'), {'variables', {variablesReference = 4}},
+        {'variables', {variablesReference = in_game.owner.variablesReference}},
+        {'variables', {variablesReference =
+            in_global('owner').list.variablesReference}})
+    check(in_list['0'].value == '7', 'and so are its items')
+    names_env.script_table = {scattered = scattered, dead = names_env.dead}
+    local in_table = inside(evaluate('script_table'),
+                            {'variables', {variablesReference = 4}})
+    check(in_table.scattered.variablesReference == 0 and
+          in_table.dead.value:find('not in the', 1, true) ~= nil,
+          'a table of the script can hold deleted objects')
+    check(in_global('union').list.variablesReference == 0,
+          'but not inside a union that may use another field')
 
     -- the way out of a pause is printed once in a session
     local printed = 0

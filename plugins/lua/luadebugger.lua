@@ -273,12 +273,11 @@ local function has_pairs(v)
     return mt and rawget(mt, '__pairs') ~= nil
 end
 
--- The game keeps lists of its units, items, jobs and so on. Returns false if v
--- should be in such a list but is not, which means that it may be deleted. Only
--- compares addresses: reading a deleted object can crash the game.
-local function may_be_alive(v)
+-- The game keeps lists of its units, items, jobs and so on. Returns whether v is in
+-- the list for its type, or nil if there is no such list. Only compares addresses.
+local function is_listed(v)
     local ok, object_type = pcall(function() return v._type end)
-    if not ok then return true end
+    if not ok then return nil end
     if df.job and object_type == df.job then
         for _, job in utils.listpairs(df.global.world.jobs.list) do
             if job == v then return true end
@@ -286,7 +285,7 @@ local function may_be_alive(v)
         return false
     end
     local has_list, list = pcall(function() return object_type.get_vector() end)
-    if not has_list then return true end
+    if not has_list then return nil end
     if #list == 0 then return false end
     return dfhack.with_temp_object(df.new('uintptr_t'), function(address)
         local size = df.sizeof(address)
@@ -296,8 +295,13 @@ local function may_be_alive(v)
     end)
 end
 
--- from_game: v was just read from a game object, so it is not deleted
-local function var_entry(name, v, from_game)
+-- source: the var_refs entry of the object or table that v was read from.
+-- Entries of game objects have two marks, which the values inside them inherit:
+--   is_live: reached from df.global, so the game has not deleted it. Not set inside a
+--     C++ union if DFHack does not know which of its fields is in use
+--   in_game: reached from df.global or from an object in the game's list for its type.
+--     Only these can be edited: anything else may be deleted
+local function var_entry(name, v, source)
     local t = type(v)
     local e = {name = tostring_safe(name), type = t, variablesReference = 0}
     if t == 'string' then
@@ -315,7 +319,8 @@ local function var_entry(name, v, from_game)
             e.namedVariables = named
             e.indexedVariables = indexed
         end
-        e.variablesReference = make_var_ref{kind = 'table', t = v}
+        e.variablesReference = make_var_ref{
+            kind = 'table', t = v, is_live = v == df.global, in_game = v == df.global}
     elseif t == 'function' then
         local info = debug.getinfo(v, 'nS')
         if info then
@@ -323,50 +328,62 @@ local function var_entry(name, v, from_game)
         else
             e.value = tostring_safe(v)
         end
-    else
+    elseif t == 'userdata' and has_pairs(v) then
+        local problem, is_live = debugger_read_problem(v, nil, source and source.is_live)
+        if problem then
+            e.value = ('<%s> (%s)'):format(debug.getmetatable(v).__metatable, problem)
+            return e
+        end
         e.value = tostring_safe(v)
         -- the running game may free an object before its fields are read, so
         -- only list them during a pause
-        if t == 'userdata' and stopped_co and has_pairs(v) then
-            if not from_game and not may_be_alive(v) then
-                e.value = e.value .. " (not in the game's list, may be deleted)"
-                return e
-            end
-            e.variablesReference = make_var_ref{kind = 'table', t = v}
-            -- VSCode reads a list in pages only if it knows the length. Flags
-            -- have a length too, but names instead of numbers.
-            local ok, length = pcall(function() return #v end)
-            if ok and length > MAX_CHILDREN and
-               math.type(pairs(v)(v)) == 'integer' then
-                e.indexedVariables = length
+        if not stopped_co then return e end
+        local in_game = source and source.in_game
+        if not in_game then
+            in_game = is_listed(v)
+            if in_game == false then
+                e.value = e.value .. " (not in the game's list: deleted, or never added)"
             end
         end
+        e.variablesReference = make_var_ref{
+            kind = 'table', t = v, is_live = is_live, in_game = in_game}
+        -- VSCode reads a list in pages only if it knows the length. Flags
+        -- have a length too, but names instead of numbers.
+        if v._kind == 'container' and not v._enum and #v > MAX_CHILDREN then
+            e.indexedVariables = #v
+        end
+    else
+        e.value = tostring_safe(v)
     end
     return e
 end
 
--- Returns the names of the listed fields of a game object that share their memory
--- with another listed field (a C++ union). Only one of those is in use, and
--- reading the others can crash the game. If DFHack knows which one is in use,
--- pairs() lists only that one.
-local function fields_sharing_memory(object)
-    local sharing, name_at = {}, {}
-    for name in pairs(object) do
-        if type(name) ~= 'string' then break end    -- a list
-        local ok, _, address = pcall(function()
-            return df.sizeof(object:_field(name))
-        end)
-        if ok and address then
-            local other = name_at[address]
-            if other then sharing[name], sharing[other] = true, true end
-            name_at[address] = name
-        end
+-- Like pairs(), but for a game object it also returns why a value cannot be read, if
+-- that is so. pairs() itself would crash the game there.
+local function safe_pairs(entry)
+    local t = entry.t
+    if type(t) ~= 'userdata' then return pairs(t) end
+    -- the debug console may have deleted it since it was shown
+    local object_problem = debugger_read_problem(t, nil, entry.is_live)
+    if object_problem then error(object_problem, 0) end
+    local is_list = t._kind == 'container'
+    local names = not is_list and debugger_field_names(t)
+    local enum = is_list and t._enum
+    local count = is_list and #t or #names
+    local i = -1
+    return function()
+        i = i + 1
+        if i >= count then return end
+        local key = is_list and i or names[i + 1]
+        local shown_key = enum and enum[i] or key
+        local problem = debugger_read_problem(t, key, entry.is_live)
+        if problem then return shown_key, nil, problem end
+        return shown_key, t[key]
     end
-    return sharing
 end
 
 -- Lists the values in a table or the fields of a game object.
-local function children(t, args)
+local function children(entry, args)
     local vars = {}
     local start = args.start or 0
     local count = args.count
@@ -378,9 +395,7 @@ local function children(t, args)
                            type = 'string', variablesReference = 0}
     end
     local ok, err = pcall(function()
-        local from_game = type(t) == 'userdata'
-        local sharing = from_game and fields_sharing_memory(t) or {}
-        for k, v in pairs(t) do
+        for k, v, problem in safe_pairs(entry) do
             local indexed = type(k) == 'number'
             if not filter or (filter == 'indexed') == indexed then
                 idx = idx + 1
@@ -389,11 +404,8 @@ local function children(t, args)
                         if not count then add_note('(truncated)') end
                         break
                     end
-                    local e = var_entry(k, v, from_game)
-                    if sharing[k] and e.variablesReference > 0 then
-                        e.variablesReference = 0
-                        e.value = e.value .. ' (shares memory, may not be in use)'
-                    end
+                    local e = var_entry(k, v, entry)
+                    if problem then e.value = '(' .. problem .. ')' end
                     vars[#vars + 1] = e
                 end
             end
@@ -404,10 +416,11 @@ local function children(t, args)
 end
 
 -- The client sends a key as text, so the keys 7 and '7' both arrive as '7'.
-local function find_key(t, name)
+local function find_key(entry, name)
     local found
-    for k in pairs(t) do
+    for k, _, problem in safe_pairs(entry) do
         if tostring_safe(k) == name then
+            if problem then error(problem, 0) end
             if found ~= nil then
                 error('more than one key is shown as ' .. name, 0)
             end
@@ -548,11 +561,11 @@ request_handlers.variables = function(req, args)
     local vars = {}
     if entry then
         if entry.kind == 'table' then
-            vars = children(entry.t, args)
+            vars = children(entry, args)
         elseif entry.kind == 'globals' then
             local level = user_base_for(entry.co) + entry.rel
             local fenv = frame_func_env(entry.co, level) or dfhack.BASE_G
-            vars = children(fenv, args)
+            vars = children({t = fenv}, args)
         else
             local level = user_base_for(entry.co) + entry.rel
             if entry.kind == 'locals' then
@@ -619,6 +632,45 @@ local function eval_env(co, rel)
     end})
 end
 
+-- An editor evaluates the name under the mouse, such as unit.name.nickname, without
+-- being asked. Raises an error if reading it could crash the game. Otherwise returns
+-- the marks for the value, see var_entry.
+local function check_name(expression, env)
+    local first, rest = expression:match('^%s*([%a_][%w_]*)([%w_%.%[%]]*)%s*$')
+    if not first then return end
+    local value = env[first]
+    local is_live, in_game
+    local position = 1
+    while position <= #rest do
+        local key, next_position = rest:match('^%.([%a_][%w_]*)()', position)
+        if not key then
+            local index
+            index, next_position = rest:match('^%[([%w_%.]+)%]()', position)    -- also [1.0]
+            key = tonumber(index)
+            if not key then
+                if not index or index:find('%.') then return end
+                key = env[index]
+            end
+        end
+        if value == df.global then
+            is_live, in_game = true, true
+        elseif type(value) == 'userdata' and has_pairs(value) then
+            in_game = in_game or is_listed(value)
+            -- a list can have names for its indexes
+            local enum = value._kind == 'container' and value._enum
+            if enum and type(key) == 'string' then key = enum[key] end
+            local problem
+            problem, is_live = debugger_read_problem(value, key, is_live)
+            if problem then error(problem, 0) end
+        elseif type(value) ~= 'table' then
+            return
+        end
+        value = value[key]
+        position = next_position
+    end
+    return {is_live = is_live, in_game = in_game}
+end
+
 request_handlers.evaluate = function(req, args)
     local fr = args.frameId and frame_refs[args.frameId]
     local env = fr and eval_env(fr.co, fr.rel) or eval_env()
@@ -631,12 +683,14 @@ request_handlers.evaluate = function(req, args)
                       'cannot parse expression: ' .. args.expression)
         return
     end
-    local ok, res = pcall(chunk)
+    local ok, res = pcall(check_name, args.expression, env)
+    local source = ok and res
+    if ok then ok, res = pcall(chunk) end
     if not ok then
         send_response(req, nil, false, tostring_safe(res))
         return
     end
-    local e = var_entry('result', res)
+    local e = var_entry('result', res, source)
     send_response(req, {
         result = e.value, type = e.type,
         variablesReference = e.variablesReference,
@@ -664,7 +718,11 @@ request_handlers.setVariable = function(req, args)
             local level = user_base_for(entry.co) + entry.rel
             t = frame_func_env(entry.co, level) or dfhack.BASE_G
         end
-        local key = find_key(t, args.name)
+        if type(t) == 'userdata' and not entry.in_game then
+            error('it may be deleted, so writing to it can damage the game. ' ..
+                  'If the game still has it, open it from df.global', 0)
+        end
+        local key = find_key({t = t, is_live = entry.is_live}, args.name)
         if type(t) == 'userdata' and type(parsed) == 'string' then
             parsed = dfhack.utf2df(parsed)
         end
@@ -694,7 +752,8 @@ request_handlers.setVariable = function(req, args)
             debug.setupvalue(func, found, parsed)
         end
     end
-    local e = var_entry(args.name, parsed)
+    local e = var_entry(args.name, parsed,
+                        type(entry.t) == 'userdata' and entry or nil)
     send_response(req, {value = e.value, type = e.type,
                         variablesReference = e.variablesReference})
 end
@@ -786,9 +845,11 @@ local function debug_loop(reason, co)
 
     if not pause_explained then
         pause_explained = true
-        -- a script started from the DFHack console keeps that console busy
+        -- the console and dfhack-run each run one command at a time, so the one
+        -- that started this script is busy until the script ends
         saved.print('luadebugger: a script is paused. Continue it in your debugger, ' ..
-                    'or run "dfhack-run luadebugger stop" in a terminal.')
+                    'or run "luadebugger stop": with dfhack-run, or in the DFHack console ' ..
+                    'if dfhack-run started the script.')
     end
     send_event('stopped', {
         reason = reason,

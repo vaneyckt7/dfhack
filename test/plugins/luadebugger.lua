@@ -48,3 +48,27 @@ function test.http_request_is_refused()
     expect.nil_(rawget(dfhack, 'luadebugger_http_test'))
     client:close()
 end
+
+function test.read_problem()
+    local read_problem = debugger.debugger_read_problem
+    local world = df.global.world
+    expect.nil_((read_problem(world)))
+    expect.nil_((read_problem(world, 'units', true)))
+    expect.nil_((read_problem(world.units.all)))
+
+    dfhack.with_temp_object(df.unit:new(), function(unit)
+        expect.nil_((read_problem(unit)))
+        expect.nil_((read_problem(unit.name, 'first_name')))
+    end)
+
+    -- no memory is ever mapped at address 8
+    local nowhere = df.reinterpret_cast(df.language_name, 8)
+    expect.str_find('cannot be read', read_problem(nowhere) or '')
+    expect.str_find('cannot be read', read_problem(nowhere, 'first_name') or '')
+end
+
+function test.field_names()
+    -- the names must come without reading the object
+    local nowhere = df.reinterpret_cast(df.coord, 8)
+    expect.table_eq({'x', 'y', 'z'}, debugger.debugger_field_names(nowhere))
+end

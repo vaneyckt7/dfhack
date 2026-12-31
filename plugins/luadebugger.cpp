@@ -45,6 +45,11 @@ using namespace DFHack;
 DFHACK_PLUGIN("luadebugger");
 DFHACK_PLUGIN_IS_ENABLED(is_enabled);
 
+// in luadebugger_memory.cpp
+void forget_readable_memory();
+int debugger_read_problem(lua_State *state);
+int debugger_field_names(lua_State *state);
+
 namespace DFHack {
     DBG_DECLARE(luadebugger, status, DebugCategory::LINFO);
     DBG_DECLARE(luadebugger, io, DebugCategory::LINFO);
@@ -372,7 +377,9 @@ bool DebugServer::send(const std::string &msg) {
 // ---------------------------------------------------------------------------
 
 static std::string debugger_recv(int32_t timeout_ms) {
-    return server.recv(timeout_ms);
+    auto message = server.recv(timeout_ms);
+    forget_readable_memory(); // the game may have run since the last message
+    return message;
 }
 static bool debugger_send(std::string msg) {
     return server.send(msg);
@@ -389,6 +396,12 @@ DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(debugger_send),
     DFHACK_LUA_FUNCTION(debugger_connected),
     DFHACK_LUA_FUNCTION(debugger_port),
+    DFHACK_LUA_END
+};
+
+DFHACK_PLUGIN_LUA_COMMANDS {
+    DFHACK_LUA_COMMAND(debugger_read_problem),
+    DFHACK_LUA_COMMAND(debugger_field_names),
     DFHACK_LUA_END
 };
 
