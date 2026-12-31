@@ -140,11 +140,13 @@ end
 function PreferenceOverlay:onRenderFrame(dc, rect)
     local margin = self.subviews.annotations.frame.l
     local num_elems = self.frame.h // 3
-    local max_elem = math.min(#diplomacy.land_holder_avail_hfid-1,
-        diplomacy.scroll_position_land_holder_hf+num_elems-1)
+    local num_units = #diplomacy.land_holder_avail_hfid
+    -- DF keeps the list full when it gets taller, but does not lower its scroll position to match
+    local scroll_pos = math.max(0, math.min(diplomacy.scroll_position_land_holder_hf, num_units-num_elems))
+    local max_elem = math.min(num_units, scroll_pos+num_elems) - 1
 
     local annotations = {}
-    for idx=diplomacy.scroll_position_land_holder_hf,max_elem do
+    for idx=scroll_pos,max_elem do
         table.insert(annotations, NEWLINE)
         table.insert(annotations, NEWLINE)
         local prefs = get_preferences(get_unit(diplomacy.land_holder_avail_hfid[idx]))

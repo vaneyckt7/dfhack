@@ -161,3 +161,25 @@ function test.selecting_unit_centers_map()
     end
     expect.true_(matched)
 end
+
+function test.elevate_barony_preferences_stale_scroll()
+    local diplomacy = df.global.game.main_interface.diplomacy
+    local hfids = diplomacy.land_holder_avail_hfid
+    local widget = overlay.get_state().db['sort.elevate_barony_preferences'].widget
+    local find_hf = mock.func()
+
+    return dfhack.with_finalize(function()
+        diplomacy.scroll_position_land_holder_hf = 0
+        hfids:resize(0)
+        widget:updateLayout()
+    end, function()
+        for hfid = 100, 104 do hfids:insert('#', hfid) end
+        -- room for 3 units, so the last scroll position that DF can show is 2
+        diplomacy.scroll_position_land_holder_hf = 4
+        widget.frame.h = 9
+        mock.patch(require('plugins.sort.diplomacy'), 'df', {historical_figure={find=find_hf}}, function()
+            widget:onRenderFrame()
+        end)
+        expect.table_eq({{102}, {103}, {104}}, find_hf.call_args)
+    end)
+end
