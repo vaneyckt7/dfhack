@@ -67,9 +67,11 @@ Template for new versions:
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
+- `buildingplan`: "Hollow area" now turns off however you leave building placement, not only on Esc or right click
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
+- `buildingplan`: new "Open space only" option when placing constructed floors, for covering holes without also flooring the ground around them (issue #5016)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

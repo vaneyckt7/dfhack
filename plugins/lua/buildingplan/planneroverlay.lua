@@ -146,6 +146,11 @@ local function is_construction()
     return uibs.building_type == df.building_type.Construction
 end
 
+local function is_floor()
+    return is_construction()
+            and uibs.building_subtype == df.construction_type.Floor
+end
+
 local function is_siege_engine()
     return uibs.building_type == df.building_type.SiegeEngine
 end
@@ -160,14 +165,30 @@ local function tile_is_construction(pos)
     return construction and not construction.flags.top_of_wall
 end
 
+-- looked up once, since every selected tile is checked on every frame
+local open_tiletypes = {}
+for tt in ipairs(df.tiletype) do
+    local shape = df.tiletype.attrs[tt].shape
+    open_tiletypes[tt] = df.tiletype_shape.attrs[shape].basic_shape == df.tiletype_shape_basic.Open
+end
+
+local function tile_is_open_space(pos)
+    return open_tiletypes[dfhack.maps.getTileType(pos)]
+end
+
 local ONE_BY_ONE = xy2pos(1, 1)
 
 local function can_reconstruct(bounds)
     return get_selected_volume(bounds) == 1 or require('plugins.buildingplan').getGlobalSettings().reconstruct
 end
 
-local function can_place_construction(reconstruct, pos)
-    return dfhack.buildings.checkFreeTiles(pos, ONE_BY_ONE) and (reconstruct or not tile_is_construction(pos))
+-- set by the "Open space only" toggle on the planner panel; only applies to floors
+local open_space_only = false
+
+local function can_place_construction(reconstruct, open_only, pos)
+    return (not open_only or tile_is_open_space(pos))
+        and dfhack.buildings.checkFreeTiles(pos, ONE_BY_ONE)
+        and (reconstruct or not tile_is_construction(pos))
 end
 
 local function is_interior(bounds, x, y)
@@ -194,12 +215,13 @@ local function get_quantity(filter, hollow, bounds)
     end
     if bounds and is_construction() then
         local reconstruct = can_reconstruct(bounds)
+        local open_only = open_space_only and is_floor()
         local count = 0
         for z = bounds.z1, bounds.z2 do
             for y = bounds.y1, bounds.y2 do
                 for x = bounds.x1, bounds.x2 do
                     if hollow and is_interior(bounds, x, y) then goto continue end
-                    if can_place_construction(reconstruct, xyz2pos(x, y, z)) then
+                    if can_place_construction(reconstruct, open_only, xyz2pos(x, y, z)) then
                         count = count + 1
                     end
                     ::continue::
@@ -629,6 +651,8 @@ PlannerOverlay.ATTRS{
     default_pos={x=5,y=9},
     default_enabled=true,
     viewscreens='dwarfmode/Building/Placement',
+    hotspot=true, -- need to turn off options when we're not in placement
+    overlay_onupdate_max_freq_seconds=0,
     frame={w=56, h=32},
 }
 
@@ -758,6 +782,15 @@ function PlannerOverlay:init()
                 {label='No', value=false},
                 {label='Yes', value=true, pen=COLOR_GREEN},
             },
+        },
+        widgets.ToggleHotkeyLabel{
+            view_id='open_space_only',
+            frame={b=5, l=24, w=25},
+            key='CUSTOM_O',
+            label='Open space only:',
+            visible=is_floor,
+            initial_option=open_space_only,
+            on_change=function(val) open_space_only = val end,
         },
         widgets.CycleHotkeyLabel{
             view_id='stairs_top_subtype',
@@ -1123,8 +1156,23 @@ function PlannerOverlay:reset()
     reset_counts_flag = false
 end
 
+function PlannerOverlay:overlay_onupdate()
+    if not open_space_only and not self.subviews.hollow:getOptionValue() then return end
+    if df.global.game.main_interface.bottom_mode_selected == df.main_bottom_mode_type.BUILDING_PLACEMENT
+        -- the item and filter screens leave placement until they close
+        or self.saved_placement or self.filter_screen and self.filter_screen:isActive()
+    then
+        return
+    end
+    self.subviews.hollow:setOption(false)
+    self.subviews.open_space_only:setOption(false, true)
+end
+
 function PlannerOverlay:set_filter(idx)
-    filterselection.FilterSelectionScreen{index=idx, desc=require('plugins.buildingplan').get_desc(get_cur_filters()[idx])}:show()
+    self.filter_screen = filterselection.FilterSelectionScreen{
+        index=idx,
+        desc=require('plugins.buildingplan').get_desc(get_cur_filters()[idx]),
+    }:show()
 end
 
 function PlannerOverlay:clear_filter(idx)
@@ -1277,7 +1325,6 @@ function PlannerOverlay:onInput(keys)
             return true
         end
         self.selected = 1
-        self.subviews.hollow:setOption(false)
         self:reset()
         reset_counts_flag = true
         return false
@@ -1396,10 +1443,11 @@ function PlannerOverlay:onRenderFrame(dc, rect)
 
     -- always allow reconstruction if it's a 1x1x1 selection (meaning the player selected that spot specifically)
     local reconstruct = can_reconstruct(bounds)
+    local open_only = open_space_only and is_floor()
 
     local get_pen_fn = is_construction() and
         function(pos)
-            return can_place_construction(reconstruct, pos) and pens.GOOD_TILE_PEN or pens.BAD_TILE_PEN
+            return can_place_construction(reconstruct, open_only, pos) and pens.GOOD_TILE_PEN or pens.BAD_TILE_PEN
         end or function()
             return default_pen
         end
@@ -1457,12 +1505,13 @@ function PlannerOverlay:place_building(placement_data, chosen_items)
         filters[2].quantity = get_quantity(filters[2])
     end
     local reconstruct = can_reconstruct(pd)
+    local open_only = open_space_only and is_floor()
     for z=pd.z1,pd.z2 do for y=pd.y1,pd.y2 do for x=pd.x1,pd.x2 do
         if hollow and is_interior(pd, x, y) then
             goto continue
         end
         local pos = xyz2pos(x, y, z)
-        if is_construction() and not can_place_construction(reconstruct, pos) then
+        if is_construction() and not can_place_construction(reconstruct, open_only, pos) then
             goto continue
         end
         if is_stairs() then
