@@ -76,6 +76,7 @@ Template for new versions:
 - `dig-now`: ramps with carved tracks now become floors instead of invalid tiles when the last wall next to them is dug
 
 ## Misc Improvements
+- `sort`: the page for choosing the symbols of a noble or administrator now has a search box (issue #4455)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

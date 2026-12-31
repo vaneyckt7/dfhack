@@ -161,6 +161,10 @@ skills in which they have achieved at least "novice" level. For example, when
 assigning a broker, you can search for "appraisal" to find candidates that have
 at least some appraisal skill.
 
+When you choose symbols for a position, you can search for items by name or
+description. Items that you have selected or deselected stay in the list until
+you are done, even if they don't match the search text.
+
 Location selection overlay
 --------------------------
 

@@ -105,6 +105,33 @@ local function get_candidate_search_key(cand)
         serialize_skills(cand.un))
 end
 
+-- DF assigns and names the chosen symbols from the listed items when the page is closed, so items with a changed choice
+-- must stay in the list, whatever the search text is
+local function symbol_search(vec, data, text, incremental)
+    local symbol_of_vec, value_vec = administrators.cand_symbol_is_symbol_of_ind, administrators.cand_symbol_value
+    if not data.saved_original then
+        data.symbol_of, data.value = {}, {}
+        for idx,item in ipairs(vec) do
+            data.symbol_of[item.id] = symbol_of_vec[idx]
+            data.value[item.id] = value_vec[idx]
+        end
+    end
+    local function get_search_key(item, new_symbol_of)
+        if new_symbol_of ~= data.symbol_of[item.id] then return end
+        -- the readable description has no material for named items, and its quality and wear marks hide the first word
+        return ('%s %s'):format(dfhack.items.getReadableDescription(item), dfhack.items.getDescription(item, 0))
+    end
+    sortoverlay.flags_vector_search(
+        {get_search_key_fn=get_search_key, get_elem_id_fn=function(item) return item.id end},
+        administrators.cand_symbol_new_ind, vec, data, text, incremental)
+    symbol_of_vec:resize(#vec)
+    value_vec:resize(#vec)
+    for idx,item in ipairs(vec) do
+        symbol_of_vec[idx] = data.symbol_of[item.id]
+        value_vec[idx] = data.value[item.id]
+    end
+end
+
 -- ----------------------
 -- InfoOverlay
 --
@@ -378,9 +405,12 @@ end
 
 CandidatesOverlay = defclass(CandidatesOverlay, sortoverlay.SortOverlay)
 CandidatesOverlay.ATTRS{
-    desc='Adds search functionality to the noble assignment page.',
+    desc='Adds search functionality to the noble and symbol assignment pages.',
     default_pos={x=54, y=8},
-    viewscreens='dwarfmode/Info/ADMINISTRATORS/Candidates',
+    viewscreens={
+        'dwarfmode/Info/ADMINISTRATORS/Candidates',
+        'dwarfmode/Info/ADMINISTRATORS/Symbols',
+    },
     frame={w=27, h=3},
 }
 
@@ -404,11 +434,14 @@ function CandidatesOverlay:init()
     self:register_handler('CANDIDATE', administrators.candidate,
         curry(sortoverlay.single_vector_search, {get_search_key_fn=get_candidate_search_key}),
         free_allocated_data)
+    self:register_handler('SYMBOL', administrators.cand_symbol, symbol_search)
 end
 
 function CandidatesOverlay:get_key()
     if administrators.choosing_candidate then
         return 'CANDIDATE'
+    elseif administrators.assigning_symbol then
+        return 'SYMBOL'
     end
 end
 
