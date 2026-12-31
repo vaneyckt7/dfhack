@@ -76,6 +76,7 @@ end
 function DialogWindow:onInput(keys)
     if (keys.LEAVESCREEN or keys._MOUSE_R) and self.on_cancel then
         self:cancel()
+        return true
     end
     return DialogWindow.super.onInput(self, keys)
 end
@@ -133,6 +134,7 @@ function showYesNoPrompt(title, text, tcolor, on_accept, on_cancel, on_pause, on
     local dialog
     local subviews = {
         widgets.HotkeyLabel{
+            view_id='settings',
             frame={b=2, r=0},
             label='Settings',
             key='CUSTOM_SHIFT_S',
@@ -144,8 +146,9 @@ function showYesNoPrompt(title, text, tcolor, on_accept, on_cancel, on_pause, on
             visible=not not on_settings,
         },
         widgets.HotkeyLabel{
+            view_id='pause',
             frame={b=2, l=0},
-            label='Pause this confirmation',
+            label='Yes, and pause this confirmation',
             key='CUSTOM_SHIFT_P',
             auto_width=true,
             on_activate=function()
@@ -153,6 +156,14 @@ function showYesNoPrompt(title, text, tcolor, on_accept, on_cancel, on_pause, on
                 on_pause()
             end,
             visible=not not on_pause,
+        },
+        widgets.HotkeyLabel{
+            view_id='go_back',
+            frame={b=0, r=0},
+            label='No, go back',
+            key='LEAVESCREEN',
+            auto_width=true,
+            on_activate=function() dialog.subviews[1]:cancel() end,
         },
     }
     dialog = DialogScreen{
@@ -163,14 +174,20 @@ function showYesNoPrompt(title, text, tcolor, on_accept, on_cancel, on_pause, on
             text_pen=tcolor,
         },
         accept_hotkey_label_attrs={
+            view_id='accept',
+            frame={b=0, l=0},
             label='Yes, proceed',
         },
         on_accept=on_accept,
         on_cancel=on_cancel,
-        min_width=on_settings and 39 or nil,
         extra_height=(on_pause or on_settings) and 2 or 0,
         subviews=subviews,
     }
+    -- the names of the keys can be long (e.g. "Backspace"), so measure the buttons that share a row
+    local views = dialog.subviews
+    views[1].min_width = 2 + math.max(
+        views.accept:getTextWidth() + views.go_back:getTextWidth(),
+        on_pause and views.pause:getTextWidth() + views.settings:getTextWidth() or 0)
     return dialog:show()
 end
 
