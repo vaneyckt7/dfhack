@@ -88,6 +88,7 @@ Template for new versions:
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
 - ``dfhack.screen.zoom``: available again; changes the size of the interface tiles (issue #3434)
+- ``dfhack.timeout``, ``dfhack.timeout_until``: new optional ``name`` parameter that lists the time spent in the callback under that name in the performance report
 
 ## Removed
 

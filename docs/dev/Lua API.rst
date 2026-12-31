@@ -3831,7 +3831,7 @@ Core context specific functions:
 
   Boolean value; *true* in the core context.
 
-* ``dfhack.timeout(time,mode,callback)``
+* ``dfhack.timeout(time,mode,callback[,name])``
 
   Arranges for the callback to be called once the specified
   period of time passes. The ``mode`` argument specifies the
@@ -3843,7 +3843,12 @@ Core context specific functions:
   Returns the timer id, or *nil* if unsuccessful due to
   world being unloaded.
 
-* ``dfhack.timeout_until(tick,callback)``
+  If ``name`` is given, the time spent in the callback is listed under that name
+  in the "Lua timer details" section of the
+  `performance report <performance-monitoring>`. Callbacks with the same name
+  are added together.
+
+* ``dfhack.timeout_until(tick,callback[,name])``
 
   Arranges for the callback to be called once the in-game
   tick count (``df.global.world.frame_counter``) reaches
@@ -3851,6 +3856,7 @@ Core context specific functions:
   world is unloaded, and cannot be queued until it is
   loaded again. Returns the timer id, or *nil* if
   unsuccessful due to world being unloaded.
+  ``name`` works as in ``dfhack.timeout``.
 
 * ``dfhack.timeout_active(id[,new_callback])``
 
