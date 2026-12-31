@@ -9,11 +9,21 @@ local function stop_server()
     dfhack.run_command_silent('luadebugger', 'stop')
 end
 
+-- the server runs on its own threads, so wait by the clock: at a high frame rate
+-- the 100 frames of delay_until can pass before the server has looked once
+local function wait_until(predicate_fn)
+    local deadline = dfhack.getTickCount() + 5000
+    delay_until(function()
+        return predicate_fn() or dfhack.getTickCount() > deadline
+    end, math.huge)
+    assert(predicate_fn(), 'timed out after 5 seconds')
+end
+
 local function connect()
     port = port + 1
     dfhack.run_command_silent('luadebugger', 'start', tostring(port))
     local client = luasocket.tcp:connect('127.0.0.1', port)
-    delay_until(debugger.debugger_connected)
+    wait_until(debugger.debugger_connected)
     return client
 end
 
@@ -34,7 +44,7 @@ function test.http_request_is_refused()
     local body = '{"seq":1,"type":"request","command":"evaluate","arguments":' ..
         '{"expression":"rawset(dfhack, \'luadebugger_http_test\', true)"}}'
     client:send(('POST / HTTP/1.1\r\nContent-Length: %d\r\n\r\n%s'):format(#body, body))
-    delay_until(function() return not debugger.debugger_connected() end)
+    wait_until(function() return not debugger.debugger_connected() end)
     expect.nil_(rawget(dfhack, 'luadebugger_http_test'))
     client:close()
 end
