@@ -64,6 +64,7 @@ class DebugServer {
 public:
     bool start(color_ostream &out, int32_t port);
     void stop();
+    void resume_paused_script();
 
     bool is_listening() const { return listening.load(); }
     int32_t get_port() const { return bound_port.load(); }
@@ -298,10 +299,20 @@ void DebugServer::client_disconnected(uint32_t id) {
     DEBUG(status).print("luadebugger: debug client disconnected\n");
 }
 
-void DebugServer::stop() {
-    stopping = true;
-    listener.Close();
+// Makes recv() return, so a script paused at a breakpoint runs on. Any thread
+// may call this; the caller must call stop() afterwards.
+void DebugServer::resume_paused_script() {
+    {
+        // recv() must not check `stopping` just before this and sleep just after
+        std::lock_guard<std::mutex> lk(inbound.m);
+        stopping = true;
+    }
     inbound.cv.notify_all();
+}
+
+void DebugServer::stop() {
+    resume_paused_script();
+    listener.Close();
     outbound.cv.notify_all();
     if (accept_thread.joinable())
         accept_thread.join();
@@ -391,7 +402,9 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     commands.push_back(PluginCommand(
         "luadebugger",
         "Remote Lua debugging server (DAP over TCP).",
-        luadebugger_cmd));
+        luadebugger_cmd,
+        false,
+        true)); // unlocked, takes the core lock itself
     return CR_OK;
 }
 
@@ -427,6 +440,8 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     return CR_OK;
 }
 
+// A script paused at a breakpoint holds the core lock until it runs on, so
+// `status` does not take that lock and `stop` resumes the script first.
 static command_result luadebugger_cmd(color_ostream &out, std::vector<std::string> &params) {
     if (params.empty() || params[0] == "status") {
         out.print("luadebugger: {}{}\n",
@@ -438,6 +453,8 @@ static command_result luadebugger_cmd(color_ostream &out, std::vector<std::strin
         return CR_OK;
     }
     if (params[0] == "stop") {
+        server.resume_paused_script();
+        CoreSuspender suspend;
         stop_server(out);
         is_enabled = false;
         return CR_OK;
@@ -448,6 +465,7 @@ static command_result luadebugger_cmd(color_ostream &out, std::vector<std::strin
             port = std::atoi(params[1].c_str());
         if (port <= 0 || port > 65535)
             return CR_WRONG_USAGE;
+        CoreSuspender suspend;
         if (server.start(out, port)) {
             is_enabled = true;
             return CR_OK;

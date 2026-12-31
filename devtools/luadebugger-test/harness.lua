@@ -40,8 +40,12 @@ local function enqueue(when, tbl)
 end
 
 -- drop any unconsumed queued messages (e.g. a continue/disconnect whose
--- corresponding stop never happened); scenarios are meant to be independent
+-- corresponding stop never happened) and end the session; scenarios are meant
+-- to be independent
+local mod
 local function clear_inbound()
+    conn.connected = false
+    mod.poll()
     for k in pairs(inbound) do inbound[k] = nil end
 end
 
@@ -98,7 +102,7 @@ _G.require = require_stub
 ------------------------------------------------------------------------
 -- load the debuggee
 ------------------------------------------------------------------------
-local mod = assert(loadfile(DIR .. '/../../plugins/lua/luadebugger.lua'))()
+mod = assert(loadfile(DIR .. '/../../plugins/lua/luadebugger.lua'))()
 assert(type(mod) == 'table' and type(mod.poll) == 'function',
        'debuggee module did not load')
 
@@ -332,8 +336,9 @@ co_ok = coroutine.resume(co)
 do
     local msgs = drain_outbound()
     for _, m in ipairs(msgs) do note(json.encode(m)) end
-    -- the stale line-17 breakpoint from scenario 2 (breakpoints persist
-    -- across sessions) may fire first; just require that a pause stop exists
+    check(not find(msgs, function(m)
+        return m.event == 'stopped' and m.body.reason == 'breakpoint'
+    end), 'breakpoints of the last session are gone')
     local stopped = find(msgs, function(m)
         return m.type == 'event' and m.event == 'stopped' and
                m.body.reason == 'pause'
@@ -441,6 +446,150 @@ do
     -- 46 without the edit
     check(co_ok and co_res == 146, 'edited local has the new value (got ' ..
           tostring(co_res) .. ')')
+end
+
+clear_inbound()
+
+------------------------------------------------------------------------
+-- scenario 6: names that are easy to mix up, and game objects
+------------------------------------------------------------------------
+io.write('--- scenario 6: names and game objects ---\n')
+
+-- Acts like a game object: userdata whose fields come from pairs(), that keeps
+-- only 16 bits of a number and refuses unknown fields.
+local fields = {name = 'Urist', age = 40}
+local unit = io.tmpfile()
+debug.setmetatable(unit, {
+    __pairs = function() return next, fields end,
+    __index = fields,
+    __newindex = function(_, k, v)
+        if fields[k] == nil then error('no field ' .. tostring(k)) end
+        fields[k] = k == 'age' and v % 65536 or v
+    end,
+})
+local broken = io.tmpfile()
+debug.setmetatable(broken, {__pairs = function() error('cannot list') end})
+
+local names_env = setmetatable({unit = unit, broken = broken,
+                                empty = 'global'}, {__index = _G})
+local names_fn = assert(load([[
+local word = 'upvalue'
+local function f()
+    local seen = word, unit   -- unit is a global
+    local word, empty = 'local', nil
+    local out
+    for i = 1, 1 do
+        for i = 5, 5 do
+            out = i
+        end
+    end
+    local t = {['7'] = 'text', [true] = 'bool', [8] = 'number', ['8'] = 'text'}
+    local many = {}
+    for n = 1, 1500 do many[n] = n end
+    return out, t
+end
+return f()
+]], '@names.lua', 't', names_env))
+
+local function run_names(line, requests)
+    conn.connected = true
+    dap_seq = 0
+    req('initialize', {adapterID = 'harness'})
+    req('attach', {})
+    req('setBreakpoints', {source = {path = 'names.lua'},
+                           breakpoints = {{line = line}}})
+    req('configurationDone')
+    req('stackTrace', {threadId = 2}, 'stopped')
+    req('scopes', {frameId = 1}, 'stopped')     -- 1 is the Locals scope
+    for _, r in ipairs(requests) do req(r[1], r[2], 'stopped') end
+    req('disconnect', nil, 'stopped')
+    mod.poll()
+    drain_outbound()
+    local res = table.pack(coroutine.resume(coroutine.create(names_fn)))
+    local answers = {}
+    for _, m in ipairs(drain_outbound()) do
+        if m.type == 'response' then answers[#answers + 1] = m end
+    end
+    clear_inbound()
+    return res, table.unpack(answers, 3)        -- skip stackTrace and scopes
+end
+
+local function evaluate(expression)
+    return {'evaluate', {expression = expression, frameId = 1}}
+end
+local function set(ref, name, value)
+    return {'setVariable', {variablesReference = ref, name = name, value = value}}
+end
+
+do
+    local res, inner, missing = run_names(8, {
+        set(1, 'i', '99'), set(1, 'no_such_local', '1')})
+    check(res[2] == 99, 'edits the inner of two locals with the same name')
+    check(missing.success == false, 'editing an unknown local fails')
+
+    local word, empty
+    res, word, empty = run_names(12, {evaluate('word'), evaluate('empty')})
+    check(word.body.result == '"local"', 'a local hides an upvalue')
+    check(empty.body.result == 'nil', 'a nil local hides a global')
+
+    -- 4 is the first reference after the three scopes
+    local _, two_keys
+    res, _, _, _, two_keys = run_names(13, {
+        evaluate('t'), set(4, '7', '"new"'), set(4, 'true', '"new"'),
+        set(4, '8', '"new"')})
+    local t = res[3]
+    check(t['7'] == 'new' and t[7] == nil, 'edits a text key that looks like a number')
+    check(t[true] == 'new' and t['true'] == nil, 'edits a boolean key')
+    check(two_keys.success == false and t[8] == 'number' and t['8'] == 'text',
+          'refuses to guess between the keys 8 and "8"')
+
+    local function page(args)
+        args.variablesReference = 4
+        return {'variables', args}
+    end
+    local all, first, last
+    res, _, all, first, last = run_names(14, {
+        evaluate('many'), page{}, page{start = 0, count = 100},
+        page{start = 1400, count = 100}})
+    check(#all.body.variables == 1001 and all.body.variables[1001].name == '...',
+          'a long list is cut off')
+    check(#first.body.variables == 100 and #last.body.variables == 100 and
+          last.body.variables[100].name == '1500', 'a long list can be read in pages')
+
+    local obj, list, age, unknown, bad, bad_list
+    res, obj, list, age, unknown, bad, bad_list = run_names(12, {
+        evaluate('unit'), {'variables', {variablesReference = 4}},
+        set(4, 'age', '70000'), set(4, 'nothing', '1'),
+        evaluate('broken'), {'variables', {variablesReference = 5}}})
+    check(obj.body.variablesReference == 4, 'a game object can be expanded')
+    local shown = {}
+    for _, v in ipairs(list.body.variables or {}) do shown[v.name] = v.value end
+    check(shown.name == '"Urist"' and shown.age == '40', 'its fields are listed')
+    check(fields.age == 4464 and age.body and age.body.value == '4464',
+          'an edited field shows the value the game kept')
+    check(unknown.success == false, 'editing an unknown field fails')
+    local entry = bad_list.body.variables[1]
+    check(entry and entry.value:find('cannot list') ~= nil,
+          'an object that cannot be listed shows why')
+
+    -- like df.global: a table that holds nothing itself
+    names_env.global_table = setmetatable({}, {
+        __pairs = function() return next, fields end})
+    res, obj, list = run_names(12, {
+        evaluate('global_table'), {'variables', {variablesReference = 4}}})
+    check(obj.body.namedVariables == nil and #list.body.variables == 2,
+          'lists a table that has its own pairs()')
+
+    -- while the game runs, it may free an object before its fields are read
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    _G.unit = unit
+    req('evaluate', {expression = 'unit'})
+    mod.poll()
+    local running = find(drain_outbound(), function(m)
+        return m.command == 'evaluate' end)
+    check(running.body.variablesReference == 0,
+          'a game object cannot be expanded while the game runs')
 end
 
 io.write(('=== %d passed, %d failed ===\n'):format(n_pass, n_fail))

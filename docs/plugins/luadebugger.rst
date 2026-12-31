@@ -35,7 +35,9 @@ Usage
     (default ``43030``). The plugin starts the server automatically when it is
     enabled; use this to restart it or change the port.
 ``luadebugger stop``
-    Stop the debug server and disconnect any attached client.
+    Stop the debug server and disconnect any attached client. If a script is
+    paused at a breakpoint, it runs on. ``disable luadebugger`` instead waits
+    until the client continues or disconnects.
 
 The server accepts a single client connection at a time. When a client
 attaches, the Lua-side debuggee installs line hooks on the main Lua thread and
@@ -94,6 +96,11 @@ Supported protocol features
 Notes and limitations
 ---------------------
 
+- Breakpoints last for one session. VSCode sends its breakpoints again each
+  time it attaches.
+- Game objects such as units can be expanded to see their fields, but only while
+  a script is paused: the running game can free an object at any time. Editing a
+  field changes the game.
 - The listener binds to loopback only. Do not expose the port to the network;
   the protocol has no authentication and grants full code execution in the
   Lua environment.

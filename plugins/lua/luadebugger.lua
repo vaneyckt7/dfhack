@@ -32,7 +32,7 @@ local main_thread = coroutine.running()
 -- tunables
 local POLL_INTERVAL = 128     -- line-hook events between inbound mailbox drains
 local MAX_STRING = 1024       -- max string length reported in variables
-local MAX_CHILDREN = 1000     -- max table children per variables page
+local MAX_CHILDREN = 1000     -- max children listed when the client sets no count
 
 ------------------------------------------------------------------------
 -- session state
@@ -246,22 +246,31 @@ local function make_var_ref(entry)
     return id
 end
 
+-- True for game objects such as a unit, and for tables such as df.global that
+-- look empty to next()
+local function has_pairs(v)
+    local mt = debug.getmetatable(v)
+    return mt and rawget(mt, '__pairs') ~= nil
+end
+
 local function var_entry(name, v)
     local t = type(v)
-    local e = {name = tostring(name), type = t, variablesReference = 0}
+    local e = {name = tostring_safe(name), type = t, variablesReference = 0}
     if t == 'string' then
         local s = v
         if #s > MAX_STRING then s = s:sub(1, MAX_STRING) .. '...' end
         e.value = '"' .. s .. '"'
     elseif t == 'table' then
         e.value = tostring_safe(v)
-        local named, indexed = 0, 0
-        for k in next, v do
-            if type(k) == 'number' then indexed = indexed + 1
-            else named = named + 1 end
+        if not has_pairs(v) then
+            local named, indexed = 0, 0
+            for k in next, v do
+                if type(k) == 'number' then indexed = indexed + 1
+                else named = named + 1 end
+            end
+            e.namedVariables = named
+            e.indexedVariables = indexed
         end
-        e.namedVariables = named
-        e.indexedVariables = indexed
         e.variablesReference = make_var_ref{kind = 'table', t = v}
     elseif t == 'function' then
         local info = debug.getinfo(v, 'nS')
@@ -272,31 +281,59 @@ local function var_entry(name, v)
         end
     else
         e.value = tostring_safe(v)
+        -- the running game may free an object before its fields are read, so
+        -- only list them during a pause
+        if t == 'userdata' and stopped_co and has_pairs(v) then
+            e.variablesReference = make_var_ref{kind = 'table', t = v}
+        end
     end
     return e
 end
 
-local function table_children(t, args)
+-- Lists the values in a table or the fields of a game object.
+local function children(t, args)
     local vars = {}
     local start = args.start or 0
     local count = args.count
+    if count == 0 then count = nil end    -- 0 also means all
     local filter = args.filter
     local idx = 0
-    for k, v in next, t do
-        local indexed = type(k) == 'number'
-        if not filter or (filter == 'indexed') == indexed then
-            idx = idx + 1
-            if idx > start and (not count or #vars < count) then
-                vars[#vars + 1] = var_entry(k, v)
+    local function add_note(text)
+        vars[#vars + 1] = {name = '...', value = text,
+                           type = 'string', variablesReference = 0}
+    end
+    local ok, err = pcall(function()
+        for k, v in pairs(t) do
+            local indexed = type(k) == 'number'
+            if not filter or (filter == 'indexed') == indexed then
+                idx = idx + 1
+                if idx > start then
+                    if #vars == (count or MAX_CHILDREN) then
+                        if not count then add_note('(truncated)') end
+                        break
+                    end
+                    vars[#vars + 1] = var_entry(k, v)
+                end
             end
         end
-        if idx > start + MAX_CHILDREN then
-            vars[#vars + 1] = {name = '...', value = '(truncated)',
-                               type = 'string', variablesReference = 0}
-            break
+    end)
+    if not ok then add_note('(error: ' .. tostring_safe(err) .. ')') end
+    return vars
+end
+
+-- The client sends a key as text, so the keys 7 and '7' both arrive as '7'.
+local function find_key(t, name)
+    local found
+    for k in pairs(t) do
+        if tostring_safe(k) == name then
+            if found ~= nil then
+                error('more than one key is shown as ' .. name, 0)
+            end
+            found = k
         end
     end
-    return vars
+    if found == nil then error('nothing is named ' .. name, 0) end
+    return found
 end
 
 ------------------------------------------------------------------------
@@ -305,6 +342,8 @@ end
 local request_handlers = {}
 
 request_handlers.initialize = function(req, args)
+    breakpoints = {}    -- from the last session
+    chunk_to_path = {}
     send_response(req, {
         supportsConfigurationDoneRequest = true,
         supportsEvaluateForHovers = true,
@@ -427,11 +466,11 @@ request_handlers.variables = function(req, args)
     local vars = {}
     if entry then
         if entry.kind == 'table' then
-            vars = table_children(entry.t, args)
+            vars = children(entry.t, args)
         elseif entry.kind == 'globals' then
             local level = user_base_for(entry.co) + entry.rel
             local fenv = frame_func_env(entry.co, level) or dfhack.BASE_G
-            vars = table_children(fenv, args)
+            vars = children(fenv, args)
         else
             local level = user_base_for(entry.co) + entry.rel
             if entry.kind == 'locals' then
@@ -467,30 +506,31 @@ request_handlers.variables = function(req, args)
 end
 
 local function eval_env(co, rel)
-    local env = {}
+    local env, names = {}, {}
     local fenv = dfhack.BASE_G
     if co and rel then
         local level = user_base_for(co) + rel
+        local info = debug.getinfo(co, level, 'f')
         local i = 1
+        while info and info.func do
+            local n, v = debug.getupvalue(info.func, i)
+            if not n then break end
+            names[n], env[n] = true, v
+            i = i + 1
+        end
+        -- after the upvalues, because a local hides an upvalue of the same name
+        i = 1
         while true do
             local n, v = debug.getlocal(co, level, i)
             if not n then break end
-            env[n] = v
+            names[n], env[n] = true, v
             i = i + 1
-        end
-        local info = debug.getinfo(co, level, 'f')
-        if info and info.func then
-            i = 1
-            while true do
-                local n, v = debug.getupvalue(info.func, i)
-                if not n then break end
-                env[n] = v
-                i = i + 1
-            end
         end
         fenv = frame_func_env(co, level) or fenv
     end
-    return setmetatable(env, {__index = fenv})
+    return setmetatable(env, {__index = function(_, name)
+        if not names[name] then return fenv[name] end    -- else it is nil
+    end})
 end
 
 request_handlers.evaluate = function(req, args)
@@ -532,37 +572,37 @@ request_handlers.setVariable = function(req, args)
         send_response(req, nil, false, 'cannot parse value: ' .. args.value)
         return
     end
-    if entry.kind == 'table' then
-        entry.t[tonumber(args.name) or args.name] = parsed
+    if entry.kind == 'table' or entry.kind == 'globals' then
+        local t = entry.t
+        if entry.kind == 'globals' then
+            local level = user_base_for(entry.co) + entry.rel
+            t = frame_func_env(entry.co, level) or dfhack.BASE_G
+        end
+        local key = find_key(t, args.name)
+        t[key] = parsed
+        parsed = t[key]    -- a small field of a game object stores 4464 for 70000
     else
         local level = user_base_for(entry.co) + entry.rel
+        local func = debug.getinfo(entry.co, level, 'f').func
+        local found
+        local i = 1
+        while true do
+            local n
+            if entry.kind == 'locals' then
+                n = debug.getlocal(entry.co, level, i)
+            else
+                n = debug.getupvalue(func, i)
+            end
+            if not n then break end
+            -- keep the last one: an inner local hides an outer one
+            if n == args.name then found = i end
+            i = i + 1
+        end
+        if not found then error('cannot edit ' .. args.name, 0) end
         if entry.kind == 'locals' then
-            local i = 1
-            while true do
-                local n = debug.getlocal(entry.co, level, i)
-                if not n then break end
-                if n == args.name then
-                    debug.setlocal(entry.co, level, i, parsed)
-                    break
-                end
-                i = i + 1
-            end
-        elseif entry.kind == 'upvalues' then
-            local info = debug.getinfo(entry.co, level, 'f')
-            if info and info.func then
-                local i = 1
-                while true do
-                    local n = debug.getupvalue(info.func, i)
-                    if not n then break end
-                    if n == args.name then
-                        debug.setupvalue(info.func, i, parsed)
-                        break
-                    end
-                    i = i + 1
-                end
-            end
+            debug.setlocal(entry.co, level, found, parsed)
         else
-            (frame_func_env(entry.co, level) or dfhack.BASE_G)[args.name] = parsed
+            debug.setupvalue(func, found, parsed)
         end
     end
     local e = var_entry(args.name, parsed)
@@ -668,6 +708,7 @@ local function debug_loop(reason, co)
     end
 
     stopped_co = nil
+    var_refs = {}    -- the game may free these objects once it runs again
 end
 
 ------------------------------------------------------------------------
