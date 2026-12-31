@@ -1383,7 +1383,7 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
         config2.set_bool(CONFIG_AUTOMATE_DYE, false);
     }
 
-    is_enabled = config.get_bool(CONFIG_IS_ENABLED);
+    is_enabled = World::isFortressMode() && config.get_bool(CONFIG_IS_ENABLED);
     DEBUG(control,out).print("loading persisted enabled state: {}\n",
                             is_enabled ? "true" : "false");
     tailor_instance->set_confiscate(config.get_bool(CONFIG_CONFISCATE));

@@ -106,7 +106,7 @@ DFhackCExport command_result plugin_load_site_data(color_ostream &out) {
     }
 
     // Call plugin_enable to set value to ensure the event handler is properly registered
-    if (config.get_bool(CONFIG_IS_ENABLED)) {
+    if (World::isFortressMode() && config.get_bool(CONFIG_IS_ENABLED)) {
         plugin_enable(out, true);
     }
     DEBUG(control, out)

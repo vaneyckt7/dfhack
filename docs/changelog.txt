@@ -74,6 +74,8 @@ Template for new versions:
 - `dig-now`: constructed ramps, sloping tree trunks, and roots are no longer destroyed when the last wall next to them is dug
 - `dig-now`: mushroom caps and burning tiles are no longer dug, and are no longer removed when a ramp is dug below them
 - `dig-now`: ramps with carved tracks now become floors instead of invalid tiles when the last wall next to them is dug
+- Fort-mode plugins (e.g. `autobutcher`, `autochop`, `suspendmanager`, `tailor`): no longer turn themselves on when an adventurer visits a fort where they were enabled (issue #4727)
+- `stockflow`: no longer creates work orders when an adventurer visits a fort (issue #4727)
 
 ## Misc Improvements
 - `sort`: the page for choosing the symbols of a noble or administrator now has a search box (issue #4455)

@@ -40,3 +40,21 @@ function test.now_runs_checkup()
         expect.eq(CR_OK, status)
     end)
 end
+
+function test.stays_off_in_adventure_mode()
+    dfhack.run_command_silent('enable', 'dwarfvet')
+    -- an adventurer standing in this fort; reloading a plugin loads its site data again
+    mock.patch({
+        {df.global, 'gametype', df.game_type.ADVENTURE_MAIN},
+        {df.global, 'gamemode', df.game_mode.ADVENTURE},
+        {df.global.world.units, 'adv_unit', df.global.world.units.active[0]},
+    }, function()
+        expect.true_(dfhack.isSiteLoaded())
+        dfhack.run_command_silent('reload', 'dwarfvet')
+        expect.str_find('dwarfvet:%s+off', dfhack.run_command_silent('enable'))
+    end)
+    -- the fort keeps its own setting
+    dfhack.run_command_silent('reload', 'dwarfvet')
+    expect.str_find('dwarfvet is running', status_output())
+    dfhack.run_command_silent('disable', 'dwarfvet')
+end

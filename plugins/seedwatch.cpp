@@ -202,7 +202,7 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
         seedwatch_setTarget(out, "all", DEFAULT_TARGET);
     }
 
-    is_enabled = config.get_bool(CONFIG_IS_ENABLED);
+    is_enabled = World::isFortressMode() && config.get_bool(CONFIG_IS_ENABLED);
     DEBUG(control,out).print("loading persisted enabled state: {}\n",
                             is_enabled ? "true" : "false");
     return CR_OK;
