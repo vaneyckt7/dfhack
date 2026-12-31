@@ -642,7 +642,7 @@ public:
                 else if (colon == std::string::npos)
                 {
                     setThreshold((*plant)->index, val);
-                    INFO(control, out).print("threshold of {} for plant {} in saved configuration loaded\n", val, id);
+                    DEBUG(control, out).print("threshold of {} for plant {} in saved configuration loaded\n", val, id);
                 }
                 else
                 {
@@ -652,7 +652,7 @@ public:
                     if (has_stockpile_growth(*plant, growth_id))
                     {
                         setGrowthThreshold((*plant)->index, growth_id, val);
-                        INFO(control, out).print("threshold of {} for growth {} in saved configuration loaded\n", val, id);
+                        DEBUG(control, out).print("threshold of {} for growth {} in saved configuration loaded\n", val, id);
                     }
                     else
                     {
@@ -738,6 +738,13 @@ DFhackCExport command_result plugin_enable(color_ostream& out, bool enable)
 DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
     cycle_timestamp = 0;
     autofarmInstance->load_state(out);
+    return CR_OK;
+}
+
+// a saved fort already has its map when the world loads, and onLoad.init scripts run before plugin_load_site_data does
+DFhackCExport command_result plugin_load_world_data (color_ostream &out) {
+    if (Core::getInstance().isMapLoaded() && World::IsSiteLoaded())
+        return plugin_load_site_data(out);
     return CR_OK;
 }
 

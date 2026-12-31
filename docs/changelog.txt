@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 
 ## Fixes
+- `autofarm`: ``enable autofarm`` in ``onLoad.init`` no longer crashes DF when a saved fort is loaded, and ``autofarm`` commands there now keep their settings (issue #5630)
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
 - `autochop`: clearing one burrow's settings no longer makes later burrows read or overwrite each other's settings (issue #5368)
 - `autochop`: burrow settings that older versions mixed up are repaired when the fort loads, so each burrow chops by the settings shown for it (issue #5368)
