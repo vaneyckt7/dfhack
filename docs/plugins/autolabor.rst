@@ -26,6 +26,12 @@ change mid-job, are handled slightly differently to minimize churn.
 Dwarves on active military duty or dwarves assigned to burrows are left
 untouched by autolabor.
 
+To keep autolabor from changing the labors of a single dwarf, put a ``*``
+anywhere in the dwarf's nickname, e.g. ``*`` or ``Urist*``. The dwarf still
+counts toward the minimum and maximum of each labor it has enabled: with
+``autolabor MINE 5 5`` and one available miner with a ``*``, autolabor picks
+only 4 more.
+
 .. warning::
 
     **This plugin is still being tested. Use at your own risk.**

@@ -102,6 +102,9 @@ void modern_labor_coverage(std::vector<std::string> &missing);
 // can the unit take labors at all (own civ/group, active, not visitor/ghost)?
 bool is_assignable(df::unit *u);
 
+// a '*' in the nickname is the player's request to leave the unit's labors alone
+bool nickname_has_star(df::unit *u);
+
 // classify what the unit is currently doing
 dwarf_state get_dwarf_state(df::unit *u);
 
