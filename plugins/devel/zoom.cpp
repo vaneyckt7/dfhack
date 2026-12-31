@@ -52,9 +52,10 @@ command_result df_zoom (color_ostream &out, std::vector <std::string> & paramete
         return CR_FAILURE;
     }
     df::zoom_commands cmd = zcmap[parameters[0]];
-    Screen::zoom(cmd);
+    // DF switches to the mode in fullscreen_state when it reads the command, so change that first
     if (cmd == df::zoom_commands::zoom_fullscreen)
-        enabler->fullscreen = !enabler->fullscreen;
+        enabler->fullscreen_state.bits.fullscreen = !enabler->fullscreen_state.bits.fullscreen;
+    Screen::zoom(cmd);
     return CR_OK;
 }
 

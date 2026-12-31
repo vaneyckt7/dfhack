@@ -76,9 +76,11 @@ Template for new versions:
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+- ``Screen::zoom``: available again (issue #3434)
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``dfhack.screen.zoom``: available again; changes the size of the interface tiles (issue #3434)
 
 ## Removed
 

@@ -33,6 +33,7 @@ distribution.
 #include "df/viewscreen.h"
 #include "df/graphic_viewportst.h"
 #include "df/graphic_map_portst.h"
+#include "df/zoom_commands.h"
 
 #include <set>
 #include <memory>
@@ -190,7 +191,7 @@ namespace DFHack
         }
 
         /// Wrapper to call enabler->zoom_display from plugins
-        //DFHACK_EXPORT void zoom(df::zoom_commands cmd);
+        DFHACK_EXPORT void zoom(df::zoom_commands cmd);
 
         /// Returns the state of [GRAPHICS:YES/NO]
         DFHACK_EXPORT bool inGraphicsMode();
