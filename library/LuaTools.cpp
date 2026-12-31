@@ -1975,8 +1975,14 @@ lua_State *DFHack::Lua::Open(color_ostream &out, lua_State *state)
 
 static int next_timeout_id = 0;
 static int frame_idx = 0;
-static std::multimap<int,int> frame_timers;
-static std::multimap<int,int> tick_timers;
+
+struct queued_timeout {
+    int id;
+    std::string name; // empty if the callback has no name in the performance report
+};
+
+static std::multimap<int,queued_timeout> frame_timers;
+static std::multimap<int,queued_timeout> tick_timers;
 
 int DFHACK_TIMEOUTS_TOKEN = 0;
 
@@ -1993,7 +1999,8 @@ int dfhack_timeout(lua_State *L)
     lua_Number time = luaL_checknumber(L, 1);
     int mode = luaL_checkoption(L, 2, NULL, timeout_modes);
     luaL_checktype(L, 3, LUA_TFUNCTION);
-    lua_settop(L, 3);
+    const char *name = luaL_optstring(L, 4, "");
+    lua_settop(L, 4);
 
     if (mode > 0 && !Core::getInstance().isWorldLoaded())
     {
@@ -2024,12 +2031,12 @@ int dfhack_timeout(lua_State *L)
     // Queue the timeout
     int id = next_timeout_id++;
     if (mode)
-        tick_timers.insert(std::pair<int,int>(world->frame_counter+delta, id));
+        tick_timers.insert({world->frame_counter+delta, {id, name}});
     else
-        frame_timers.insert(std::pair<int,int>(frame_idx+delta, id));
+        frame_timers.insert({frame_idx+delta, {id, name}});
 
     lua_rawgetp(L, LUA_REGISTRYINDEX, &DFHACK_TIMEOUTS_TOKEN);
-    lua_swap(L);
+    lua_pushvalue(L, 3);
     lua_rawseti(L, -2, id);
 
     lua_pushinteger(L, id);
@@ -2043,7 +2050,8 @@ int dfhack_timeout_until(lua_State *L)
     // Parse arguments
     lua_Number tick = luaL_checknumber(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    lua_settop(L, 2);
+    const char *name = luaL_optstring(L, 3, "");
+    lua_settop(L, 3);
 
     if (!Core::getInstance().isWorldLoaded())
     {
@@ -2058,10 +2066,10 @@ int dfhack_timeout_until(lua_State *L)
 
     // Queue the timeout
     int id = next_timeout_id++;
-    tick_timers.insert(std::pair<int,int>(tick, id));
+    tick_timers.insert({int(tick), {id, name}});
 
     lua_rawgetp(L, LUA_REGISTRYINDEX, &DFHACK_TIMEOUTS_TOKEN);
-    lua_swap(L);
+    lua_pushvalue(L, 2);
     lua_rawseti(L, -2, id);
 
     lua_pushinteger(L, id);
@@ -2092,7 +2100,7 @@ int dfhack_timeout_active(lua_State *L)
     return 1;
 }
 
-static void cancel_timers(std::multimap<int,int> &timers)
+static void cancel_timers(std::multimap<int,queued_timeout> &timers)
 {
     auto State = DFHack::Core::getInstance().getLuaState();
 
@@ -2102,7 +2110,7 @@ static void cancel_timers(std::multimap<int,int> &timers)
     for (auto it = timers.begin(); it != timers.end(); ++it)
     {
         lua_pushnil(State);
-        lua_rawseti(State, frame[1], it->second);
+        lua_rawseti(State, frame[1], it->second.id);
     }
 
     timers.clear();
@@ -2127,11 +2135,11 @@ void DFHack::Lua::Core::onStateChange(color_ostream &out, int code) {
 }
 
 static void run_timers(color_ostream &out, lua_State *L,
-                       std::multimap<int,int> &timers, int table, int bound)
+                       std::multimap<int,queued_timeout> &timers, int table, int bound)
 {
     while (!timers.empty() && timers.begin()->first <= bound)
     {
-        int id = timers.begin()->second;
+        auto [id, name] = timers.begin()->second;
         timers.erase(timers.begin());
 
         lua_rawgeti(L, table, id);
@@ -2143,7 +2151,11 @@ static void run_timers(color_ostream &out, lua_State *L,
             lua_pushnil(L);
             lua_rawseti(L, table, id);
 
+            auto &core = DFHack::Core::getInstance();
+            uint32_t start_ms = core.p->getTickCount();
             Lua::SafeCall(out, L, 0, 0);
+            if (!name.empty())
+                core.perf_counters.incCounter(core.perf_counters.update_lua_per_repeat[name], start_ms);
         }
     }
 }
