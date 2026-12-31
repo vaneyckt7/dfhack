@@ -2,6 +2,7 @@ config.mode = 'fortress'
 config.target = 'prospector'
 
 local prospector = require('plugins.prospector')
+local tile_material = require('tile-material')
 
 local function parse(args)
     local opts = {}
@@ -63,4 +64,30 @@ function test.trees_are_counted_without_shrubs()
     local total = tree_total('shrubs,trees')
     expect.lt(0, total) -- the test fort has trees, and this fails if the output stops parsing
     expect.eq(total, tree_total('trees'))
+end
+
+local function find_layer_stone_wall()
+    for _,block in ipairs(df.global.world.map.map_blocks) do
+        for x,column in ipairs(block.tiletype) do
+            for y,tiletype in ipairs(column) do
+                if tiletype == df.tiletype.StoneWall and not tile_material.GetVeinMat(xyz2pos(
+                        block.map_pos.x + x, block.map_pos.y + y, block.map_pos.z)) then
+                    return column, y
+                end
+            end
+        end
+    end
+end
+
+function test.mineral_wall_without_vein_is_layer_stone()
+    local column, y = find_layer_stone_wall()
+    local before = dfhack.run_command_silent('prospect', 'all', '-s', 'layers,veins')
+    local after = dfhack.with_finalize(
+        function() column[y] = df.tiletype.StoneWall end,
+        function()
+            column[y] = df.tiletype.MineralWall
+            return dfhack.run_command_silent('prospect', 'all', '-s', 'layers,veins')
+        end)
+    expect.str_find('Layer materials:.->>> TOTAL = [1-9]', before)
+    expect.eq(before, after)
 end

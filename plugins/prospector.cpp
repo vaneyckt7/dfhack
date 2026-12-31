@@ -742,8 +742,15 @@ static command_result map_prospector(color_ostream &con,
                             layerMats[b->layerMaterialAt(coord)].add(global_z);
                             break;
                         case tiletype_material::MINERAL:
-                            veinMats[b->veinMaterialAt(coord)].add(global_z);
+                        {
+                            // tiletypes can paint mineral tiles that have no vein: DF gives layer stone when they are mined
+                            int16_t vein_mat = b->veinMaterialAt(coord);
+                            if (vein_mat >= 0)
+                                veinMats[vein_mat].add(global_z);
+                            else
+                                layerMats[b->layerMaterialAt(coord)].add(global_z);
                             break;
+                        }
                         case tiletype_material::FEATURE:
                             if (blockFeatureLocal.type != -1 && des.bits.feature_local)
                             {
