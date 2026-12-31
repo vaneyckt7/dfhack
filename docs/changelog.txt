@@ -86,6 +86,7 @@ Template for new versions:
 
 ## Misc Improvements
 - `buildingplan`: the burrow to ignore items in can now be chosen on the "Global settings" tab of the filter dialog, including burrows without a name
+- `fastdwarf`: new optional ``<speed>`` parameter that sets how much to take off action timers each tick, for citizens that are faster than normal but not at maximum speed
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
