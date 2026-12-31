@@ -79,6 +79,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``plugins.spectate``: new ``spectate_enqueueUnit`` function for scripts to choose which unit `spectate` follows next
 
 ## Removed
 

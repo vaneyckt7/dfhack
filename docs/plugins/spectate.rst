@@ -241,3 +241,8 @@ you can use the keyboard cursor left/right keys to switch which unit you are
 following. There is also an indicator for whether spectate mode is enabled
 (that is, whether the `spectate` plugin is enabled), and there is a button for
 launching the `gui/spectate` configuration UI.
+
+Lua API
+-------
+
+Scripts can choose which units are followed next. See the `Lua API <spectate-api>` for details.

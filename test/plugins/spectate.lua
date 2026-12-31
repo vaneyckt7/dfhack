@@ -49,3 +49,41 @@ function test.unknown_command_shows_usage()
                  or output:find('Usage', 1, true) ~= nil
                  or output:find('usage', 1, true) ~= nil)
 end
+
+function test.follow_enqueued_units_in_order()
+    local spectate = require('plugins.spectate')
+    local plotinfo = df.global.plotinfo
+    local units = dfhack.units.getCitizens(true)
+    local first, second = units[1].id, units[2].id
+    dfhack.run_command_silent('disable', 'spectate') -- clears any units still waiting
+    plotinfo.follow_unit = -1 -- enabling then picks a unit, which ends any step back in the history
+    dfhack.run_command_silent('spectate', 'set', 'auto-unpause', 'false')
+    dfhack.run_command_silent('enable', 'spectate')
+    dfhack.with_finalize(
+        function() dfhack.run_command_silent('disable', 'spectate') end,
+        function()
+            mock.patch(units[2].flags1, 'chained', true, function()
+                spectate.spectate_enqueueUnit(second) -- skipped at its turn
+                spectate.spectate_enqueueUnit(first)
+                spectate.spectate_followNext()
+                expect.eq(first, plotinfo.follow_unit)
+            end)
+
+            spectate.spectate_enqueueUnit(second)
+            spectate.spectate_enqueueUnit(second) -- already waiting
+            spectate.spectate_enqueueUnit(first)
+            spectate.spectate_followNext()
+            expect.eq(second, plotinfo.follow_unit)
+            spectate.spectate_followNext()
+            expect.eq(first, plotinfo.follow_unit)
+
+            spectate.spectate_enqueueUnit(first) -- cleared by the disable
+            dfhack.run_command_silent('disable', 'spectate')
+            spectate.spectate_enqueueUnit(first) -- ignored while disabled
+            plotinfo.follow_unit = first
+            dfhack.run_command_silent('enable', 'spectate')
+            spectate.spectate_enqueueUnit(second)
+            spectate.spectate_followNext()
+            expect.eq(second, plotinfo.follow_unit)
+        end)
+end
