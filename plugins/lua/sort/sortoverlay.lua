@@ -155,7 +155,7 @@ end
 
 local function filter_vec(fns, flags_vec, vec, text, erase_fn)
     if fns.matches_filters_fn or text ~= '' then
-        local search_tokens = text:split()
+        local search_tokens = utils.split_search_text(text)
         for idx = #vec-1,0,-1 do
             local flag = flags_vec and flags_vec[idx] or nil
             local search_key = fns.get_search_key_fn and fns.get_search_key_fn(vec[idx], flag) or nil

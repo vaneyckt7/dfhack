@@ -37,3 +37,12 @@ function test.togglehotkeylabel_click()
             expect.false_(l:getOptionValue())
         end)
 end
+
+function test.filteredlist_quoted_phrase()
+    local list = widgets.FilteredList{choices={'Urist Urirur', 'Urist McMiner'}}
+    list:setFilter('urist ur')
+    expect.eq(2, #list:getVisibleChoices())
+    list:setFilter('"urist ur"')
+    expect.eq(1, #list:getVisibleChoices())
+    expect.eq('Urist Urirur', list:getVisibleChoices()[1].text)
+end

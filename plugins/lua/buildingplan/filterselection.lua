@@ -101,7 +101,7 @@ function QualityAndMaterialsPage:init()
                     view_id='search',
                     frame={l=26, t=3},
                     label_text='Search: ',
-                    on_char=function(ch) return ch:match('[%l -]') end,
+                    on_char=function(ch) return ch:match('[%l "-]') end,
                 },
                 widgets.Label{
                     frame={l=1, b=0},

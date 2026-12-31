@@ -182,7 +182,7 @@ function FilteredList:setFilter(filter, pos)
     end
 
     if filter ~= '' then
-        local tokens = filter:split()
+        local tokens = utils.split_search_text(filter)
         local ipos = pos
 
         choices = {}

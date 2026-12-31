@@ -58,7 +58,7 @@ function MaterialDialog:init(info)
             frame = { l = 0, r = 0, t = 4, b = 2 },
             icon_width = 2,
             on_submit = self:callback('onSubmitItem'),
-            edit_on_char=function(c) return c:match('%l') end,
+            edit_on_char=function(c) return c:match('[%l "-]') end,
         },
         widgets.Label{
             text = { {
@@ -199,15 +199,12 @@ function MaterialDialog:addMaterial(choices, mat, typ, idx, pfix, parent)
     name = string.gsub(name, '^condensed ','')
 
     -- Add prefix if requested
-    local key
     if pfix and mat.prefix ~= '' then
         name = mat.prefix .. ' ' .. name
-        key = mat.prefix
     end
 
     table.insert(choices, {
         text = name,
-        search_key = key,
         material = mat,
         mat_type = typ, mat_index = idx
     })
