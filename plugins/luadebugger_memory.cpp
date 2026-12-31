@@ -71,8 +71,9 @@ static size_t readable_bytes(uintptr_t address) {
         uintptr_t end = std::prev(after)->second;
         return end > address ? end - address : 0;
     };
-    if (!known_bytes())
-        look_up_memory(address);
+    if (size_t bytes = known_bytes())
+        return bytes;
+    look_up_memory(address);
     return known_bytes();
 }
 
