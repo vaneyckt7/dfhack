@@ -104,6 +104,10 @@ remember to provide enough details for others to identify the issue. For
 instance, specific error messages (copied text or screenshots) are helpful, as
 well as any steps you can follow to reproduce the problem. Log output from
 ``stderr.log`` in the DF folder can often help point to the cause of issues.
+If the game crashed, also include the newest ``.txt`` file from the ``crashlogs`` folder
+(``crashlog`` on Linux) in the DF folder. On Windows, there is also a minidump
+(``crash_<date>.dmp``), which developers can open in a debugger. It can contain things like
+folder names, so mention that you have it and only send it to a developer who asks for it.
 
 Some common questions may also be answered in documentation, including:
 

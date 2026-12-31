@@ -12,6 +12,7 @@
  * involved - lua53.dll on the native stack, or a DFHack Lua call active
  * on the faulting thread - we write a Lua stack traceback to stderr.log
  * before chaining to DF's filter so that its crashlog is still produced.
+ * Last, we write a minidump that a debugger can open next to DF's crashlog.
  *
  * Everything in the crash path runs in the context of a crashed process,
  * so it uses bare Win32 IO only and is wrapped in SEH so that a secondary
@@ -20,12 +21,22 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+// Suppress warning which occurs in header on some WinSDK versions
+// See dfhack/dfhack#5147 for more information
+#pragma warning(push)
+#pragma warning(disable:4091)
+#include <DbgHelp.h>
+#pragma warning(pop)
+#include <intrin.h>
 
 #include <atomic>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
 
 #include "Core.h"
 #include "Crashlog.h"
@@ -40,6 +51,7 @@ namespace {
 std::atomic<bool> handler_active{false};
 LPTOP_LEVEL_EXCEPTION_FILTER previous_filter = nullptr;
 PVOID continue_handler = nullptr;
+void (*previous_abort_handler)(int) = nullptr;
 
 // image bounds of interest, resolved once at init (before anyone could crash)
 struct ImageRange { const char *name; uintptr_t base, end; };
@@ -256,28 +268,141 @@ void report_crash(EXCEPTION_POINTERS *ep)
     CloseHandle(log);
 }
 
+DWORD limit_thread_id = 0;
+
+// MiniDumpWriteDump pauses every thread that it includes in the dump. A paused thread can hold the heap lock,
+// which the dump may need, so leave out the thread that ends a stuck game: it must keep running.
+BOOL CALLBACK skip_limit_thread(void *, PMINIDUMP_CALLBACK_INPUT input, PMINIDUMP_CALLBACK_OUTPUT)
+{
+    switch (input->CallbackType)
+    {
+    case IncludeThreadCallback:
+        return input->IncludeThread.ThreadId != limit_thread_id;
+    case IncludeModuleCallback:
+    case ModuleCallback:
+    case ThreadCallback:
+    case ThreadExCallback:
+        return TRUE;
+    default:
+        return FALSE; // not handled here
+    }
+}
+
+void write_minidump(EXCEPTION_POINTERS *ep)
+{
+    // same folder and name pattern as DF's own crashlogs
+    CreateDirectoryA("crashlogs", nullptr);
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    char path[64];
+    snprintf(path, sizeof(path), "crashlogs/crash_%04d-%02d-%02d-%02d-%02d-%02d.dmp",
+             now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+
+    MINIDUMP_EXCEPTION_INFORMATION exception_info = {GetCurrentThreadId(), ep, FALSE};
+    MINIDUMP_CALLBACK_INFORMATION callback = {skip_limit_thread, nullptr};
+    BOOL written = FALSE;
+    __try
+    {
+        // otherwise Wine first loads the symbols of every module, which takes 20 seconds or more
+        SymInitialize(GetCurrentProcess(), nullptr, FALSE);
+        written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file,
+                                    MiniDumpNormal, &exception_info, nullptr, &callback);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+    CloseHandle(file);
+    if (!written)
+        DeleteFileA(path);
+}
+
+// Reporting a crash needs the heap. If a thread is stuck while it holds the heap lock (possible after
+// memory damage), the report never finishes and the player would have to close a frozen game.
+// This thread runs from startup, because starting one during a crash needs the heap too.
+HANDLE crash_started = nullptr;
+std::atomic<bool> report_done{false};
+
+DWORD WINAPI end_game_if_report_hangs(void *)
+{
+    if (WaitForSingleObject(crash_started, INFINITE) != WAIT_OBJECT_0)
+        return 0;
+    Sleep(30000);
+    if (report_done)
+        Sleep(600000); // Windows may be offering to open a debugger: leave time to attach it
+    if (!IsDebuggerPresent())
+        TerminateProcess(GetCurrentProcess(), 1);
+    return 0;
+}
+
 LONG WINAPI dfhack_unhandled_exception(EXCEPTION_POINTERS *ep)
 {
-    if (!handler_active.exchange(true))
+    bool must_report = !handler_active.exchange(true);
+    if (must_report)
     {
+        SetEvent(crash_started);
         __try
         {
             report_crash(ep);
         }
         __except (EXCEPTION_EXECUTE_HANDLER) {}
     }
+    else
+    {
+        // Another thread is reporting its crash. DF's filter can crash if two threads run it at once, and
+        // returning would end the process before the minidump is written.
+        Sleep(30000);
+    }
 
-    if (previous_filter)
-        return previous_filter(ep);
-    return EXCEPTION_CONTINUE_SEARCH;
+    LONG result = EXCEPTION_CONTINUE_SEARCH;
+    __try
+    {
+        if (previous_filter)
+            result = previous_filter(ep);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {}
+
+    // After DF's filter, so that DF's crashlog is safe if writing the dump hangs or
+    // kills the process (e.g. too little stack left after a stack overflow).
+    if (must_report)
+    {
+        __try
+        {
+            write_minidump(ep);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {}
+        report_done = true;
+    }
+    return result;
 }
 
-// Runs only if the exception was never handled and DF's own filter (or
-// whoever replaced us) declined to handle it either. Produces the same
-// report; the handler_active flag prevents double-reporting.
+// abort() ends the game without an exception, for example when a plugin throws an error that nobody catches
+void report_abort(int)
+{
+    signal(SIGABRT, report_abort); // the runtime resets it: a second abort() would end the game during the report
+    CONTEXT context = {};
+    RtlCaptureContext(&context);
+    EXCEPTION_RECORD record = {};
+    record.ExceptionCode = 0x40000015; // STATUS_FATAL_APP_EXIT, Windows' own code for abort()
+    record.ExceptionAddress = _ReturnAddress(); // not our own address: the report would blame dfhack.dll
+    EXCEPTION_POINTERS ep = {&record, &context};
+    dfhack_unhandled_exception(&ep);
+    TerminateProcess(GetCurrentProcess(), 1);
+}
+
+// Runs if DF's own filter (or whoever replaced us) declined to handle the
+// exception, but also if a handler resumed the program after a harmless one,
+// such as naming a thread (0x406D1388). So only error codes count as a crash.
+// Produces the same report, but only once and without a minidump: if a handler
+// repaired the error, the game goes on, and pausing its threads for a dump
+// could freeze it.
 LONG WINAPI dfhack_vectored_continue(EXCEPTION_POINTERS *ep)
 {
-    if (!handler_active.exchange(true))
+    // separate from handler_active, so that a repaired error does not hide a later crash
+    static std::atomic<bool> reported{false};
+    if (ep->ExceptionRecord->ExceptionCode >= 0xC0000000 && !handler_active && !reported.exchange(true))
     {
         __try
         {
@@ -315,7 +440,19 @@ void dfhack_crashlog_init()
     // Fallback path: runs after the top-level filter if the exception was
     // never handled, catching the case where our filter was overwritten.
     if (!continue_handler)
+    {
+        crash_started = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+        CreateThread(nullptr, 0, end_game_if_report_hangs, nullptr, 0, &limit_thread_id);
         continue_handler = AddVectoredContinueHandler(0, dfhack_vectored_continue);
+
+        // DF's own handlers for these end the game before our filter runs. Its filter, which ours calls,
+        // still writes its crashlog.
+        signal(SIGSEGV, SIG_DFL);
+        signal(SIGILL, SIG_DFL);
+        std::set_terminate(abort);
+        _set_purecall_handler(abort);
+        previous_abort_handler = signal(SIGABRT, report_abort);
+    }
 }
 
 void dfhack_crashlog_shutdown()
@@ -331,6 +468,7 @@ void dfhack_crashlog_shutdown()
     {
         RemoveVectoredContinueHandler(continue_handler);
         continue_handler = nullptr;
+        signal(SIGABRT, previous_abort_handler);
     }
 }
 

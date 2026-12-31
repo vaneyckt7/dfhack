@@ -80,6 +80,7 @@ Template for new versions:
 ## Misc Improvements
 - Most DFHack search boxes and the `sort` search overlays: put double quotes around words to match them as one phrase, e.g. ``"urist ur"`` finds Urist Urirur but not every Urist (issue #5336)
 - confirmation dialogs: added a visible ``No, go back`` button, and the pause option now says that it also goes ahead with the action (issue #5343)
+- Core: on Windows, a crash now also writes a minidump to the ``crashlogs`` folder, which developers can open in a debugger (issue #895)
 
 ## Documentation
 - `modding-guide`: explain when DFHack loads the scripts of a mod and how a mod starts and stops by itself; fix the example mod so it also works after the first world (issue #5469)
