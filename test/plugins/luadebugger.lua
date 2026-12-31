@@ -1,6 +1,7 @@
 config.target = {'luadebugger', 'luasocket'}
 
 local debugger = require('plugins.luadebugger')
+local json = require('json')
 local luasocket = require('plugins.luasocket')
 
 local port = 43030 -- each test uses the next one: a closed port can stay in use
@@ -71,4 +72,47 @@ function test.field_names()
     -- the names must come without reading the object
     local nowhere = df.reinterpret_cast(df.coord, 8)
     expect.table_eq({'x', 'y', 'z'}, debugger.debugger_field_names(nowhere))
+end
+
+local function send(client, command, arguments)
+    local body = json.encode({seq = 1, type = 'request', command = command,
+                              arguments = arguments})
+    client:send(('Content-Length: %d\r\n\r\n%s'):format(#body, body))
+end
+
+function test.pause_and_evaluate()
+    local client = connect()
+    send(client, 'initialize', {adapterID = 'test'})
+    send(client, 'attach', {})
+    send(client, 'setBreakpoints', {source = {path = 'luadebugger_pause.lua'},
+                                    breakpoints = {{line = 2}}})
+    send(client, 'configurationDone', {})
+    send(client, 'evaluate',
+         {expression = 'rawset(dfhack, "luadebugger_test", {})'})
+    wait_until(function() return rawget(dfhack, 'luadebugger_test') end)
+
+    local values = rawget(dfhack, 'luadebugger_test')
+    values.nowhere = df.reinterpret_cast(df.language_name, 8)
+    values.unit = df.unit:new()
+    for name, expression in pairs{
+            count = '#df.global.world.units.all',
+            unreadable = '#dfhack.luadebugger_test.nowhere.words',
+            refused = 'dfhack.units.getReadableName(dfhack.luadebugger_test.unit)'} do
+        send(client, 'evaluate', {expression = ('rawset(dfhack.luadebugger_test, ' ..
+            '"%s", select(2, pcall(function() return %s end)))'):format(name, expression)})
+    end
+    -- sent before the pause, which would otherwise never end
+    send(client, 'continue', {threadId = 1})
+
+    local script = load('local paused = true\nreturn paused\n', '@luadebugger_pause.lua')
+    local finished = coroutine.wrap(script)()
+    rawset(dfhack, 'luadebugger_test', nil)
+    values.unit:delete()
+    client:close()
+
+    expect.true_(finished)
+    -- there is no frame between the script and these lines, so it did pause
+    expect.eq(#df.global.world.units.all, values.count)
+    expect.str_find('cannot be read', values.unreadable or '')
+    expect.str_find('may be deleted', values.refused or '')
 end

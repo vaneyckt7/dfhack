@@ -23,6 +23,7 @@ local json = dofile(DIR .. '/json_stub.lua')
 ------------------------------------------------------------------------
 -- dfhack environment stubs
 ------------------------------------------------------------------------
+local remove = table.remove
 local inbound = {}      -- {msg=string, when='any'|'stopped'}
 local outbound = {}     -- raw JSON strings sent by the debuggee
 local conn = {connected = true}
@@ -56,7 +57,7 @@ local function dequeue_cmd(m)
 end
 function debugger_recv(timeout_ms)
     if timeout_ms and timeout_ms < 0 then
-        local m = table.remove(inbound, 1)
+        local m = remove(inbound, 1)
         if VERBOSE and m then
             io.write('  >> recv(-1): ', tostring(dequeue_cmd(m)), '\n')
         end
@@ -64,7 +65,7 @@ function debugger_recv(timeout_ms)
     end
     local m = inbound[1]
     if m and m.when ~= 'stopped' then
-        table.remove(inbound, 1)
+        remove(inbound, 1)
         if VERBOSE then
             io.write('  >> recv(0): ', tostring(dequeue_cmd(m)), '\n')
         end
@@ -79,6 +80,8 @@ function debugger_send(msg)
 end
 function debugger_connected() return conn.connected end
 function debugger_port() return 43030 end
+local on_forget = function() end
+function forget_readable_memory() on_forget() end
 
 local dfhack = {
     BASE_G = _G,
@@ -92,17 +95,31 @@ local dfhack = {
 }
 _G.dfhack = dfhack
 
--- objects are told apart by address; a table is its own address here
+-- each game object gets its own address, with room for the values inside it
+local addresses = {}        -- object -> address
+local next_address = 1000
+local function address_of(object)
+    if not addresses[object] then
+        addresses[object] = next_address
+        next_address = next_address + 1000
+    end
+    return addresses[object]
+end
+local globals = {world = {jobs = {list = {}}}}
 _G.df = {
     job = {},
-    global = {world = {jobs = {list = {}}}},
+    global = setmetatable({}, {
+        __index = function(_, k) return globals[k] end,
+        __newindex = function(_, k, v) globals[k] = v end,
+        __pairs = function() return next, globals end,
+    }),
     new = function() return {} end,
-    sizeof = function(v) return 8, v end,
+    sizeof = function(v) return 100, address_of(v) end,
 }
 dfhack.with_temp_object = function(object, fn) return fn(object) end
 dfhack.internal = {memscan = function(list, count, _, address)
     for i = 1, count do
-        if list[i] == address.value then return i end
+        if list[i] and address_of(list[i]) == address.value then return i end
     end
 end}
 
@@ -119,12 +136,26 @@ local function require_stub(name)
 end
 _G.require = require_stub
 
+-- stands for a function of DFHack that is written in C++: the debugger does not find
+-- it in Lua's libraries. Given a game object, it fails with "number expected".
+local api_function = os.difftime
+os.difftime = nil
+local api_get = table.remove    -- returns the last item of a table
+table.remove = nil
+local make_object = rawget      -- returns an object that it was not given itself
+_G.rawget = nil
+local safecall = xpcall         -- calls a Lua function, like dfhack.safecall
+_G.xpcall = nil
+df.delete = os.clock
+os.clock = nil
+
 ------------------------------------------------------------------------
 -- load the debuggee
 ------------------------------------------------------------------------
 mod = assert(loadfile(DIR .. '/../../plugins/lua/luadebugger.lua'))()
 assert(type(mod) == 'table' and type(mod.poll) == 'function',
        'debuggee module did not load')
+_G.rawget = make_object     -- the debugger needs it too
 
 ------------------------------------------------------------------------
 -- assertions
@@ -505,13 +536,39 @@ local function new_object(values, meta, set_value)
     for k in pairs(values) do names[#names + 1] = k end
     table.sort(names, function(a, b) return tostring(a) < tostring(b) end)
     if meta._kind ~= 'container' then field_names[o] = names end
+    local function read_self()
+        if problem_of(o, nil, true) then error('CRASH: read the object') end
+    end
+    -- like DFHack: reads the items of a list itself, but fields with __index
+    local function next_item(_, k)
+        read_self()
+        if meta._kind ~= 'container' then
+            local position = 0
+            for i, name in ipairs(names) do if name == k then position = i end end
+            local name = names[position + 1]
+            if name then return name, o[name] end
+            return
+        end
+        k = k and k + 1 or 0
+        if problem_of(o, k, true) then error('CRASH: read ' .. k) end
+        if values[k] ~= nil then return k, values[k] end
+    end
     debug.setmetatable(o, {
-        __metatable = 'some_type',
-        __pairs = function() error('pairs() reads the object') end,
-        __len = function() return meta.length or #names end,
+        __metatable = meta.name or 'some_type',
+        __pairs = function(object) return next_item, object, nil end,
+        __ipairs = function(object) return next_item, object, nil end,
+        __len = function()
+            read_self()
+            return meta.length or #names
+        end,
+        __tostring = function()
+            read_self()
+            return '<some_type>'
+        end,
         __index = function(_, k)
             if meta[k] ~= nil then return meta[k] end
             if k == '_enum' or k == '_kind' then return nil end
+            if meta._enum and type(k) == 'string' then k = meta._enum[k] end
             local problem = problem_of(o, k, true)
             if problem then error('CRASH: read ' .. tostring(k)) end
             if values[k] == nil then error('no field ' .. tostring(k)) end
@@ -863,6 +920,108 @@ return done
     _, fine = run_names(12, {evaluate('half.age + 1')})
     check(fine.body and fine.body.result == '2', 'other expressions still run')
 
+    -- any other expression is checked while it runs
+    local many_items = {}
+    for i = 0, 9 do many_items[i] = names_env.alive end
+    df.global.units = new_object(many_items, {_kind = 'container'})
+    names_env.api, names_env.api_get = api_function, api_get
+    names_env.safecall = safecall
+    names_env.words = new_object({[0] = 1, 2}, {_kind = 'container'})
+    -- its metatable keeps the debugger from looking inside for arguments
+    names_env.blocks = setmetatable({}, {__index = function() return names_env.words end,
+                                         __len = function() return 1 end})
+    names_env.position = new_object({x = 1, y = 2})
+    names_env.with_pointer = new_object({x = 1, target = names_env.position})
+    names_env.with_method = new_object({run = function() return 'ran' end}, {_type = kept_type})
+    names_env.gone_field = function() return names_env.gone.age end
+    names_env.paused_reader = coroutine.create(function()
+        coroutine.yield()
+        return names_env.gone.age
+    end)
+    coroutine.resume(names_env.paused_reader)
+    names_env.wrapped_reader = coroutine.wrap(names_env.gone_field)
+    for _, case in ipairs{
+            {'#gone', 'gone'}, {'tostring(gone)', 'gone'}, {'pairs(gone)(gone)', 'gone'},
+            {'-(half.name)', 'bad name'}, {'half["na" .. "me"]', 'bad name'},
+            {'({half})[1].name', 'bad name'}, {'gone_field()', 'gone'},
+            {'(function() for _ in pairs(half) do end end)()', 'bad name'},
+            {'(function() for _ in pairs(holder.items) do end end)()', 'bad item'},
+            {'(function() for _ in ipairs(holder.items) do end end)()', 'bad item'},
+            {'table.concat({}, half.name)', 'bad name'},
+            {'coroutine.wrap(gone_field)()', 'gone'}, {'wrapped_reader()', 'gone'},
+            {'select(2, coroutine.resume(paused_reader))', 'gone', true},
+            {'select(2, coroutine.resume(coroutine.create(gone_field)))', 'gone', true},
+            {'select(2, pcall(gone_field))', 'gone', true},
+            {'half.age, coroutine.yield()', 'cannot yield here'},
+            {'api(gone)', 'gone'}, {'api({gone})', 'gone'},
+            {'api(dead)', 'deleted'}, {'api(dead.name)', 'deleted'},
+            {'api(with_pointer)', 'deleted'}, {'api(1, dead)', 'deleted'},
+            {'api(alive)', 'number expected'}, {'api(alive.friend)', 'number expected'},
+            {'api(position)', 'number expected'}, {'api(words)', 'deleted'},
+            {'api(api_get(blocks))', 'number expected'},
+            {'api(safecall(function() return words end, print))', 'deleted'},
+            {'api(({pcall(api_get, blocks)})[2])', 'number expected'},
+            {'(function() df.delete(alive) end)()', 'nil', true},
+            {'(function() df.delete(alive) api(alive) end)()', 'deleted'},
+            {'api(game.units[3])', 'number expected'},
+            {'df.delete(position)', 'deleted'},
+            {'dead.age', '40', true}, {'#game.units', '10', true},
+            {'with_method.run', 'deleted'},
+            {'(function() part.nickname = "x" end)()', 'deleted'},
+            {'(function() alive.name.nickname = "x" end)()', 'nil', true},
+            {'(function() for _, o in ipairs{gone} do return 1 end end)()', '1', true},
+            {'type(gone)', '"userdata"', true}, {'rawequal(gone, gone)', 'true', true}} do
+        local expression, wanted, works = table.unpack(case)
+        local _, answer = run_names(12, {evaluate(expression)})
+        local text = answer.message or answer.body.result
+        check(answer.success == (works or false) and text:find(wanted, 1, true) and
+              not text:find('CRASH'), expression .. ' gives ' .. wanted ..
+              ' (got ' .. text .. ')')
+    end
+    local evaluated_in, line_hook
+    names_env.new_coroutine = function()
+        evaluated_in = coroutine.create(function() coroutine.yield() end)
+        coroutine.resume(evaluated_in)
+        names_env.checking = debug.gethook(evaluated_in)
+    end
+    on_forget = function() line_hook = debug.gethook(evaluated_in) end
+    run_names(12, {evaluate('new_coroutine()')})
+    on_forget = function() end
+    check(names_env.checking and line_hook and line_hook ~= names_env.checking,
+          'a coroutine that outlives the expression gets its line hook back')
+
+    -- an expression can make an object after the readable memory was listed
+    names_env.late = new_object({age = 3})
+    problems[names_env.late] = {[SELF] = 'not listed yet'}
+    on_forget = function() problems[names_env.late] = nil end
+    local _, late = run_names(12, {evaluate('late.age + 0')})
+    on_forget = function() end
+    check(late.body and late.body.result == '3', 'the readable memory is listed again')
+    local forgets = 0
+    on_forget = function() forgets = forgets + 1 end
+    run_names(12, {evaluate('1 + 1')})
+    on_forget = function() end
+    check(forgets == 1, 'and also after each expression')
+
+    -- another object at the same address: the first field of a structure
+    names_env.first = new_object({items = names_env.words}, {name = 'other_type'})
+    addresses[names_env.first] = address_of(names_env.alive)
+    local _, first = run_names(12, {evaluate('pcall(api, alive) and 1 or api(first)')})
+    check(first.message and first.message:find('deleted') ~= nil,
+          'marks belong to one type of object')
+
+    -- these make an object from any address, so it may not be in the game
+    names_env.made = {object = names_env.words}
+    setmetatable(names_env.made, {})
+    names_env.make_object = make_object
+    for _, name in ipairs{'none', '_displace', 'reinterpret_cast'} do
+        df[name] = make_object
+        local _, answer = run_names(12, {evaluate('api(make_object(made, "object"))')})
+        df[name] = nil
+        local wanted = name == 'none' and 'number expected' or 'deleted'
+        check(answer.message:find(wanted) ~= nil, 'df.' .. name .. ' gives ' .. wanted)
+    end
+
     -- the names of an index enum, and the page of a list
     local in_items = inside(evaluate('holder.items'),
                             {'variables', {variablesReference = 4}})
@@ -876,9 +1035,21 @@ return done
     unsure[union] = true
     names_env.owner = new_object({list = scattered})
     df.global.owner, df.global.union = names_env.owner, union
-    setmetatable(df.global, {__pairs = function(t) return next, t end})
     check(inside(evaluate('owner'), {'variables', {variablesReference = 4}})
           .list.variablesReference == 0, 'a scattered list is not read')
+    local bad_part = new_object({x = 1})
+    problems[bad_part] = {[SELF] = 'bad part'}
+    df.global.bad_part = bad_part
+    for expression, wanted in pairs{
+            ['#game.owner.list'] = '1', ['#owner.list'] = 'scattered',
+            ['#game.union.list'] = 'scattered', ['api(game.bad_part)'] = 'bad part',
+            ['#holder.items.FIRST'] = 'bad first'} do
+        problems[names_env.holder.items][0] = 'bad first'
+        local _, answer = run_names(12, {evaluate(expression)})
+        local text = answer.message or answer.body.result
+        check(text == wanted, expression .. ' gives ' .. wanted .. ' (got ' .. text .. ')')
+    end
+    df.global.bad_part, problems[names_env.holder.items][0] = nil, nil
     local in_game = inside(evaluate('game'), {'variables', {variablesReference = 4}})
     local function in_global(name)
         return inside(evaluate('game'), {'variables', {variablesReference = 4}},

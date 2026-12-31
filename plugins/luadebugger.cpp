@@ -396,6 +396,7 @@ DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(debugger_send),
     DFHACK_LUA_FUNCTION(debugger_connected),
     DFHACK_LUA_FUNCTION(debugger_port),
+    DFHACK_LUA_FUNCTION(forget_readable_memory),
     DFHACK_LUA_END
 };
 

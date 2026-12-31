@@ -60,6 +60,7 @@ local frame_refs = {}           -- stackFrame id -> {co, rel}
 local next_frame_id = 1
 
 local saved = {}                -- original functions, for unpatch
+local check_thread = nil        -- set while a typed expression runs, see run_checked
 
 ------------------------------------------------------------------------
 -- small utilities
@@ -632,43 +633,214 @@ local function eval_env(co, rel)
     end})
 end
 
--- An editor evaluates the name under the mouse, such as unit.name.nickname, without
--- being asked. Raises an error if reading it could crash the game. Otherwise returns
--- the marks for the value, see var_entry.
-local function check_name(expression, env)
-    local first, rest = expression:match('^%s*([%a_][%w_]*)([%w_%.%[%]]*)%s*$')
-    if not first then return end
-    local value = env[first]
-    local is_live, in_game
-    local position = 1
-    while position <= #rest do
-        local key, next_position = rest:match('^%.([%a_][%w_]*)()', position)
-        if not key then
-            local index
-            index, next_position = rest:match('^%[([%w_%.]+)%]()', position)    -- also [1.0]
-            key = tonumber(index)
-            if not key then
-                if not index or index:find('%.') then return end
-                key = env[index]
-            end
+-- The functions of Lua itself. They only read a game object through its metatable.
+local lua_functions = {}
+for _, library in ipairs{dfhack.BASE_G, string, table, math, utf8, coroutine, debug,
+                         os, io} do
+    for _, f in pairs(library) do
+        if type(f) == 'function' then lua_functions[f] = true end
+    end
+end
+lua_functions[ipairs{}] = true      -- the function that gets the next item
+
+local function is_game_object(v)
+    return type(v) == 'userdata' and has_pairs(v)
+end
+
+-- True for an object with only numbers, text and so on, such as a position. It has no
+-- pointers or lists, which a function would follow without checking them.
+local function has_only_plain_values(object)
+    if object._kind == 'container' then return false end
+    for _, v, problem in safe_pairs{t = object} do
+        if problem or type(v) == 'userdata' then return false end
+    end
+    return true
+end
+
+-- Runs a typed expression. An editor also does this for the name under the mouse,
+-- such as unit.name.nickname, without being asked.
+--
+-- Reading a deleted game object can crash the game. Each read is a call to a function
+-- in the metatable of the object: #list calls __len. So Lua's call hook checks the
+-- objects in each call before it runs, and raises an error instead of a crash.
+--
+-- Returns like pcall(), followed by the marks of the result, see var_entry.
+local function run_checked(chunk)
+    local all_marks = {}    -- type and address of an object -> its marks
+    local gives_objects = {}    -- function outside Lua -> its results are in the game
+    local old_hooks = {}    -- coroutine -> the hook that it had
+
+    local function object_id(object)
+        local _, address = df.sizeof(object)
+        return ('%s %s'):format(debug.getmetatable(object).__metatable, address)
+    end
+
+    local function get_marks(object)
+        if object == df.global then return {is_live = true, in_game = true} end
+        local id = object_id(object)
+        local marks = all_marks[id] or {}
+        all_marks[id] = marks
+        if not marks.in_game and not marks.is_looked_up then
+            marks.is_looked_up = true
+            local listed = is_listed(object)
+            if listed ~= nil then marks.in_game = listed end
         end
-        if value == df.global then
-            is_live, in_game = true, true
-        elseif type(value) == 'userdata' and has_pairs(value) then
-            in_game = in_game or is_listed(value)
-            -- a list can have names for its indexes
-            local enum = value._kind == 'container' and value._enum
-            if enum and type(key) == 'string' then key = enum[key] end
-            local problem
-            problem, is_live = debugger_read_problem(value, key, is_live)
-            if problem then error(problem, 0) end
-        elseif type(value) ~= 'table' then
+        return marks
+    end
+
+    -- Returns the marks for the values inside the object.
+    local function check_read(object, key)
+        local marks = get_marks(object)
+        if object == df.global then return marks end
+        local problem, is_live = debugger_read_problem(object, key, marks.is_live)
+        if problem then
+            -- the expression may have made the object after the memory was listed
+            forget_readable_memory()
+            problem, is_live = debugger_read_problem(object, key, marks.is_live)
+        end
+        if problem then error(problem, 0) end
+        return {is_live = is_live, in_game = marks.in_game}
+    end
+
+    local function check_in_game(marks, action)
+        if marks.in_game then return end
+        error(('it may be deleted, so %s can crash the game. If the game still has ' ..
+               'it, open it from df.global'):format(action), 0)
+    end
+
+    -- object[key] is about to be read.
+    local function check_index(object, key)
+        -- a list can have names for its indexes
+        local enum = object ~= df.global and type(key) == 'string' and
+            object._kind == 'container' and object._enum
+        local marks = check_read(object, enum and enum[key] or key)
+        local value = object[key]
+        if is_game_object(value) then
+            local id = object_id(value)
+            local known = all_marks[id] or {}
+            all_marks[id] = {is_live = known.is_live or marks.is_live,
+                             in_game = known.in_game or marks.in_game}
+        elseif type(value) == 'function' then
+            check_in_game(marks, 'calling its functions')
+        end
+    end
+
+    -- pairs() or ipairs() is about to read the item after this key. For an object that
+    -- is not a list, they read each field with __index.
+    local function check_next(object, key)
+        check_read(object)
+        if object._kind ~= 'container' then return end
+        if type(key) == 'string' then key = object._enum[key] end
+        local index = key and key + 1 or 0
+        if index < #object then check_index(object, index) end
+    end
+
+    -- A function outside Lua is about to get this object, and can read all of it.
+    local function check_argument(object, f)
+        local marks = get_marks(object)
+        check_read(object)
+        if marks.in_game then return end
+        if f == df.delete or f == df.assign or marks.in_game == false or
+           not has_only_plain_values(object) then
+            check_in_game(marks, 'passing it to this function')
+        end
+    end
+
+    -- A function outside Lua returned: the game has the objects that it gives.
+    local function add_results(f)
+        if not gives_objects[f] then return end
+        local i = 1
+        while true do
+            -- the arguments and the results
+            local name, v = debug.getlocal(3, i)
+            if not name then break end
+            -- an argument already has marks, and may be deleted now
+            if is_game_object(v) and (f == df.new or not all_marks[object_id(v)]) then
+                all_marks[object_id(v)] = {is_live = true, in_game = true}
+            end
+            i = i + 1
+        end
+    end
+
+    local function check_call(event)
+        local info = debug.getinfo(2, 'fS')
+        local f = info.func
+        if event == 'return' then
+            add_results(f)
             return
         end
-        value = value[key]
-        position = next_position
+        local _, object = debug.getlocal(2, 1)
+        if is_game_object(object) or object == df.global then
+            local _, key = debug.getlocal(2, 2)
+            local mt = debug.getmetatable(object)
+            if f == mt.__index then
+                return check_index(object, key)
+            elseif f == mt.__newindex then
+                return check_in_game(check_read(object, key), 'writing to it')
+            elseif object ~= df.global then
+                if f == mt.__len or f == mt.__tostring then
+                    check_read(object)
+                    return
+                elseif f == mt.__pairs or f == mt.__ipairs or f == mt.__eq then
+                    return    -- these do not read the object
+                end
+                -- the first upvalue of __pairs is the function that gets the next item
+                for _, start in pairs{mt.__pairs, mt.__ipairs} do
+                    local _, next_item = debug.getupvalue(start, 1)
+                    if f == next_item then return check_next(object, key) end
+                end
+            end
+        end
+        if info.what ~= 'C' then return end
+
+        -- a coroutine has its own hook, and coroutine.wrap() keeps it in an upvalue
+        local _, co = debug.getupvalue(f, 1)
+        if type(co) == 'thread' then check_thread(co) end
+        -- A function that calls Lua, such as dfhack.safecall, can return any object.
+        -- The last two return an object at any address that the user types.
+        gives_objects[f] = not lua_functions[f] and type(co) ~= 'thread' and
+            f ~= df.reinterpret_cast and f ~= df._displace
+        local i = 1
+        while true do
+            local name, v = debug.getlocal(2, i)
+            if not name then break end
+            if type(v) == 'thread' or type(v) == 'function' then
+                gives_objects[f] = false
+            end
+            if type(v) == 'thread' then
+                check_thread(v)
+            elseif not lua_functions[f] then
+                if is_game_object(v) then
+                    check_argument(v, f)
+                elseif type(v) == 'table' and not debug.getmetatable(v) then
+                    for _, item in next, v do
+                        if is_game_object(item) then check_argument(item, f) end
+                    end
+                end
+            end
+            i = i + 1
+        end
+        if f == df.delete and is_game_object(object) then
+            all_marks = {[object_id(object)] = {in_game = false, is_looked_up = true}}
+        end
     end
-    return {is_live = is_live, in_game = in_game}
+
+    function check_thread(co)
+        if debug.gethook(co) == check_call then return end
+        old_hooks[co] = table.pack(debug.gethook(co))
+        debug.sethook(co, check_call, 'cr')
+    end
+
+    -- hooks are off in this coroutine while the script is paused in one
+    local co = (saved.create or coroutine.create)(function() return pcall(chunk) end)
+    check_thread(co)
+    local resumed, ok, res = coroutine.resume(co)
+    check_thread = nil
+    for thread, hook in pairs(old_hooks) do debug.sethook(thread, table.unpack(hook, 1, 3)) end
+    forget_readable_memory()    -- the expression may have made or deleted objects
+    if not resumed then return false, ok end
+    if coroutine.status(co) ~= 'dead' then return false, 'cannot yield here' end
+    return ok, res, is_game_object(res) and all_marks[object_id(res)] or nil
 end
 
 request_handlers.evaluate = function(req, args)
@@ -683,14 +855,12 @@ request_handlers.evaluate = function(req, args)
                       'cannot parse expression: ' .. args.expression)
         return
     end
-    local ok, res = pcall(check_name, args.expression, env)
-    local source = ok and res
-    if ok then ok, res = pcall(chunk) end
+    local ok, res, marks = run_checked(chunk)
     if not ok then
         send_response(req, nil, false, tostring_safe(res))
         return
     end
-    local e = var_entry('result', res, source)
+    local e = var_entry('result', res, marks)
     send_response(req, {
         result = e.value, type = e.type,
         variablesReference = e.variablesReference,
@@ -948,6 +1118,7 @@ local function install_thread_hook(co)
     co = co or main_thread
     debug.sethook(co, hook_fn, 'l')
     register_thread(co)
+    if check_thread then check_thread(co) end    -- a typed expression started it
 end
 
 local function wrap_body(fn)

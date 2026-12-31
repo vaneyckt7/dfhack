@@ -38,6 +38,7 @@ end
 function debugger_connected() return connected end
 function debugger_port() return 43030 end
 function debugger_read_problem() end    -- no game objects here
+function forget_readable_memory() end
 function debugger_field_names() return {} end
 
 local mod = dofile(DIR .. '/../../plugins/lua/luadebugger.lua')

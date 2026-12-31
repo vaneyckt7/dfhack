@@ -122,10 +122,12 @@ Notes and limitations
   army controller, can show wrong values too: only one of them is in use.
 - Some lists, mostly in the user interface, can only be expanded from
   ``df.global``. Elsewhere they are shown as "cannot be checked".
-- The debugger checks expressions that only name a value, such as
-  ``unit.name.nickname`` or ``units[3]``, because editors evaluate the name under
-  the mouse. It does not check other expressions, such as ``#unit.name.words``.
-  Those can crash the game if the object was deleted.
+- Expressions that you type are checked in the same way while they run, so
+  ``#unit.name.words`` gives an error if the unit's memory cannot be read. A
+  function of DFHack, such as ``dfhack.units.getReadableName(unit)``, refuses an
+  object that is not in the game's list, or a part such as ``local name =
+  unit.name``: open it from ``df.global`` instead. Commands that an expression
+  starts, such as ``dfhack.run_command('...')``, are not checked.
 - The listener binds to loopback only. Do not expose the port to the network;
   the protocol has no authentication and grants full code execution in the
   Lua environment.
