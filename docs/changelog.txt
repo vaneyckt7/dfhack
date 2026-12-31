@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 - `autolabor`, `labormanager`: put a ``*`` in a dwarf's nickname to keep the plugin from changing that dwarf's labors (issue #364)
 - `fastdwarf`: new fast mode 3 and tele mode 2 that also affect tame animals and friendly visitors, but not wildlife or hostiles
+- `fastdwarf`: new ``teledwarf`` command turns teleportation on or off without changing the fast mode
 
 ## Fixes
 - `autofarm`: ``enable autofarm`` in ``onLoad.init`` no longer crashes DF when a saved fort is loaded, and ``autofarm`` commands there now keep their settings (issue #5630)

@@ -5,6 +5,9 @@ fastdwarf
     :summary: Citizens walk fast and and finish jobs instantly.
     :tags: fort armok units
 
+.. dfhack-command:: teledwarf
+    :summary: Citizens teleport to their job destinations.
+
 Usage
 -----
 
@@ -13,6 +16,11 @@ Usage
     enable fastdwarf
     fastdwarf [status]
     fastdwarf <fast mode> [<tele mode>]
+    teledwarf [status]
+    teledwarf <tele mode>
+
+``teledwarf`` changes only the tele mode and keeps the current fast mode.
+``fastdwarf <fast mode>`` without a tele mode turns teleportation off.
 
 Examples
 --------
@@ -28,6 +36,9 @@ Examples
 ``fastdwarf 3``
     Make your citizens, tame animals, and friendly visitors move and work at
     maximum speed, but not wildlife or hostiles.
+``teledwarf 1``
+    Make your citizens teleport to their destinations, without changing how fast
+    they move and work.
 
 Options
 -------
