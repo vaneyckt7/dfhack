@@ -67,7 +67,7 @@ df::burrow *Burrows::findByName(std::string name, bool ignore_final_plus)
         name = name.substr(0, name.length() - 1);
 
     for (size_t i = 0; i < vec.size(); i++) {
-        std::string bname = vec[i]->name;
+        std::string bname = getName(vec[i]);
         if (ignore_final_plus && bname.ends_with('+'))
             bname = bname.substr(0, bname.length() - 1);
 

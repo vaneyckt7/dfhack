@@ -2717,6 +2717,7 @@ Burrows module
   Returns the burrow pointer or *nil*. if ``ignore_final_plus`` is ``true``,
   then ``+`` characters at the end of the names are ignored, both for the
   specified ``name`` and the names of the burrows that it matches against.
+  A burrow with no set name is found by its placeholder name (see ``getName``).
 
 * ``dfhack.burrows.clearUnits(burrow)``
 

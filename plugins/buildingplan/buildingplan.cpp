@@ -530,7 +530,7 @@ static void printStatus(color_ostream &out) {
     out.print("  plan constructions on tiles with existing constructed floors/ramps when using box select: {}\n",
         config.get_bool(CONFIG_RECONSTRUCT) ? "yes" : "no");
     auto burrow = df::burrow::find(config.get_int(CONFIG_BURROW));
-    out.print("  ignore building materials in burrow: {}\n", burrow ? burrow->name.c_str() : "none");
+    out.print("  ignore building materials in burrow: {}\n", burrow ? Burrows::getName(burrow) : "none");
     out.print("\n");
 
     size_t bld_count = 0;
@@ -598,14 +598,10 @@ static void resetFilters(color_ostream &out) {
     reset_filters(out);
 }
 
-static void setIgnoreBurrow(color_ostream &out, string burrow_name){
+static void setIgnoreBurrow(color_ostream &out, int32_t burrow_id){
     DEBUG(control,out).print("entering setIgnoreBurrow\n");
-    auto burrow = Burrows::findByName(burrow_name);
-    if (burrow) {
-        config.set_int(CONFIG_BURROW, burrow->id);
-    } else {
-        config.set_int(CONFIG_BURROW, -1);
-    }
+    config.set_int(CONFIG_BURROW, burrow_id);
+    Lua::CallLuaModuleFunction(out, "plugins.buildingplan", "signal_reset");
 }
 
 df::burrow *getIgnoreBurrow(){
@@ -752,6 +748,8 @@ static int getGlobalSettings(lua_State *L) {
     settings.emplace("bars", config.get_bool(CONFIG_BARS));
     settings.emplace("reconstruct", config.get_bool(CONFIG_RECONSTRUCT));
     Lua::Push(L, settings);
+    auto burrow = getIgnoreBurrow();
+    Lua::TableInsert(L, "ignore_burrow", burrow ? burrow->id : -1);
     return 1;
 }
 

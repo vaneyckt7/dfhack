@@ -1,5 +1,6 @@
 local _ENV = mkmodule('plugins.buildingplan.filterselection')
 
+local dialogs = require('gui.dialogs')
 local gui = require('gui')
 local pens = require('plugins.buildingplan.pens')
 local widgets = require('gui.widgets')
@@ -518,6 +519,22 @@ function GlobalSettingsPage:init()
             },
             text_pen=COLOR_GRAY,
         },
+        widgets.Panel{
+            frame={h=1},
+        },
+        widgets.HotkeyLabel{
+            view_id='ignore_burrow',
+            frame={l=0},
+            key='CUSTOM_I',
+            on_activate=self:callback('choose_ignore_burrow'),
+        },
+        widgets.Label{
+            text={
+                '  Do not build with any items in this burrow.', NEWLINE,
+                '  Also affects buildings that are already planned.'
+            },
+            text_pen=COLOR_GRAY,
+        },
     }
 
     self:init_settings()
@@ -531,6 +548,20 @@ function GlobalSettingsPage:init_settings()
     subviews.boulders:setOption(settings.boulders)
     subviews.bars:setOption(settings.bars)
     subviews.reconstruct:setOption(settings.reconstruct)
+    local burrow = df.burrow.find(settings.ignore_burrow)
+    subviews.ignore_burrow:setLabel('Ignore items in: ' .. (burrow and dfhack.burrows.getName(burrow) or 'None'))
+end
+
+function GlobalSettingsPage:choose_ignore_burrow()
+    local choices = {{text='None', burrow_id=-1}}
+    for _, burrow in ipairs(df.global.plotinfo.burrows.list) do
+        table.insert(choices, {text=dfhack.burrows.getName(burrow), burrow_id=burrow.id})
+    end
+    dialogs.showListPrompt('Ignore items in burrow', 'Do not build with items in this burrow:', COLOR_WHITE, choices,
+        function(_, choice)
+            require('plugins.buildingplan').setIgnoreBurrow(choice.burrow_id)
+            self:init_settings()
+        end, nil, nil, true)
 end
 
 function GlobalSettingsPage:update_setting(setting, val)
@@ -563,6 +594,8 @@ function FilterSelection:init()
             },
             on_select=function(idx)
                 self.subviews.pages:setSelected(idx)
+                -- the global settings change which items are counted
+                self.subviews.pages.subviews[1].dirty = true
                 self:updateLayout()
             end,
             get_cur_page=function() return self.subviews.pages:getSelected() end,
