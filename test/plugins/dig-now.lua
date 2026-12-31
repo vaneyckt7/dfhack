@@ -95,6 +95,98 @@ function test.dump_pos_parses_coords()
     expect.eq(90, opts.dump_pos.z)
 end
 
+-- finds the center of a 3x3 area of natural walls, four levels deep, that lies within one block
+local function find_natural_walls()
+    local function is_natural_wall(x, y, z)
+        local tt = dfhack.maps.getTileType(x, y, z)
+        local attrs = tt and df.tiletype.attrs[tt]
+        return attrs and attrs.shape == df.tiletype_shape.WALL and
+            (attrs.material == df.tiletype_material.STONE or attrs.material == df.tiletype_material.SOIL)
+    end
+    for _, block in ipairs(df.global.world.map.map_blocks) do
+        for x = block.map_pos.x + 1, block.map_pos.x + 14 do
+            for y = block.map_pos.y + 1, block.map_pos.y + 14 do
+                local z, all_walls = block.map_pos.z, true
+                for dx = -1, 1 do for dy = -1, 1 do for dz = -3, 0 do
+                    all_walls = all_walls and is_natural_wall(x + dx, y + dy, z + dz)
+                end end end
+                if all_walls then return xyz2pos(x, y, z) end
+            end
+        end
+    end
+end
+
+-- channels a natural wall that is open to the sky above the given tiletype and a constructed wall, and returns the
+-- resulting tiletype and whether that is the top of a constructed wall
+local function channel_above(tiletype_below)
+    local pos = find_natural_walls()
+    expect.ne(nil, pos, 'test needs natural walls')
+    local below, below_2 = xyz2pos(pos.x, pos.y, pos.z - 1), xyz2pos(pos.x, pos.y, pos.z - 2)
+    local bx, by = pos.x % 16, pos.y % 16
+    local block, block_below = dfhack.maps.getTileBlock(pos), dfhack.maps.getTileBlock(below)
+    local block_2_below = dfhack.maps.getTileBlock(below_2)
+    local block_3_below = dfhack.maps.getTileBlock(pos.x, pos.y, pos.z - 3)
+    local tt, tt_below, tt_2_below = block.tiletype[bx][by], block_below.tiletype[bx][by], block_2_below.tiletype[bx][by]
+    local designations = {}
+    for _, b in ipairs{block, block_below, block_2_below, block_3_below} do
+        for x = bx - 1, bx + 1 do for y = by - 1, by + 1 do
+            table.insert(designations, {block=b, x=x, y=y, whole=b.designation[x][y].whole})
+        end end
+    end
+    local constructions = df.global.world.event.constructions
+    return dfhack.with_finalize(function()
+        for i = #constructions - 1, 0, -1 do
+            local c = constructions[i]
+            if same_xyz(c.pos, pos) or same_xyz(c.pos, below) or same_xyz(c.pos, below_2) then
+                constructions:erase(i)
+                c:delete()
+            end
+        end
+        block.tiletype[bx][by], block_below.tiletype[bx][by], block_2_below.tiletype[bx][by] = tt, tt_below, tt_2_below
+        for _, d in ipairs(designations) do d.block.designation[d.x][d.y].whole = d.whole end
+    end, function()
+        local function add_construction(construction_pos, original_tile)
+            dfhack.constructions.insert{new=true, pos=construction_pos, item_type=df.item_type.BLOCKS, item_subtype=-1,
+                mat_type=0, mat_index=0, original_tile=original_tile, sec_i_sc1=-1, sec_i_sc2=-1}
+        end
+        -- only the ramps are not built in open space
+        local is_ramp = df.tiletype.attrs[tiletype_below].shape == df.tiletype_shape.RAMP
+        if df.tiletype.attrs[tiletype_below].material == df.tiletype_material.CONSTRUCTION then
+            add_construction(below, is_ramp and tt_below or df.tiletype.OpenSpace)
+        end
+        add_construction(below_2, df.tiletype.OpenSpace)
+        block_2_below.tiletype[bx][by] = df.tiletype.ConstructedPillar
+        block_below.tiletype[bx][by] = tiletype_below
+        local d, d_below = block.designation[bx][by], block_below.designation[bx][by]
+        d.outside, d.light, d.subterranean = true, true, false
+        d.dig = df.tile_dig_designation.Channel
+        dfhack.run_command_silent('dig-now', ('%d,%d,%d'):format(pos.x, pos.y, pos.z), '--clean')
+        expect.eq(tiletype_below, block_below.tiletype[bx][by], 'the tile below must stay')
+        expect.eq(df.tile_dig_designation.No, d.dig)
+        expect.true_(d_below.light)
+        expect.false_(d_below.subterranean)
+        expect.eq(tiletype_below ~= df.tiletype.ConstructedPillar, d_below.outside)
+        local d_2_below = block_2_below.designation[bx][by]
+        expect.eq(not is_ramp, d_2_below.light, 'light only passes through constructions that were built in open space')
+        expect.eq(is_ramp, d_2_below.subterranean)
+        expect.false_(d_2_below.outside)
+        expect.false_(block_3_below.designation[bx][by].light, 'light does not reach natural walls')
+        local construction = dfhack.constructions.findAtTile(pos)
+        return block.tiletype[bx][by], construction and construction.flags.top_of_wall
+    end)
+end
+
+-- the expected tiles are what a miner leaves in DF v53.18
+function test.channel_above_construction_or_ramp()
+    for below, above in pairs{ConstructedPillar='ConstructedFloor', ConstructedFloor='OpenSpace', ConstructedRamp='RampTop',
+        StoneRamp='RampTop'}
+    do
+        local tt, top_of_wall = channel_above(df.tiletype[below])
+        expect.eq(above, df.tiletype[tt], 'above ' .. below)
+        expect.eq(above == 'ConstructedFloor' or nil, top_of_wall)
+    end
+end
+
 -- unloading a plugin from the game thread while one of its commands is running is refused: waiting for that command
 -- to return would wait for this same thread forever
 function test.unload_refused_while_command_runs()
