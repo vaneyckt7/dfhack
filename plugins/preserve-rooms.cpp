@@ -453,7 +453,8 @@ static void handle_missing_assignments(color_ostream &out,
             }
         }
         auto zone = virtual_cast<df::building_civzonest>(df::building::find(zone_id));
-        if (!zone)
+        // DF keeps rooms assigned to units that leave the map, and the player may have given the room to someone else
+        if (!zone || zone->assigned_unit_id != -1)
             continue;
         // unit is off-map or is dead; if we can assign room to spouse then we don't need to reserve the room
         auto spouse_hf = df::historical_figure::find(spouse_hfid);
