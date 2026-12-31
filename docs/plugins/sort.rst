@@ -13,6 +13,9 @@ Searching and sorting functionality is provided by `overlay` widgets, and
 widgets for individual lists can be moved via `gui/overlay` or turned on or off
 via `gui/control-panel`.
 
+Each word you type in a search box is matched separately, in any order. Put
+double quotes around words to match them together, e.g. ``"urist ur"``.
+
 Squad assignment overlay
 ------------------------
 

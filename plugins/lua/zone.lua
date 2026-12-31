@@ -195,7 +195,7 @@ function AssignAnimal:init()
             view_id='search',
             frame={l=35, t=0},
             label_text='Search: ',
-            on_char=function(ch, text) return ch == ' ' and text:match('%S$') or ch:match('[%l-]') end,
+            on_char=function(ch, text) return ch == ' ' and text:match('%S$') or ch:match('[%l"-]') end,
         },
         widgets.Panel{
             frame={t=2, l=0, w=SLIDER_WIDTH, h=4},

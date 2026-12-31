@@ -150,7 +150,7 @@ function ItemSelection:init()
                     view_id='search',
                     frame={l=1, t=0},
                     label_text='Search: ',
-                    on_char=function(ch) return ch:match('[%l -]') end,
+                    on_char=function(ch) return ch:match('[%l "-]') end,
                 },
                 widgets.CycleHotkeyLabel{
                     frame={l=1, t=2},

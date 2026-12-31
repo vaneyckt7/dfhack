@@ -202,6 +202,30 @@ function test.search_text()
     expect.false_(utils.search_text(text, {"Hello", "NotFound"}))
 end
 
+function test.search_text_quoted_phrase()
+    expect.true_(utils.search_text('Urist McMiner', 'urist ur'))
+    expect.true_(utils.search_text('Urist Urirur', '"urist ur"'))
+    expect.false_(utils.search_text('Urist McMiner', '"urist ur"'))
+    expect.false_(utils.search_text('Urist Urirur', '"rist ur"'), 'phrases start at the beginning of a word')
+    expect.true_(utils.search_text('Urist Urirur', '" ur"'))
+    expect.false_(utils.search_text('Urist McMiner', '" ur"'))
+    mock.patch(utils, 'FILTER_FULL_TEXT', true, function()
+        expect.true_(utils.search_text('Urist Urirur', '"rist ur"'))
+        expect.false_(utils.search_text('Urist McMiner', '"rist ur"'))
+    end)
+end
+
+function test.split_search_text()
+    expect.table_eq({}, utils.split_search_text(''))
+    expect.table_eq({'urist', 'ur'}, utils.split_search_text('urist ur'))
+    expect.table_eq({'a', '', 'b'}, utils.split_search_text('a  b'))
+    expect.table_eq({'urist ur'}, utils.split_search_text('"urist ur"'))
+    expect.table_eq({'urist ur'}, utils.split_search_text('"urist ur'), 'no closing quote yet')
+    expect.table_eq({'miner', 'urist ur', 'x'}, utils.split_search_text('miner "urist ur" x'))
+    expect.table_eq({''}, utils.split_search_text('"'))
+    expect.table_eq({'5"', 'a"b'}, utils.split_search_text('5" a"b'), 'quotes inside a word are literal')
+end
+
 function test.split_string()
     local text = "a,b,c"
     local parts = utils.split_string(text, ",")

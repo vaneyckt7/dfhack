@@ -4304,13 +4304,20 @@ utils
   Exactly like ``erase_sorted_key``, but if field is specified,
   takes the key from ``item[field]``.
 
+* ``utils.split_search_text(text)``
+
+  Splits what the user typed in a search box into a table of search tokens for
+  ``utils.search_text``. Tokens are separated by spaces, except that a phrase in
+  double quotes is one token: ``"urist ur" miner`` becomes
+  ``{'urist ur', 'miner'}``. The closing quote is optional at the end of the text.
+
 * ``utils.search_text(text,search_tokens)``
 
   Returns true if all the search tokens are found within ``text``. The text and
   search tokens are normalized to lower case and special characters (e.g., ``A``
   with a circle on it) are converted to their "basic" forms (e.g., ``a``).
   ``search_tokens`` can be a string or a table of strings. If it is a string,
-  it is split into space-separated tokens before matching. The search tokens
+  it is split with ``utils.split_search_text`` before matching. The search tokens
   are treated literally, so any special regular expression characters do not
   need to be escaped. If ``utils.FILTER_FULL_TEXT`` is ``true``, then the
   search tokens can match any part of ``text``. If it is ``false``, then the
@@ -6742,7 +6749,9 @@ supports:
 The list choices may include the following attributes:
 
 :search_key: If specified, used instead of **text** to match against the filter.
-    Can be a string or a function that returns a string.
+    Can be a string or a function that returns a string. If it is missing and
+    **text** is a table, the text tokens are joined with a space between them, so
+    set it if quoted phrases should match across tokens.
 
 The widget implements:
 
@@ -6783,6 +6792,10 @@ substring across the full text by setting ``FILTER_FULL_TEXT`` in `gui/control-p
 or set it for the session by running a command like::
 
   :lua require('utils').FILTER_FULL_TEXT=true
+
+Each word in the filter is matched separately, in any order. Put double quotes
+around words to match them together: ``urist ur`` matches every "Urist", but
+``"urist ur"`` matches "Urist Urirur" and not "Urist McMiner".
 
 TabBar class
 ------------
