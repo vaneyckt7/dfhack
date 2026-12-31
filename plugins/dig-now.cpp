@@ -275,11 +275,15 @@ static void dig_type(MapExtras::MapCache &map, const DFCoord &pos,
 }
 
 static df::tiletype get_target_type(df::tiletype tt, df::tiletype_shape shape) {
+    // digging removes grass, plants, pools, etc. dig_type() then turns the soil into the layer material
+    if (!isCoreMaterial(tt))
+        tt = df::tiletype::SoilFloor1;
+
     tt = findSimilarTileType(tt, shape);
 
-    // un-smooth dug tiles
+    // un-smooth dug tiles and remove their tracks
     tt = findTileType(tileShape(tt), tileMaterial(tt), tileVariant(tt),
-                      df::tiletype_special::NORMAL, tileDirection(tt));
+                      df::tiletype_special::NORMAL, TileDirection());
 
     return findRandomVariant(tt);
 }
@@ -309,6 +313,12 @@ static void clean_ramp(MapExtras::MapCache &map, const DFCoord &pos) {
 
     df::tiletype tt = map.tiletypeAt(pos);
     if (tileShape(tt) != df::tiletype_shape::RAMP)
+        return;
+
+    // constructed ramps, sloping trunks, and roots stay when the walls around them are dug
+    df::tiletype_material mat = tileMaterial(tt);
+    if (mat == df::tiletype_material::CONSTRUCTION || mat == df::tiletype_material::TREE ||
+            mat == df::tiletype_material::ROOT)
         return;
 
     if (is_wall(map, DFCoord(pos.x-1, pos.y, pos.z)) ||
@@ -423,6 +433,13 @@ static bool is_diggable(MapExtras::MapCache &map, const DFCoord &pos,
     return true;
 }
 
+// not part of is_diggable(): miners do dig channels and ramps that have one of these tiles below or above them
+static bool is_mushroom_cap_or_fire(df::tiletype tt) {
+    df::tiletype_material mat = tileMaterial(tt);
+    return mat == df::tiletype_material::MUSHROOM || mat == df::tiletype_material::FIRE ||
+        mat == df::tiletype_material::CAMPFIRE;
+}
+
 static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
                      const DFCoord &pos, df::tile_dig_designation designation,
                      std::vector<dug_tile_info> &dug_tiles) {
@@ -430,6 +447,11 @@ static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
 
     if (!is_diggable(map, pos, tt)) {
         DEBUG(general).print("dig_tile: not diggable\n");
+        return false;
+    }
+
+    if (is_mushroom_cap_or_fire(tt)) {
+        DEBUG(general).print("dig_tile: mushroom cap or fire\n");
         return false;
     }
 
@@ -495,7 +517,8 @@ static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
                 target_type = get_target_type(tt, df::tiletype_shape::RAMP);
                 DFCoord pos_above(pos.x, pos.y, pos.z+1);
                 if (target_type != tt && map.ensureBlockAt(pos_above)
-                        && is_diggable(map, pos, map.tiletypeAt(pos_above))) {
+                        && is_diggable(map, pos, map.tiletypeAt(pos_above))
+                        && !is_mushroom_cap_or_fire(map.tiletypeAt(pos_above))) {
                     // only capture the tile info of pos_above if we didn't get
                     // here via the Channel case above
                     if (dug_tiles.size() == 0)

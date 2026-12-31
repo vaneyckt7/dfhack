@@ -68,6 +68,10 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `dig-now`: digging a tile with grass, cavern moss, a pool, a river, driftwood, or ashes now leaves bare soil or stone, like DF does, instead of a grassy or "underworld gate" tile (issue #4287)
+- `dig-now`: constructed ramps, sloping tree trunks, and roots are no longer destroyed when the last wall next to them is dug
+- `dig-now`: mushroom caps and burning tiles are no longer dug, and are no longer removed when a ramp is dug below them
+- `dig-now`: ramps with carved tracks now become floors instead of invalid tiles when the last wall next to them is dug
 
 ## Misc Improvements
 

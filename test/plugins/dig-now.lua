@@ -108,3 +108,102 @@ function test.unload_refused_while_command_runs()
     expect.eq(CR_FAILURE, status)
     expect.table_eq({'dig-now'}, dfhack.internal.listCommands('dig-now'))
 end
+
+local TT, SHAPE = df.tiletype, df.tiletype_shape
+
+-- whether tile 8, 8 and all tiles up to 2 away are outside and not open space, walls, ramps, or buildings
+local function has_open_center(block)
+    for x = 6, 10 do for y = 6, 10 do
+        local shape = TT.attrs[block.tiletype[x][y]].shape
+        if not block.designation[x][y].outside or shape == SHAPE.WALL or shape == SHAPE.RAMP or
+            shape == SHAPE.EMPTY or block.occupancy[x][y].building ~= df.tile_building_occ.None
+        then
+            return false
+        end
+    end end
+    return true
+end
+
+local function find_open_block()
+    for _, block in ipairs(df.global.world.map.map_blocks) do
+        if has_open_center(block) then return block end
+    end
+    qerror('test needs open ground outside')
+end
+
+-- puts the tile type at 8, 8, digs it, and returns the name of the new tile type
+local function dig_center(block, tiletype, dig)
+    block.tiletype[8][8] = tiletype
+    block.designation[8][8].dig = dig
+    expect.true_(dignow.dig_now_tile(block.map_pos.x + 8, block.map_pos.y + 8, block.map_pos.z))
+    block.designation[8][8].dig = df.tile_dig_designation.No
+    return TT[block.tiletype[8][8]]
+end
+
+-- DF leaves bare soil or stone when a miner digs stairs in any of these
+function test.stairs_dug_in_surface_tiles_are_soil_or_stone()
+    local block = find_open_block()
+    local old_type = block.tiletype[8][8]
+    dfhack.with_finalize(function() block.tiletype[8][8] = old_type end, function()
+        for _, name in ipairs{'GrassLightFloor1', 'GrassDarkFloor1', 'GrassDryFloor1', 'GrassDeadFloor1', 'MurkyPool',
+            'Driftwood', 'Ashes1', 'RiverN', 'Shrub'}
+        do
+            local dug = dig_center(block, TT[name], df.tile_dig_designation.DownStair)
+            expect.true_(dug == 'SoilStairD' or dug == 'StoneStairD' or dug == 'LavaStairD', name .. ' became ' .. dug)
+        end
+    end)
+end
+
+-- miners only dig the ramps of mushroom caps, but that brings down the whole mushroom, so dig-now skips the ramps too
+function test.mushroom_caps_and_fires_stay()
+    local block = find_open_block()
+    local above = dfhack.maps.ensureTileBlock(block.map_pos.x, block.map_pos.y, block.map_pos.z + 1)
+    local old_type, old_above = block.tiletype[8][8], above.tiletype[8][8]
+    dfhack.with_finalize(function()
+        block.tiletype[8][8], above.tiletype[8][8] = old_type, old_above
+    end, function()
+        local dig = df.tile_dig_designation
+        for _, name in ipairs{'TreeCapPillar', 'TreeCapRamp'} do
+            expect.eq(name, dig_center(block, TT[name], dig.Default))
+        end
+        for _, name in ipairs{'TreeCapFloor1', 'TreeCapRamp', 'Fire', 'Campfire'} do
+            expect.eq(name, dig_center(block, TT[name], dig.DownStair))
+        end
+        above.tiletype[8][8] = TT.Fire
+        dig_center(block, TT.SoilWall, dig.Ramp)
+        expect.eq('Fire', TT[above.tiletype[8][8]])
+    end)
+end
+
+-- same as when a miner digs the last wall next to these ramps
+function test.ramps_that_lose_their_last_wall()
+    local block = find_open_block()
+    local above = dfhack.maps.ensureTileBlock(block.map_pos.x, block.map_pos.y, block.map_pos.z + 1)
+    local ramps = {
+        {x=7, y=7, name='TreeTrunkSloping', stays=true},
+        {x=9, y=7, name='ConstructedRamp', stays=true},
+        {x=7, y=9, name='GrassLightRamp'},
+        {x=9, y=9, name='StoneRampTrackN'},
+    }
+    local old_center = block.tiletype[8][8]
+    for _, ramp in ipairs(ramps) do
+        ramp.old, ramp.old_above = block.tiletype[ramp.x][ramp.y], above.tiletype[ramp.x][ramp.y]
+    end
+    dfhack.with_finalize(function()
+        block.tiletype[8][8] = old_center
+        for _, ramp in ipairs(ramps) do
+            block.tiletype[ramp.x][ramp.y], above.tiletype[ramp.x][ramp.y] = ramp.old, ramp.old_above
+        end
+    end, function()
+        for _, ramp in ipairs(ramps) do
+            block.tiletype[ramp.x][ramp.y], above.tiletype[ramp.x][ramp.y] = TT[ramp.name], TT.RampTop
+        end
+        dig_center(block, TT.SoilWall, df.tile_dig_designation.Default)
+        for _, ramp in ipairs(ramps) do
+            local now = TT[block.tiletype[ramp.x][ramp.y]]
+            local is_floor = now:find('^SoilFloor%d$') or now:find('^StoneFloor%d$') or now:find('^LavaFloor%d$')
+            expect.true_(ramp.stays and now == ramp.name or not ramp.stays and is_floor, ramp.name .. ' became ' .. now)
+            expect.eq(ramp.stays and 'RampTop' or 'OpenSpace', TT[above.tiletype[ramp.x][ramp.y]], ramp.name)
+        end
+    end)
+end

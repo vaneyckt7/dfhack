@@ -13,7 +13,8 @@ follows standard game rules, but the behavior is configurable.
 Note that no units will get mining or engraving experience for the dug/engraved
 tiles.
 
-Trees and roots are not currently handled by this plugin and will be skipped.
+Trees, roots, mushroom caps, and burning tiles are not currently handled by this
+plugin and will be skipped.
 Requests for engravings are also skipped since they would depend on the skill
 and creative choices of individual engravers. Other types of engraving (i.e.
 smoothing and track carving) are handled.
