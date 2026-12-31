@@ -89,6 +89,19 @@ local function make_hpen(pen, hpen)
     return hpen_parsed
 end
 
+-- e.g. red becomes light red and light red becomes red
+---@param pen dfhack.pen|dfhack.color
+---@return dfhack.pen
+function invert_brightness(pen)
+    pen = to_pen(pen)
+    local fg = gui.invert_color(pen.fg | (pen.bold and 8 or 0))
+    if fg == pen.bg then
+        -- the text would be invisible, e.g. dark grey on black would become black on black
+        fg = pen.bg % 8 == COLOR_GREY and COLOR_BLACK or COLOR_WHITE
+    end
+    return dfhack.pen.make(pen, fg)
+end
+
 ---@param obj any
 ---@param dc gui.Painter
 ---@param x0 integer
@@ -98,8 +111,9 @@ end
 ---@param disabled boolean
 ---@param hpen dfhack.pen|dfhack.color|fun(): dfhack.pen|dfhack.color
 ---@param hovered boolean
-function render_text(obj,dc,x0,y0,pen,dpen,disabled,hpen,hovered)
-    pen, dpen, hpen = getval(pen), getval(dpen), getval(hpen)
+---@param invert_token_pens? boolean invert the brightness of the tokens that have their own pen
+function render_text(obj,dc,x0,y0,pen,dpen,disabled,hpen,hovered,invert_token_pens)
+    pen, dpen, hpen = getval(pen) or COLOR_GREY, getval(dpen) or COLOR_GREY, getval(hpen)
     local width = 0
     for iline = dc and obj.start_line_num or 1, #obj.text_lines do
         local x, line = 0, obj.text_lines[iline]
@@ -152,8 +166,13 @@ function render_text(obj,dc,x0,y0,pen,dpen,disabled,hpen,hovered)
                         if hovered then
                             dcpen = make_hpen(dcpen)
                         end
-                    elseif hovered then
-                        dcpen = make_hpen(dcpen, getval(token.hpen) or hpen)
+                    else
+                        if invert_token_pens and tpen then
+                            dcpen = invert_brightness(tpen)
+                        end
+                        if hovered then
+                            dcpen = make_hpen(dcpen, getval(token.hpen) or hpen)
+                        end
                     end
 
                     dc:pen(dcpen)
@@ -550,6 +569,7 @@ end
 
 Label.makeButtonLabelText = makeButtonLabelText
 Label.parse_label_text = parse_label_text
+Label.invert_brightness = invert_brightness
 Label.render_text = render_text
 Label.check_text_keys = check_text_keys
 

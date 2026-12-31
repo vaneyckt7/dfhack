@@ -4739,6 +4739,8 @@ Implements a trivial single-inheritance class system.
   they are initialized with the default values specified in this declaration.
 
   If the default value should be *nil*, use ``ATTRS { foo = DEFAULT_NIL }``.
+  To set an attribute to *nil* when its default value is something else, pass
+  ``DEFAULT_NIL`` to the constructor: ``Class{ foo = DEFAULT_NIL }``.
 
   Declaring an attribute is mostly the same as defining your ``init`` method
   like this::
@@ -6658,7 +6660,12 @@ It has the following attributes:
 :text_pen: Specifies the pen for deselected list entries.
 :text_hpen: Specifies the pen for entries that the mouse is hovered over.
             Defaults to swapping the background/foreground colors.
-:cursor_pen: Specifies the pen for the selected entry.
+:cursor_pen: Specifies the pen for the selected entry. Text tokens that have
+             their own ``pen`` keep it. If *nil* (pass ``DEFAULT_NIL``
+             to the constructor), the brightness of each text token is inverted
+             instead, including tokens that have their own ``pen`` (e.g.
+             ``COLOR_RED`` becomes ``COLOR_LIGHTRED`` and vice versa). Text
+             that would become invisible turns white or black.
 :inactive_pen: If specified, used for the cursor when the widget is not active.
 :icon_pen: Default pen for icons.
 :on_select: Selection change callback; called as ``on_select(index,choice)``.
