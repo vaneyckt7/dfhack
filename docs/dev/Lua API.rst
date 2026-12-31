@@ -938,6 +938,14 @@ can be omitted.
     DF 0.34.10 and 0.34.11, so the former function would always return ``0.34.11``
     while the latter would return ``v0.34.10 <platform>`` or ``v0.34.11 <platform>``.
 
+* ``dfhack.getArchitecture()``
+
+  Returns ``64`` if DF is a 64-bit program, or ``32`` if it is a 32-bit program.
+
+* ``dfhack.getArchitectureName()``
+
+  Returns ``'x86_64'`` if DF is a 64-bit program, or ``'x86'`` if it is a 32-bit program.
+
 * ``dfhack.getDFPath()``
 
   Returns the DF directory path.
@@ -1489,6 +1497,25 @@ Job module
   ``-1`` for ``insert_idx``. The ``role`` param is a ``df.job_role_type``.
   If the item needs to be brought to the job site, then the value should be
   ``df.job_role_type.Hauled``.
+
+* ``dfhack.job.disconnectJobItem(job, item_ref)``
+
+  Removes the reference to the job from the item in ``item_ref``, an entry of
+  ``job.items``. If no other job uses the item, also clears its ``in_job`` flag.
+  Does not remove ``item_ref`` from ``job.items``.
+
+* ``dfhack.job.disconnectJobGeneralRef(job, ref)``
+
+  Removes the job from the building or unit that ``ref``, an entry of
+  ``job.general_refs``, points to. Only handles the ``BUILDING_HOLDER`` and
+  ``UNIT_WORKER`` types, and returns *false* for others. Does not remove ``ref``
+  from ``job.general_refs``.
+
+* ``dfhack.job.removePostings(job[, remove_all])``
+
+  Marks the job's posting as dead and sets ``job.posting_index`` to -1. If
+  ``remove_all`` is *true*, marks every posting that points to the job.
+  Returns *true* if any postings were marked.
 
 * ``dfhack.job.isSuitableItem(job_item, item_type, item_subtype)``
 
@@ -2343,7 +2370,7 @@ Items module
 
   Returns false if the item or any contained items cannot be traded.
 
-* ``canTradeAnyWithContents(item)``
+* ``dfhack.items.canTradeAnyWithContents(item)``
 
   Returns true if the item is empty and can be traded or if the item contains
   any item that can be traded.
@@ -2449,6 +2476,10 @@ World module
 
   Returns the currently loaded ``df.world_site`` or ``nil`` if no site is loaded.
 
+* ``dfhack.world.GetCurrentSiteId()``
+
+  Returns the id of the currently loaded site, or -1 if no site is loaded.
+
 * ``dfhack.world.getAdventurer()``
 
   Returns the current adventurer unit (if in adventure mode or adventure arena) else ``nil``.
@@ -2517,7 +2548,7 @@ Maps module
 
   Returns the biome info struct for the given global map region.
 
-  ``dfhack.maps.getBiomeType(region_coord2d)`` or ``getBiomeType(x,y)``
+* ``dfhack.maps.getBiomeType(region_coord2d)`` or ``getBiomeType(x,y)``
 
   Returns the biome_type for the given global map region.
 
@@ -2529,6 +2560,11 @@ Maps module
 
   Spawns a new flow (i.e., steam/mist/dust/etc) at the given pos, and with
   the given parameters. Returns it, or *nil* if unsuccessful.
+
+* ``dfhack.maps.addBlockColumns(new_height)``
+
+  Adds layers of open space to the top of the map until it is ``new_height``
+  z-levels high. Does nothing if the map is already at least that high.
 
 * ``dfhack.maps.getGlobalInitFeature(index)``
 
@@ -2779,7 +2815,7 @@ General
   Replaces the owner of the civzone. If unit is *nil*, removes ownership.
   Returns *false* in case of error.
 
-  ``dfhack.buildings.getName(building)``
+* ``dfhack.buildings.getName(building)``
 
   Returns the name of the building as it would appear in game.
 
@@ -2797,6 +2833,27 @@ General
 
   Scans civzones, and returns a lua sequence of those that touch
   the given tile, or *nil* if none.
+
+* ``dfhack.buildings.isActivityZone(building)``
+
+  Checks if the building is an activity zone (civzone).
+
+* ``dfhack.buildings.isPenPasture(building)``
+
+  Checks if the building is a pen/pasture zone.
+
+* ``dfhack.buildings.isPitPond(building)``
+
+  Checks if the building is a pit/pond zone.
+
+* ``dfhack.buildings.isActive(building)``
+
+  Checks if the building is an activity zone that is not suspended.
+
+* ``dfhack.buildings.findPenPitAt(pos)``, or ``findPenPitAt(x,y,z)``
+
+  Returns the first pen/pasture or pit/pond zone that touches the given tile,
+  or *nil* if none.
 
 * ``dfhack.buildings.getCorrectSize(width, height, type, subtype, custom, direction)``
 
@@ -3020,6 +3077,32 @@ Constructions module
 
   Properly inserts the given construction into the game. Returns false and fails
   to insert if there was already a construction at the position.
+
+Designations module
+-------------------
+
+These functions take a ``df.plant``. A marked tree or shrub is one that will be
+cut down or gathered.
+
+* ``dfhack.designations.getPlantDesignationTile(plant)``
+
+  Returns *x, y, z* of the tile that is designated to mark the plant. For trees
+  with a trunk wider than one tile, this can differ from ``plant.pos``.
+
+* ``dfhack.designations.isPlantMarked(plant)``
+
+  Checks if the plant is designated or already has a job to cut or gather it.
+
+* ``dfhack.designations.canMarkPlant(plant)``
+* ``dfhack.designations.canUnmarkPlant(plant)``
+
+  Checks if the plant is on the map and is not marked yet (or is marked).
+
+* ``dfhack.designations.markPlant(plant)``
+* ``dfhack.designations.unmarkPlant(plant)``
+
+  Marks (unmarks) the plant. Unmarking also cancels the job to cut or gather it.
+  Returns *false* if the plant can't be marked (unmarked).
 
 Kitchen module
 --------------
@@ -3260,6 +3343,10 @@ Screens are managed with the following functions:
   Marks the screen to be removed when the game enters its event loop.
   If ``to_first`` is *true*, all screens up to the first one will be deleted.
 
+* ``dfhack.screen.raise(screen)``
+
+  Moves a screen that is already shown to the top.
+
 * ``dfhack.screen.isDismissed(screen)``
 
   Checks if the screen is already marked for removal.
@@ -3410,7 +3497,7 @@ It is good for static assets, which need to be loaded at the very beginning and 
 be used during the process running. In other cases, it is better to use dynamic range.
 If reserved range buffer limit has been reached, dynamic range will be used by default.
 
-* ``loadTileset(file, tile_px_w, tile_px_h[, reserved])``
+* ``dfhack.textures.loadTileset(file, tile_px_w, tile_px_h[, reserved])``
 
   Loads a tileset from the image ``file`` with give tile dimensions in pixels. The
   image will be sliced in row major order. Returns an array of ``TexposHandle``.
@@ -3422,13 +3509,13 @@ If reserved range buffer limit has been reached, dynamic range will be used by d
     local logo_textures = dfhack.textures.loadTileset('hack/data/art/dfhack.png', 8, 12)
     local first_texposhandle = logo_textures[1]
 
-* ``getTexposByHandle(handle)``
+* ``dfhack.textures.getTexposByHandle(handle)``
 
   Get the current ``texpos`` for the given ``TexposHandle``. Always use this method to
   get the ``texpos`` for your texture. ``texpos`` can change when game textures are
   reset, but the handle will be the same.
 
-* ``createTile(pixels, tile_px_w, tile_px_h[, reserved])``
+* ``dfhack.textures.createTile(pixels, tile_px_w, tile_px_h[, reserved])``
 
   Create and register a new texture with the given tile dimensions and an array of
   ``pixels`` in row major order. Each pixel is an integer representing color in packed
@@ -3436,7 +3523,7 @@ If reserved range buffer limit has been reached, dynamic range will be used by d
   ``reserved`` is optional boolean argument, which indicates texpos range.
   ``true`` - reserved, ``false`` - dynamic (default).
 
-* ``createTileset(pixels, texture_px_w, texture_px_h, tile_px_w, tile_px_h[, reserved])``
+* ``dfhack.textures.createTileset(pixels, texture_px_w, texture_px_h, tile_px_w, tile_px_h[, reserved])``
 
   Create and register a new texture with the given texture dimensions and an array of
   ``pixels`` in row major order. Then slice it into tiles with the given tile
@@ -3445,7 +3532,7 @@ If reserved range buffer limit has been reached, dynamic range will be used by d
   ``reserved`` is optional boolean argument, which indicates texpos range.
   ``true`` - reserved, ``false`` - dynamic (default).
 
-* ``deleteHandle(handle)``
+* ``dfhack.textures.deleteHandle(handle)``
 
   ``handle`` here can be single ``TexposHandle`` or an array of ``TexposHandle``.
   Deletes all metadata and texture(s) related to the given handle(s). The handles
@@ -3526,6 +3613,12 @@ unless otherwise noted.
   while ``listdir_recursive()`` returns the initial path and all components
   following it for each entry. Set ``include_prefix`` to false if you don't
   want the ``path`` string prepended to the returned filenames.
+
+* ``dfhack.filesystem.canonicalize(path)``
+
+  Returns ``path`` without ``.`` and ``..`` parts and with symbolic links
+  resolved. The path does not have to exist, but a relative path is only made
+  absolute if at least its first part exists.
 
 * ``dfhack.filesystem.getBaseDir()``
 
@@ -3694,6 +3787,23 @@ and are only documented here for completeness:
   e.g., ``result[1][0]`` is the color of the first piece of text printed (a
   ``COLOR_`` constant). These entries can be iterated over with ``ipairs()``.
 
+* ``dfhack.internal.listPlugins()``
+
+  Returns a list of the names of all known plugins, including plugins that are
+  not loaded.
+
+* ``dfhack.internal.listCommands(plugin_name)``
+
+  Returns a list of the names of the plugin's commands, or *nil* if there is no
+  such plugin.
+
+* ``dfhack.internal.getCommandDescription(command)``
+* ``dfhack.internal.getCommandHelp(command)``
+
+  Returns the short description that a plugin has set for its command.
+  ``getCommandHelp`` adds the usage text, if any. Returns *nil* if no plugin has
+  such a command.
+
 * ``dfhack.internal.md5(string)``
 
   Returns the MD5 hash of the given string.
@@ -3783,6 +3893,11 @@ and are only documented here for completeness:
   Returns the state of the keyboard modifier keys in a table of string ->
   boolean. The keys are ``ctrl``, ``shift``, ``super``, and ``alt``.
 
+* ``dfhack.internal.getModstate()``
+
+  Returns the state of the keyboard modifier keys as a sum of 1 (shift),
+  2 (ctrl), 4 (alt), and 8 (super).
+
 * ``dfhack.internal.getSuppressDuplicateKeyboardEvents()``
 * ``dfhack.internal.setSuppressDuplicateKeyboardEvents(suppress)``
 
@@ -3803,6 +3918,27 @@ and are only documented here for completeness:
   means system locale formatting (e.g., ``12.345`` on German systems,
   ``12,34,567`` on Indian systems, etc.), ``3`` means SI suffix formatting
   (e.g., ``12.3M``), and ``4`` means scientific notation (e.g., ``1.23457e+06``).
+
+* ``dfhack.internal.getPerfCounters()``
+* ``dfhack.internal.resetPerfCounters([ignore_pause_state])``
+
+  Gets and resets the counters of the time that DFHack uses, in ms. Time is only
+  counted while a fort is loaded and unpaused, unless the counters were reset
+  with ``ignore_pause_state`` set to *true*. Returns eight tables: a summary,
+  then the time per event type, per event type and plugin, per plugin update, per
+  plugin state change, per ``repeat-util`` timer, per overlay widget, and per
+  ZScreen focus path.
+
+* ``dfhack.internal.recordRepeatRuntime(name, start_ms)``
+* ``dfhack.internal.recordZScreenRuntime(name, start_ms)``
+
+  Adds the time since ``start_ms`` (a ``dfhack.getTickCount()`` value) to the
+  counter of the given ``repeat-util`` timer or ZScreen focus path.
+
+* ``dfhack.internal.getUnpausedFps()``
+
+  Returns the average number of ticks per second in the most recent unpaused
+  play, or 0 if less than a second was measured.
 
 For the internal preference values, be aware that setting the values via these
 functions will not persist the choice across program invocations. You must set

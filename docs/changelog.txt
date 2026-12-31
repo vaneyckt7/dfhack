@@ -68,11 +68,14 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- ``dfhack.burrows.getName``: now available in Lua, as documented
+- ``dfhack.TranslateName``: works again as the old name of ``dfhack.translation.translateName``
 
 ## Misc Improvements
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+- Lua API: documented the functions in the C++ module tables that were missing, e.g. those of ``dfhack.designations``; a lint check now reports new ones
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
