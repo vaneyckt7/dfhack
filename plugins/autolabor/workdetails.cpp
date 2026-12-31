@@ -318,7 +318,6 @@ void WorkDetailManager::shutdown()
     flagged.clear();
     save_flagged();
 
-    // detail removal affects everyone
-    touch_all();
+    // no touch_all() here: with nothing removed, it would only reset the labors of units that legacy mode leaves alone
     commit();
 }

@@ -95,6 +95,12 @@ Dwarves on active military duty, in meetings, or assigned to burrows are
 left untouched. Children are unaffected: their chores are governed by the
 vanilla chores settings.
 
+To keep labormanager from managing a single dwarf, put a ``*`` anywhere in the
+dwarf's nickname, e.g. ``*`` or ``Urist*``. The dwarf is removed from the work
+details that labormanager put it in, and from then on does the work your own
+work details give it. Skilled labors covered by an ``auto:`` work detail are
+closed to the dwarf unless one of your own work details assigns them.
+
 .. warning::
 
     While labormanager is enabled it will overwrite the membership of its

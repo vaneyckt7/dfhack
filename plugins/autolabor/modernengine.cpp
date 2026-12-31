@@ -1098,6 +1098,14 @@ void ModernEngine::update(color_ostream &out)
     {
         if (!is_assignable(cre) || cre->burrows.size() > 0)
             continue;
+        if (nickname_has_star(cre))
+        {
+            // the tool this unit uses is not available to the units we assign
+            for (auto l : {unit_labor::MINE, unit_labor::CUTWOOD, unit_labor::HUNT})
+                if (cre->status.labors[l])
+                    tool_count[labor_tool(l)]--;
+            continue;
+        }
 
         UnitInfo info;
         info.u = cre;
@@ -1141,9 +1149,6 @@ void ModernEngine::update(color_ostream &out)
 
         units.push_back(info);
     }
-
-    if (units.empty())
-        return;
 
     int n = units.size();
     std::map<int32_t, int> unit_idx;
@@ -1678,12 +1683,13 @@ void ModernEngine::update(color_ostream &out)
 
     // per-skill details
     std::set<std::string> live_skill_details;
+    // visit the tool skills even when nobody was picked, so a starred or burrowed last miner is released too
+    for (auto l : {unit_labor::MINE, unit_labor::CUTWOOD, unit_labor::HUNT})
+        skill_members[labor_to_skill[l]];
     for (auto &kv : skill_members)
     {
         df::job_skill skill = kv.first;
         std::set<int32_t> members(kv.second.begin(), kv.second.end());
-        if (members.empty())
-            continue;
 
         // in v50 only the predefined details trigger tool equipping, so
         // tool-skill specialists go into the builtin Miners/Woodcutters/
@@ -1693,10 +1699,17 @@ void ModernEngine::update(color_ostream &out)
         {
             if (auto *wd = wdm->find_builtin(skill_icon(skill)))
             {
+                // nobody was picked, maybe because the last miner is drinking: only release units we no longer manage
+                if (members.empty())
+                    for (int32_t id : wd->assigned_units)
+                        if (unit_idx.count(id))
+                            members.insert(id);
                 reconcile_builtin(wdm, wd, members);
                 continue;
             }
         }
+        if (members.empty())
+            continue;
 
         const char *cap = ENUM_ATTR(job_skill, caption_noun, skill);
         std::string name = SKILL_PREFIX + (cap ? cap : ENUM_KEY_STR(job_skill, skill));
@@ -1721,10 +1734,10 @@ void ModernEngine::update(color_ostream &out)
     // specialization flags
     for (int i = 0; i < n; i++)
         wdm->set_specialized(units[i].u, specialized_ids.count(units[i].u->id));
-    // also clear flags on units no longer assignable (burrows, gone military)
+    // also clear flags on units no longer assignable (burrows, starred, gone military)
     for (int32_t id : std::set<int32_t>(wdm->flagged_units()))
         if (auto u = df::unit::find(id))
-            if (!is_assignable(u) || u->burrows.size() > 0)
+            if (!is_assignable(u) || u->burrows.size() > 0 || nickname_has_star(u))
                 wdm->set_specialized(u, false);
 
     wdm->commit();
@@ -1835,8 +1848,9 @@ void ModernEngine::update(color_ostream &out)
                 {
                     // a unit that already claimed a job can't take the
                     // target posting anyway; re-asserting only lets it
-                    // chain more work its details don't cover
-                    if (!u->job.current_job)
+                    // chain more work its details don't cover. a unit that
+                    // was starred during the probe is not ours to change
+                    if (!u->job.current_job && !nickname_has_star(u))
                         for (auto m : wi->second)
                             u->status.labors[m] = true;
                     ++wi;

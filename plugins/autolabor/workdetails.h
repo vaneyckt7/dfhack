@@ -34,7 +34,7 @@ public:
     void reset();
 
     // Remove all managed details, clear specialization flags we set, and
-    // recompute every citizen. Call when the modern engine is disabled.
+    // recompute the citizens this affects: all of them if a detail was removed.
     void shutdown();
 
     // Find a managed detail by exact name (including prefix).

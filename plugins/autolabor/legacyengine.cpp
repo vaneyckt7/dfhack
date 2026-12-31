@@ -610,6 +610,7 @@ void LegacyEngine::update(color_ostream &out)
     cycle_timestamp = world->frame_counter;
 
     std::vector<df::unit *> dwarfs;
+    std::vector<df::unit *> starred_dwarfs;
 
     auto bscan = autolabor::scan_buildings();
     bool has_butchers = bscan.has_butchers;
@@ -622,14 +623,14 @@ void LegacyEngine::update(color_ostream &out)
         {
             if (cre->burrows.size() > 0)
                 continue;        // dwarfs assigned to active burrows are skipped entirely
-            dwarfs.push_back(cre);
+            if (autolabor::nickname_has_star(cre))
+                starred_dwarfs.push_back(cre);
+            else
+                dwarfs.push_back(cre);
         }
     }
 
     int n_dwarfs = dwarfs.size();
-
-    if (n_dwarfs == 0)
-        return;
 
     std::vector<dwarf_info_t> dwarf_info(n_dwarfs);
 
@@ -715,6 +716,18 @@ void LegacyEngine::update(color_ostream &out)
 
         labors.push_back(labor);
     }
+
+    // dwarfs with a star in their nickname keep their labors, but count toward each labor's minimum and maximum
+    for (auto& cre : starred_dwarfs)
+    {
+        auto state = autolabor::get_dwarf_state(cre);
+        if (state != IDLE && state != BUSY && state != EXCLUSIVE)
+            continue;
+        for (auto& labor : labors)
+            if (cre->status.labors[labor])
+                labor_infos[labor].active_dwarfs++;
+    }
+
     laborinfo_sorter lasorter;
     std::sort(labors.begin(), labors.end(), lasorter);
 

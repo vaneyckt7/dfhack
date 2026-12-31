@@ -266,6 +266,11 @@ bool is_assignable(df::unit *u)
         ENUM_ATTR(profession, can_assign_labor, u->profession);
 }
 
+bool nickname_has_star(df::unit *u)
+{
+    return Units::getVisibleName(u)->nickname.find('*') != std::string::npos;
+}
+
 dwarf_state get_dwarf_state(df::unit *u)
 {
     if (Units::isBaby(u) || Units::isChild(u) ||
