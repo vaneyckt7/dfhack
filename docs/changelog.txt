@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `orders`: new ``orders.autosort`` overlay (disabled by default) sorts the manager orders whenever a new order is created
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
@@ -68,6 +69,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `orders`: ``orders sort`` no longer reverses the orders of different workshops every time it runs, and sorts them by repeat frequency too
 
 ## Misc Improvements
 

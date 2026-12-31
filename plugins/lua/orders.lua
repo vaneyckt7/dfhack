@@ -1042,9 +1042,47 @@ function OrdersSearchOverlay:render_highlights(dc)
     end
 end
 
+--
+-- AutoSortOverlay
+--
+
+-- value of manager_order_next_id when we last looked. it only goes up when an order is created.
+local prev_order_next_id
+
+AutoSortOverlay = defclass(AutoSortOverlay, overlay.OverlayWidget)
+AutoSortOverlay.ATTRS{
+    desc='Sorts manager orders by repeat frequency whenever a new order is created.',
+    viewscreens='dwarfmode',
+    frame={w=0, h=0},
+    overlay_onupdate_max_freq_seconds=0, -- so new orders don't visibly jump
+}
+
+-- also runs when a world is loaded, so neither loading nor enabling sorts the orders that are already there
+function AutoSortOverlay.overlay_onenable()
+    prev_order_next_id = df.global.world.manager_orders.manager_order_next_id
+end
+
+function AutoSortOverlay:overlay_onupdate()
+    local order_next_id = df.global.world.manager_orders.manager_order_next_id
+    if order_next_id == prev_order_next_id then return end
+    prev_order_next_id = order_next_id
+    dfhack.run_command_silent('orders', 'sort')
+
+    -- the workshop sheet has its own list, which DF only fills when the tab is opened
+    local sheet = mi.view_sheets
+    if not sheet.open then return end
+    sheet.work_order_id:resize(0)
+    for _,order in ipairs(df.global.world.manager_orders.all) do
+        if order.workshop_id == sheet.viewing_bldid then
+            sheet.work_order_id:insert('#', order.id)
+        end
+    end
+end
+
 -- -------------------
 
 OVERLAY_WIDGETS = {
+    autosort=AutoSortOverlay,
     recheck=RecheckOverlay,
     importexport=OrdersOverlay,
     search=OrdersSearchOverlay,

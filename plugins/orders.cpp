@@ -1012,7 +1012,8 @@ static command_result orders_clear_command(color_ostream & out)
 
 static bool orders_compare(df::manager_order *a, df::manager_order *b)
 {
-    if (a->workshop_id != b->workshop_id) {
+    // orders for a specific workshop come before the general ones
+    if ((a->workshop_id >= 0) != (b->workshop_id >= 0)) {
         return a->workshop_id >= 0;
     }
 

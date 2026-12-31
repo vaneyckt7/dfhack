@@ -266,3 +266,42 @@ function test.list()
     expect.eq(CR_OK, status)
     expect.str_find(BACKUP_FILE_NAME:gsub('%-', '%%-'), output)
 end
+
+local function import_order(frequency)
+    check_import_success(([[ [{"amount_left": 1, "amount_total": 1, "frequency": "%s", "id": 0,
+        "is_active": false, "is_validated": true, "job": "CustomReaction",
+        "reaction": "MAKE_SOAP_FROM_TALLOW"}] ]]):format(frequency), frequency, 1)
+end
+
+function test.sort_orders_of_different_workshops()
+    local orders = df.global.world.manager_orders.all
+    for _,frequency in ipairs{'Daily', 'OneTime', 'Yearly'} do import_order(frequency) end
+    for i,order in ipairs(orders) do order.workshop_id = i + 5 end
+    for _=1,2 do -- the second sort must change nothing
+        dfhack.run_command_silent('orders', 'sort')
+        expect.eq(df.workquota_frequency_type.OneTime, orders[0].frequency)
+        expect.eq(df.workquota_frequency_type.Yearly, orders[1].frequency)
+        expect.eq(df.workquota_frequency_type.Daily, orders[2].frequency)
+    end
+end
+
+function test.autosort_new_order()
+    local orders = df.global.world.manager_orders.all
+    local overlay = require('plugins.orders').AutoSortOverlay{}
+    import_order('Daily')
+    import_order('OneTime')
+    -- enabling the overlay does not sort
+    overlay.overlay_onenable()
+    overlay:overlay_onupdate()
+    expect.eq(df.workquota_frequency_type.Daily, orders[0].frequency)
+
+    import_order('OneTime')
+    overlay:overlay_onupdate()
+    expect.eq(df.workquota_frequency_type.OneTime, orders[0].frequency)
+    expect.eq(df.workquota_frequency_type.Daily, orders[2].frequency)
+
+    -- orders moved by hand stay in place until another order is created
+    orders[0], orders[2] = orders[2], orders[0]
+    overlay:overlay_onupdate()
+    expect.eq(df.workquota_frequency_type.Daily, orders[0].frequency)
+end
