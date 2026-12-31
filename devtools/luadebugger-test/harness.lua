@@ -1041,6 +1041,11 @@ return done
     run_names(12, {evaluate('1 + 1')})
     on_forget = function() end
     check(forgets == 1, 'and also after each expression')
+    on_forget = function() problems[names_env.alive] = {[SELF] = 'gone'} end
+    local _, deleted = run_names(12, {evaluate('(function() df.delete(alive) return alive.age end)()')})
+    on_forget = function() end
+    problems[names_env.alive] = nil
+    check(deleted.message == 'gone', 'and after df.delete')
 
     -- another object at the same address: the first field of a structure
     names_env.first = new_object({items = names_env.words}, {name = 'other_type'})

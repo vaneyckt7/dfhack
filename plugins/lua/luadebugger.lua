@@ -849,10 +849,9 @@ local function run_checked(chunk)
                 i = i + 1
             end
         end
-        -- the function may free memory
-        if not lua_functions[f] then forget_readable_memory() end
         if f == df.delete and is_game_object(object) then
             all_marks = {[object_id(object)] = {in_game = false, is_looked_up = true}}
+            forget_readable_memory()
         end
     end
 
