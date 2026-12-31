@@ -762,11 +762,13 @@ arbitrary Lua tables.
 
   Persists the given ``data`` (usually a table; can be of arbitrary complexity and depth)
   in the world save, associated with the current site and the given ``key``.
+  If no site is loaded (e.g. in the arena, or in adventure mode while the
+  adventurer is not in a site), nothing is saved.
 
 * ``dfhack.persistent.saveSiteDataString(key, data_str)``
 
   Persists the given string in the world save, associated with the current site
-  and the given ``key``.
+  and the given ``key``. If no site is loaded, nothing is saved.
 
 * ``dfhack.persistent.deleteSiteData(key)``
 
@@ -779,8 +781,8 @@ arbitrary Lua tables.
 * ``dfhack.persistent.saveWorldDataString(key, data_str)``
 * ``dfhack.persistent.deleteWorldData(key)``
 
-  Same semantics as for the ``Site`` functions, but will associated the data
-  with the global world context.
+  Same semantics as for the ``Site`` functions, but associate the data with the
+  global world context. Saving when no world is loaded raises an error.
 
 * ``dfhack.persistent.getUnsavedSeconds()``
 
@@ -1808,6 +1810,11 @@ Units module
   Moves the specified unit and any riders to the target coordinates, setting
   tile occupancy flags appropriately. Returns true if successful.
 
+  This function correctly removes units from cages and chains, and correctly
+  removes the links between one unit dragging another unit. As a special
+  case, teleporting a merchant that is dragging a pack animal will also
+  teleport the pack animal.
+
 * ``dfhack.units.getGeneralRef(unit, type)``
 
   Searches for a ``general_ref`` with the given type.
@@ -2431,7 +2438,12 @@ World module
 * ``dfhack.world.isLegends([gametype])``
 
   Without any arguments, returns *true* if the current gametype matches.
-  Optionally accepts a ``gametype`` id to match against.
+  Optionally accepts a ``gametype`` ID to match against.
+
+  Be advised that ``isAdventureMode()`` does not detect adventure arena (controlling
+  arena unit). It may be desirable to test ``df.global.gamemode == df.game_mode.ADVENTURE``
+  to allow for both, or ``df.global.gametype == df.game_type.ADVENTURE_ARENA`` to check for
+  just adventure arena, depending on your purpose.
 
 * ``dfhack.world.getCurrentSite()``
 
@@ -2439,7 +2451,7 @@ World module
 
 * ``dfhack.world.getAdventurer()``
 
-  Returns the current adventurer unit (if in adventure mode).
+  Returns the current adventurer unit (if in adventure mode or adventure arena) else ``nil``.
 
 .. _lua-maps:
 
@@ -3437,7 +3449,11 @@ If reserved range buffer limit has been reached, dynamic range will be used by d
 
   ``handle`` here can be single ``TexposHandle`` or an array of ``TexposHandle``.
   Deletes all metadata and texture(s) related to the given handle(s). The handles
-  become invalid after this call.
+  become invalid after this call. The memory is freed when the next frame is
+  rendered. Stop drawing a texture before you delete it: its ``texpos`` is
+  left empty until a texture made later is given it. Most of DF's drawing skips an
+  empty ``texpos``, but the anchored layers (``screentexpos_anchored`` and
+  ``screentexpos_top_anchored``) do not.
 
 
 Filesystem module
@@ -3792,6 +3808,12 @@ For the internal preference values, be aware that setting the values via these
 functions will not persist the choice across program invocations. You must set
 preferences via the `control-panel` or `gui/control-panel` interfaces for that.
 
+* ``dfhack.internal.numberToStringWithoutLocale(number)``
+
+  Returns the same text as ``tostring(number)``, but always with ``.`` as the
+  decimal point. ``tostring`` uses the decimal point of the system locale (e.g.,
+  ``0,5`` on German systems).
+
 .. _lua-core-context:
 
 Core interpreter context
@@ -3818,6 +3840,15 @@ Core context specific functions:
   and cannot be queued until it is loaded again.
   Returns the timer id, or *nil* if unsuccessful due to
   world being unloaded.
+
+* ``dfhack.timeout_until(tick,callback)``
+
+  Arranges for the callback to be called once the in-game
+  tick count (``df.global.world.frame_counter``) reaches
+  the specified value. The timer is canceled when the
+  world is unloaded, and cannot be queued until it is
+  loaded again. Returns the timer id, or *nil* if
+  unsuccessful due to world being unloaded.
 
 * ``dfhack.timeout_active(id[,new_callback])``
 
@@ -3964,6 +3995,9 @@ environment by the mandatory init file dfhack.lua:
 * ``printall_recurse(obj)``
 
   If the argument is a lua table or DF object reference, prints all fields recursively.
+  The fields of untagged unions are not printed since only one member of such a
+  union is live at a time and there is no way to identify which one, so
+  accessing any other member is undefined behavior.
 
 * ``copyall(obj)``
 
@@ -6418,7 +6452,7 @@ It has the following attributes:
 
 The displayed text is refreshed and rewrapped whenever the widget bounds change.
 To force a refresh (to pick up changes in the string that ``text_to_wrap``
-returns, for example), all ``updateLayout()`` on this widget or on a widget that
+returns, for example), call ``updateLayout()`` on this widget or on a widget that
 contains this widget.
 
 TooltipLabel class
@@ -7899,7 +7933,7 @@ loaded. For example::
     state = state or get_default_state()
 
     dfhack.onStateChange[GLOBAL_KEY] = function(sc)
-        if sc ~= SC_MAP_LOADED or df.global.gamemode ~= df.game_mode.DWARF then
+        if sc ~= SC_MAP_LOADED or not dfhack.world.isFortressMode() then
             return
         end
         -- retrieve state saved in game. merge with default state so config

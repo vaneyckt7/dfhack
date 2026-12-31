@@ -46,6 +46,7 @@ POSSIBILITY OF SUCH DAMAGE.
 #include <stdio.h>
 #include <fcntl.h>
 #include <io.h>
+#include <atomic>
 #include <iostream>
 #include <fstream>
 #include <istream>
@@ -73,6 +74,7 @@ namespace DFHack
             rawmode = 0;
             console_in = 0;
             console_out = 0;
+            exiting = false;
             ConsoleWindow = 0;
             default_attributes = 0;
             state = con_unclaimed;
@@ -169,46 +171,30 @@ namespace DFHack
             blankout(tmp, inf.dwSize.X, 0, inf.dwCursorPosition.Y);
             free(tmp);
             COORD coord = {0, inf.dwCursorPosition.Y}; // Windows uses 0-based coordinates
-            SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), coord);
+            SetConsoleCursorPosition(console_out, coord);
         }
         void gotoxy(int x, int y)
         {
             COORD coord = {(SHORT)(x-1), (SHORT)(y-1)}; // Windows uses 0-based coordinates
-            SetConsoleCursorPosition(GetStdHandle(STD_OUTPUT_HANDLE), coord);
+            SetConsoleCursorPosition(console_out, coord);
         }
 
         void color(int index)
         {
-            HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
-            SetConsoleTextAttribute(hConsole, index == COLOR_RESET ? default_attributes : index);
+            SetConsoleTextAttribute(console_out, index == COLOR_RESET ? default_attributes : index);
         }
 
         void reset_color( void )
         {
-            HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
-            SetConsoleTextAttribute(hConsole, default_attributes);
+            SetConsoleTextAttribute(console_out, default_attributes);
         }
 
         void cursor(bool enable)
         {
-            if(enable)
-            {
-                HANDLE hConsoleOutput;
-                CONSOLE_CURSOR_INFO structCursorInfo;
-                hConsoleOutput = GetStdHandle( STD_OUTPUT_HANDLE );
-                GetConsoleCursorInfo( hConsoleOutput, &structCursorInfo ); // Get current cursor size
-                structCursorInfo.bVisible = TRUE;
-                SetConsoleCursorInfo( hConsoleOutput, &structCursorInfo );
-            }
-            else
-            {
-                HANDLE hConsoleOutput;
-                CONSOLE_CURSOR_INFO structCursorInfo;
-                hConsoleOutput = GetStdHandle( STD_OUTPUT_HANDLE );
-                GetConsoleCursorInfo( hConsoleOutput, &structCursorInfo ); // Get current cursor size
-                structCursorInfo.bVisible = FALSE;
-                SetConsoleCursorInfo( hConsoleOutput, &structCursorInfo );
-            }
+            CONSOLE_CURSOR_INFO structCursorInfo;
+            GetConsoleCursorInfo( console_out, &structCursorInfo ); // Get current cursor size
+            structCursorInfo.bVisible = enable ? TRUE : FALSE;
+            SetConsoleCursorInfo( console_out, &structCursorInfo );
         }
 
         void blankout(const char* str, size_t len, int x, int y)
@@ -222,10 +208,7 @@ namespace DFHack
         {
             COORD pos = { (SHORT)x, (SHORT)y };
             DWORD count = 0;
-            CONSOLE_SCREEN_BUFFER_INFO inf = { 0 };
-            GetConsoleScreenBufferInfo(console_out, &inf);
-            SetConsoleCursorPosition(console_out, pos);
-            WriteConsoleA(console_out, str, len, &count, NULL);
+            WriteConsoleOutputCharacterA(console_out, str, len, pos, &count);
         }
 
         void prompt_refresh()
@@ -236,9 +219,9 @@ namespace DFHack
             size_t len = raw_buffer.size();
             int cooked_cursor = raw_cursor;
 
-            if (plen + cooked_cursor > cols)
+            if (plen + cooked_cursor > (cols-1))
             {
-                int adj = std::min(plen + cooked_cursor - cols, len);
+                int adj = std::min(plen + cooked_cursor - (cols-1), len);
                 buf += adj;
                 len -= adj;
                 cooked_cursor -= adj;
@@ -286,11 +269,12 @@ namespace DFHack
                 INPUT_RECORD rec;
                 DWORD count;
                 lock->unlock();
-                if (ReadConsoleInputA(console_in, &rec, 1, &count) == 0) {
-                    lock->lock();
-                    return Console::SHUTDOWN;
-                }
+                // shutdown() queues a dummy input record to wake this read;
+                // the exiting flag distinguishes the wake from real input.
+                BOOL success = ReadConsoleInputA(console_in, &rec, 1, &count);
                 lock->lock();
+                if (exiting || !success)
+                    return Console::SHUTDOWN;
                 if (rec.EventType != KEY_EVENT || !rec.Event.KeyEvent.bKeyDown)
                     continue;
                 switch (rec.Event.KeyEvent.wVirtualKeyCode)
@@ -396,6 +380,7 @@ namespace DFHack
         int rawmode;
         HANDLE console_in;
         HANDLE console_out;
+        std::atomic<bool> exiting;
         HWND ConsoleWindow;
         HWND MainWindow;
         WORD default_attributes;
@@ -419,12 +404,17 @@ namespace DFHack
 Console::Console()
 {
     d = 0;
-    wlock = 0;
     inited = false;
+    wlock = new std::recursive_mutex();
 }
 
 Console::~Console()
 {
+    assert(!inited);
+    if (wlock)
+        delete wlock;
+    if (d)
+        delete d;
 }
 /*
 // DOESN'T WORK - locks up DF!
@@ -478,7 +468,6 @@ bool Console::init(bool)
     // not be mutated or freed.
     d->console_owned = AllocConsole() != FALSE;
     d->ConsoleWindow = GetConsoleWindow();
-    wlock = new std::recursive_mutex();
     if (d->console_owned)
     {
         HMENU  hm = GetSystemMenu(d->ConsoleWindow,false);
@@ -491,32 +480,54 @@ bool Console::init(bool)
     SetConsoleCP(CP_UTF8);
     SetConsoleOutputCP(CP_UTF8);
 
+    // Get console handles. When we own the console we open CONOUT$/CONIN$
+    // directly: the process standard handles may be valid but point
+    // elsewhere (e.g. inherited from a parent shell, or rebound to the
+    // stdout.log/stderr.log files by our earlier freopen calls), and
+    // AllocConsole does not replace valid handles. Using the standard
+    // handles there would write all console output to the wrong target.
+    if (d->console_owned)
+    {
+        d->console_out = CreateFileA("CONOUT$", GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        d->console_in = CreateFileA("CONIN$", GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        // fix up the standard handles to match, so anything else that uses
+        // them (e.g. system("cls") below) also reaches the real console
+        SetStdHandle(STD_OUTPUT_HANDLE, d->console_out);
+        SetStdHandle(STD_ERROR_HANDLE, d->console_out);
+        SetStdHandle(STD_INPUT_HANDLE, d->console_in);
+    }
+    else
+    {
+        d->console_out = GetStdHandle(STD_OUTPUT_HANDLE);
+        d->console_in = GetStdHandle(STD_INPUT_HANDLE);
+    }
+
     // set the screen buffer to be big enough to let us scroll text
-    GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &coninfo);
+    GetConsoleScreenBufferInfo(d->console_out, &coninfo);
     d->default_attributes = coninfo.wAttributes;
     if (d->console_owned)
     {
         coninfo.dwSize.Y = MAX_CONSOLE_LINES;  // How many lines do you want to have in the console buffer
-        SetConsoleScreenBufferSize(GetStdHandle(STD_OUTPUT_HANDLE), coninfo.dwSize);
+        SetConsoleScreenBufferSize(d->console_out, coninfo.dwSize);
     }
 
     // redirect unbuffered STDOUT to the console
-    d->console_out = GetStdHandle(STD_OUTPUT_HANDLE);
     lStdHandle = (intptr_t)d->console_out;
     hConHandle = _open_osfhandle(lStdHandle, _O_TEXT);
     d->dfout_C = _fdopen( hConHandle, "w" );
     setvbuf( d->dfout_C, NULL, _IONBF, 0 );
 
     // redirect unbuffered STDIN to the console
-    d->console_in = GetStdHandle(STD_INPUT_HANDLE);
     lStdHandle = (intptr_t)d->console_in;
     hConHandle = _open_osfhandle(lStdHandle, _O_TEXT);
     fp = _fdopen( hConHandle, "r" );
     *stdin = *fp;
     setvbuf( stdin, NULL, _IONBF, 0 );
-    GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&oldMode);
+    GetConsoleMode(d->console_in,&oldMode);
     newMode = oldMode | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT;
-    SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),newMode);
+    SetConsoleMode(d->console_in,newMode);
     SetConsoleCtrlHandler(NULL,true);
     std::ios::sync_with_stdio();
 
@@ -535,8 +546,17 @@ bool Console::init(bool)
 // FIXME: looks awfully empty, doesn't it?
 bool Console::shutdown(void)
 {
-    assert(inited);
+    if (!inited)
+        return true;
+    d->exiting = true;
     std::lock_guard<std::recursive_mutex> lock{*wlock};
+    // Wake any thread blocked in ReadConsoleInputA by queueing a dummy
+    // input record, so it is no longer inside a console call and can
+    // observe the exiting flag before we detach the console below.
+    INPUT_RECORD rec = { 0 };
+    rec.EventType = FOCUS_EVENT;
+    DWORD written;
+    WriteConsoleInputA(d->console_in, &rec, 1, &written);
     if (d->console_owned)
     {
         FreeConsole();
@@ -582,6 +602,8 @@ void Console::add_text(color_value color, const std::string &text)
     std::lock_guard<std::recursive_mutex> lock{*wlock};
     if (inited)
         d->print_text(color, text);
+    else
+        fwrite(text.data(), 1, text.size(), stderr);
 }
 
 int Console::get_columns(void)

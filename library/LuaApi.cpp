@@ -319,7 +319,7 @@ static int dfhack_persistent_get_data_string(lua_State *L, get_data_fn get_data)
 
 typedef PersistentDataItem (*raw_get_data_fn)(const string &, bool);
 
-static int dfhack_persistent_save_data_string(lua_State *L, raw_get_data_fn get_data) {
+static int dfhack_persistent_save_data_string(lua_State *L, raw_get_data_fn get_data, bool (*can_save)() = nullptr) {
     CoreSuspender suspend;
 
     const char *key = lua_tostring(L, 1);
@@ -328,6 +328,8 @@ static int dfhack_persistent_save_data_string(lua_State *L, raw_get_data_fn get_
     const char *str = lua_tostring(L, 2);
     if (!str)
         luaL_argerror(L, 2, "no data string specified");
+    if (can_save && !can_save())
+        return 0;
 
     PersistentDataItem data = get_data(key, true);
     if (!data.isValid())
@@ -354,7 +356,8 @@ static int dfhack_persistent_get_site_data_string(lua_State *L) {
 }
 
 static int dfhack_persistent_save_site_data_string(lua_State *L) {
-    return dfhack_persistent_save_data_string(L, World::GetPersistentSiteData);
+    // with no site to save to, e.g. in the arena, saving does nothing
+    return dfhack_persistent_save_data_string(L, World::GetPersistentSiteData, World::IsSiteLoaded);
 }
 
 static int dfhack_persistent_delete_site_data(lua_State *L) {
@@ -4029,6 +4032,20 @@ static int internal_getPreferredNumberFormat(lua_State *L) {
     return 1;
 }
 
+// Same text as Lua's tostring(number), but the decimal point is '.' in every locale: fmt ignores the locale.
+static int internal_numberToStringWithoutLocale(lua_State *L) {
+    if (lua_isinteger(L, 1)) {
+        Lua::Push(L, fmt::format("{}", lua_tointeger(L, 1)));
+        return 1;
+    }
+    string text = fmt::format("{:.14g}", luaL_checknumber(L, 1));
+    // like tostring, write a whole float as "5.0", so it is read back as a float
+    if (text.find_first_not_of("-0123456789") == string::npos)
+        text += ".0";
+    Lua::Push(L, text);
+    return 1;
+}
+
 static const LuaWrapper::FunctionReg dfhack_internal_module[] = {
     WRAP(getImageBase),
     WRAP(getRebaseDelta),
@@ -4783,6 +4800,7 @@ static const luaL_Reg dfhack_internal_funcs[] = {
     { "setArmokTools", internal_setArmokTools },
     { "getPerfCounters", internal_getPerfCounters },
     { "getPreferredNumberFormat", internal_getPreferredNumberFormat },
+    { "numberToStringWithoutLocale", internal_numberToStringWithoutLocale },
     { "getClipboardTextCp437Multiline", internal_getClipboardTextCp437Multiline },
     { NULL, NULL }
 };

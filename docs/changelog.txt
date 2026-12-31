@@ -37,7 +37,6 @@ Template for new versions:
 ## Misc Improvements
 
 ## Documentation
-- ``export-world-map``: added more format conversion examples.
 
 ## API
 
@@ -61,16 +60,146 @@ Template for new versions:
 ## New Features
 
 ## Fixes
-- Fixed ``scriptmanager.getModStatePath()`` causing scripts to crash when called
-- `prospect`: don't warn about a missing magma sea in the pre-embark estimate when the world was generated without one
+- `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
+- `autochop`: clearing one burrow's settings no longer makes later burrows read or overwrite each other's settings (issue #5368)
+- `autochop`: burrow settings that older versions mixed up are repaired when the fort loads, so each burrow chops by the settings shown for it (issue #5368)
+- Translation: names and professions that start with an accented letter (e.g. ``é``, ``ö``) are now capitalized like DF does, instead of left lowercase (issue #2855)
+- `prospector`: ``prospect -s trees`` now lists the wood in trees instead of a total of 0 when shrubs are not also shown (issue #5347)
+- Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
+- `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
+- `buildingplan`: no longer tries to save its quick filters on loading an arena
+- Core: JSON written from Lua (``dfhack.persistent.saveWorldData``/``saveSiteData``, ``json.encode``, config files) now always writes numbers with ``.`` as the decimal point; with a system locale such as Ukrainian or German, numbers like ``0.5`` were written as ``0,5``, so saved data could no longer be read, or read back wrong in a list (issue #6081)
+- ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+
+## Misc Improvements
+
+## Documentation
+- Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
+
+## API
+- ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+
+## Lua
+- ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+
+## Removed
+
+# 53.18-r1
+
+## New Tools
+- ``fastsaveload``: bypasses the FPS limiter while the game is saving or loading (the staged save/load screens clear ``enabler_flag::MAXFPS`` every frame; this re-asserts it while they are active)
+
+## New Features
+
+## Fixes
+- Core: Windows console now opens CONOUT$/CONIN$ directly instead of relying on inherited standard handles, fixing blank console output and a possible crash when DF is launched from a shell with redirected standard streams (issue #5972)
+- Core: running an alias from the console, a keybinding or over RPC no longer freezes the game when the game runs a command (e.g. from ``repeat`` or ``gui/launcher``) while the alias's command is waiting for the core
+- Core: unloading or reloading a plugin no longer deadlocks when the plugin's shutdown code waits for the core while the simulation thread is calling into the plugin (e.g. an overlay checking whether it is enabled)
+- Core: ``load``, ``unload`` and ``reload`` no longer deadlock against ``enable`` or ``require('plugins.x')`` run from another thread
+- Core: ``unload`` and ``reload`` run from within the game (``gui/launcher``, scripts, the hotkeys menu) or over RPC (e.g. ``dfhack-run``) now fail if the plugin is in use, e.g. by a remote client, instead of freezing the game or all RPC until that client disconnects, or for good; the reason is printed to the DFHack console
+- `overlay`: a plugin accessory Lua module that fails to load correctly now generates a diagnostic instead of breaking `overlay` entirely
+- Materials: change ``MaterialInfo::getToken()`` to report creature and plant materials in Bay12's canonical format (i.e. starting with CREATURE_MAT: and PLANT_MAT:, respectively)
+- Core: files that start with a UTF-8 byte order mark are now read correctly: mod ``info.txt`` files, script ``--@`` annotations and short help lines, ``.init`` files and other scripts run with `script`, ``dfhack-config/script-paths.txt``, and JSON config files read from Lua (e.g. ``overlay.json``)
+- `ls`: scripts that start with ``--@`` (or LuaLS ``---@``) annotations now take their short help from the first comment line after them instead of showing the annotation; scripts whose first line starts their help block now show the right short help, and `help` also shows their long help and tags
+- `help`: on Linux, scripts saved with Windows (CRLF) line endings now show their long help and tags
 
 ## Misc Improvements
 
 ## Documentation
 
 ## API
+- ``plugin_shutdown`` now runs with the core suspended (except during DFHack's own shutdown), after the plugin's commands, Lua functions and ``plugin_onupdate`` are disabled; it must not wait for a thread that is blocked on a ``CoreSuspender``
 
 ## Lua
+
+## Removed
+
+# 53.17-r2
+
+## New Tools
+
+## New Features
+
+## Fixes
+- ``Textures``: fixed use-after-free in ``deleteHandle``/``getTexposByHandle`` when the game clears dynamic texture slots during world load; texture bookkeeping now pairs one surface reference per raws slot and verifies slot ownership before touching it (#6045)
+- ``Textures``: ``deleteHandle`` no longer frees a texture while DF's render thread may be drawing it; the texture and the renderer's cached copies of it are freed before the next frame is drawn, and its texpos is given to the next texture made
+- `dfhack-run`: fixed crash on Windows when it cannot connect to DFHack (e.g. DF is not running); it now prints a diagnostic to stderr and exits with a nonzero status
+
+## Misc Improvements
+- Core: docs files generated by previous builds are now cleaned up automatically, so switching branches no longer breaks the build with missing-file errors
+- Core: performance tweaks in Lua identity handling: memoize last virtual identity lookup to provide a fast path for homogeneous loads; leverage the registry index's bidirectionality to speed metatable discovery; add a cache for identity to metatable lookups to enable userdata reuse
+- `tailor`: clothing needs are now computed from each unit's body plan instead of a fixed armor/pants/shoes list: dwarves get two shoes, units with any number of stance parts get appropriately many pairs of shoes, and helmets, gloves, and unusually-shaped citizens are covered too. Clothing types are chosen to maximize body coverage using their UBSTEP/LBSTEP/UPSTEP reach
+- `tailor`: pending manager orders now count toward clothing needs, so repeating ``tailor now`` no longer creates additional orders in other materials for needs that are already covered by an outstanding order
+
+## Documentation
+
+## API
+- ``Maps::getWalkableGroup``/``dfhack.maps.getWalkableGroup``: return type widened to ``uint32_t`` to match the game's 32-bit walkability group field; group ids above 65535 were previously truncated to 16 bits
+- ``Units::teleport``: forbid teleporting into walls. allow teleporting into fortifications, statues, and currently-passable parts of buildings that can change state (e.g. open doors, bridges).
+
+## Lua
+
+## Removed
+
+# 53.17-r1
+
+## New Tools
+
+## New Features
+- `autofarm`: farm plots can now be individually excluded from autofarm management via new controls on the farm plot information sheet, which also warn when a farm's crops are being managed by autofarm
+- `autofarm`: thresholds can now be assigned to specific growth products of a plant (e.g. ``BUSH_QUARRY:LEAVES``), so crops that are grown for their growth items can be farmed to a target amount of that product
+
+## Fixes
+- Core: Windows console editing will no longer move the cursor to the next line or scroll the screen when the length of the text being edited exceeds the screen width.
+- `autofarm`: farms that span multiple biomes are now handled correctly: crops that can grow in any of the farm's biomes can be assigned to the farm, instead of only using the biome of the farm's center tile
+- `labormanager`: the modern engine's labor-mismatch probe no longer enables unmanaged labors on idle units or specialists, and no longer re-probes postings that can never be claimed (#6028)
+- ``RemoteFortressReader``: ensured creature and caste names and caste descriptions in ``GetCreatureRaws``/``GetPartialCreatureRaws`` are transmitted in UTF-8 instead of CP437
+- ``Units::teleport`` don't teleport units (except ghosts) into walls or impassable parts of buildings; don't teleport into or out of hidden tiles.
+- ``Units::teleport`` teleport babies along with their mothers, teleport merchant wagon-riders with their wagons. don't break links between wagons & their riders.
+- ``Units::teleport`` when using teleport to separate a rider/carried unit from its mount/carrying unit, clean up the links between the two.
+- ``Units::teleport`` when using teleport to separate a dragged unit from a dragger unit, clean up the links between the two.
+
+## Misc Improvements
+- ``eventful``: ``onJobCompleted`` now fires for jobs that are deleted the same tick they complete (e.g. ``HarvestPlants``), detected via the worker's Job unit action timer
+- ``RemoteFortressReader``: ensured creature and caste names and caste descriptions in ``GetCreatureRaws``/``GetPartialCreatureRaws`` are transmitted in UTF-8 instead of CP437
+- ``Units::teleport`` can now remove units from cages & chains, and will cancel any associated uncage/unchain jobs.
+- ``Units::teleport`` when teleporting a merchant dragging a pack animal, also teleport the animal.
+
+## Documentation
+
+## API
+
+## Lua
+- ``dfhack.timeout_until``: new function to schedule a callback to run on a specified in-game tick
+
+## Removed
+
+# 53.16-r3
+
+## New Tools
+
+## New Features
+
+## Fixes
+- Fixed ``scriptmanager.getModStatePath()`` causing scripts to crash when called
+- Core: Windows console will no longer hang on close (on some builds of Windows)
+- ``dwarfmode.lua``: properly handle adventure arena look cursor
+- `prospect`: don't warn about a missing magma sea in the pre-embark estimate when the world was generated without one
+- ``Units::getProfessionName``, ``Units::getCasteProfessionName``: now detect arena adventurer for default race name
+- ``World::getAdventurer``: properly detect adventurer in arena mode
+
+## Misc Improvements
+- crash reports now include a Lua stack traceback when the game crashes while Lua code is executing (``crashlog/crash_*.txt`` on Linux, ``stderr.log`` on Windows)
+- `overlay`: errors raised by a bad C function result count or corrupted Lua call stack are now reported as Lua errors instead of crashing the game
+
+## Documentation
+- ``dfhack.world.isAdventureMode``: doesn't include adventurer arena, advise checking gamemode
+- ``export-world-map``: added more format conversion examples.
+
+## API
+
+## Lua
+- ``printall_recurse``: no longer recurses into untagged unions, which have no way to identify their live member; fixes crashes when printing structures that contain them, such as ``df.army_controller``
 
 ## Removed
 

@@ -236,6 +236,7 @@ namespace  DFHack
         std::map<std::string, RPCService*> plugin_services;
 
         void threadFn();
+        bool waitForRequest();
         ServerConnection(CActiveSocket* socket);
         ~ServerConnection();
 
@@ -250,10 +251,13 @@ namespace  DFHack
         static std::mutex access_;
         static bool blocked_;
         friend struct BlockGuard;
+        friend class ServerConnection;
 
     public:
 
         static std::future<bool> listen(int port);
         static void block();
+        // true while this thread serves an RPC request: it holds the lock every request takes
+        static bool servingRequest();
     };
 }

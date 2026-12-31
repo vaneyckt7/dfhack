@@ -139,13 +139,24 @@ namespace LuaWrapper {
     /**
     * Report an error while accessing a field (index = field name).
     */
-    [[noreturn]] void field_error(lua_State *state, int index, const char *err, const char *mode);
+    [[noreturn]] DFHACK_EXPORT void field_error(lua_State *state, int index, const char *err, const char *mode);
 
     /*
      * If is_method is true, these use UPVAL_TYPETABLE to save a hash lookup.
+     * If cacheable is true (the default), the pushed ref may be a shared
+     * canonical ref for (ptr, identity) held in a weak cache; callers
+     * that write per-ref metadata (field_info/tag_*) into the returned
+     * header must pass cacheable=false or substitute a private ref.
      */
-    void push_object_internal(lua_State *state, const type_identity *type, void *ptr, bool in_method = true);
-    void *get_object_internal(lua_State *state, const type_identity *type, int val_index, bool exact_type, bool in_method = true);
+    void push_object_internal(lua_State *state, const type_identity *type, void *ptr, bool in_method = true, bool cacheable = true);
+
+    /*
+     * Vectorized form of push_object_internal: materializes a run of
+     * same-declared-type object pointers as a fresh Lua array, reusing
+     * the per-identity ref cache described above.
+     */
+    void push_object_vector(lua_State *state, const type_identity *type, void *const *items, size_t count, bool addn = false);
+    DFHACK_EXPORT void *get_object_internal(lua_State *state, const type_identity *type, int val_index, bool exact_type, bool in_method = true);
 
     void push_adhoc_pointer(lua_State *state, void *ptr, const type_identity *target);
 
