@@ -12,6 +12,9 @@
         "Debuggers"
     ],
     "main": "./extension.js",
+    "activationEvents": [
+        "onDebugResolve:dfhack-lua"
+    ],
     "contributes": {
         "debuggers": [
             {

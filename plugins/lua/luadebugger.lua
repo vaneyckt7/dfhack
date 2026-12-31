@@ -810,7 +810,7 @@ local function unpatch_entry_points()
     end
     if saved.print then dfhack.BASE_G.print = saved.print end
     if saved.dfhack_print then dfhack.print = saved.dfhack_print end
-    saved = {}
+    -- keep `saved`: scripts may still hold the wrappers, which call through it
 end
 
 function activate()

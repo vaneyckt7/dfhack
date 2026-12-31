@@ -78,6 +78,7 @@ public:
 private:
     void accept_loop();
     void client_io_loop(std::unique_ptr<CActiveSocket> sock, uint32_t id);
+    bool send_all(CActiveSocket &sock, const std::string &data);
     void client_disconnected(uint32_t id);
 
     Mailbox inbound;   // complete DAP message bodies, socket -> lua
@@ -187,9 +188,9 @@ void DebugServer::accept_loop() {
             continue;
         }
 
-        sock->SetBlocking();
-        sock->SetReceiveTimeout(0, 50000);
-        sock->SetSendTimeout(0, 50000);
+        // clsocket's receive and send timeouts do not work on Windows: it passes
+        // a timeval where Windows expects milliseconds, so calls block forever
+        sock->SetNonblocking();
         uint32_t id = ++client_id;
         client_connected = true;
         needs_poll = true;
@@ -215,14 +216,18 @@ void DebugServer::client_io_loop(std::unique_ptr<CActiveSocket> sock, uint32_t i
             inbound.cv.notify_all();
             needs_poll = true;
         }
-        else if (n < 0) {
-            auto err = sock->GetSocketError();
-            if (err != CSimpleSocket::SocketTimedout &&
-                err != CSimpleSocket::SocketEwouldblock)
-                break;
+        else if (n == 0) {
+            break; // orderly close by peer
+        }
+        else if (sock->GetSocketError() != CSimpleSocket::SocketEwouldblock) {
+            break;
         }
         else {
-            break; // orderly close by peer
+            // nothing to read; wait for something to send, then look again
+            std::unique_lock<std::mutex> lk(outbound.m);
+            outbound.cv.wait_for(lk, std::chrono::milliseconds(10), [this]() {
+                return !outbound.queue.empty() || stopping.load();
+            });
         }
 
         // Drain outbound mailbox.
@@ -235,9 +240,7 @@ void DebugServer::client_io_loop(std::unique_ptr<CActiveSocket> sock, uint32_t i
                 msg = std::move(outbound.queue.front());
                 outbound.queue.pop_front();
             }
-            std::string framed = DapFramer::frame(msg);
-            if (sock->Send(reinterpret_cast<const uint8_t *>(framed.data()),
-                           framed.size()) <= 0) {
+            if (!send_all(*sock, DapFramer::frame(msg))) {
                 alive = false;
                 break;
             }
@@ -246,6 +249,24 @@ void DebugServer::client_io_loop(std::unique_ptr<CActiveSocket> sock, uint32_t i
 
     sock->Close();
     client_disconnected(id);
+}
+
+// Returns false if the connection failed or the server is stopping.
+bool DebugServer::send_all(CActiveSocket &sock, const std::string &data) {
+    size_t sent = 0;
+    while (sent < data.size()) {
+        if (stopping.load())
+            return false;
+        int32_t n = sock.Send(reinterpret_cast<const uint8_t *>(data.data()) + sent,
+                              data.size() - sent);
+        if (n > 0)
+            sent += n;
+        else if (sock.GetSocketError() == CSimpleSocket::SocketEwouldblock)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1)); // send buffer is full
+        else
+            return false;
+    }
+    return true;
 }
 
 void DebugServer::client_disconnected(uint32_t id) {
@@ -319,6 +340,7 @@ bool DebugServer::send(const std::string &msg) {
         std::lock_guard<std::mutex> lk(outbound.m);
         outbound.queue.push_back(msg);
     }
+    outbound.cv.notify_all();
     return true;
 }
 
@@ -363,6 +385,13 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     return CR_OK;
 }
 
+// Once the plugin is disabled, plugin_onupdate no longer runs, so call poll()
+// here to make the Lua side remove its hooks.
+static void stop_server(color_ostream &out) {
+    server.stop();
+    Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll");
+}
+
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
     if (enable == is_enabled)
         return CR_OK;
@@ -370,7 +399,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         if (!server.start(out, server.get_port() > 0 ? server.get_port() : DEFAULT_PORT))
             return CR_FAILURE;
     } else {
-        server.stop();
+        stop_server(out);
     }
     is_enabled = enable;
     return CR_OK;
@@ -399,7 +428,7 @@ static command_result luadebugger_cmd(color_ostream &out, std::vector<std::strin
         return CR_OK;
     }
     if (params[0] == "stop") {
-        server.stop();
+        stop_server(out);
         is_enabled = false;
         return CR_OK;
     }
