@@ -70,6 +70,7 @@ Template for new versions:
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
+- `sort`: the page for choosing the symbols of a noble or administrator now has a search box (issue #4455)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

@@ -161,3 +161,48 @@ function test.selecting_unit_centers_map()
     end
     expect.true_(matched)
 end
+
+function test.symbol_search_keeps_items_with_changed_choice()
+    local admin = df.global.game.main_interface.info.administrators
+    local vecs = {admin.cand_symbol, admin.cand_symbol_new_ind, admin.cand_symbol_is_symbol_of_ind, admin.cand_symbol_value}
+    local items = df.global.world.items.all
+    local names = {[items[0].id]='Ozor, The Subtleties (Pick)', [items[1].id]='\15copper spear\15', [items[2].id]='wood bucket'}
+    local plain_names = {[items[0].id]='iron pick', [items[1].id]='copper spear', [items[2].id]='wood bucket'}
+    local w = overlay.get_state().db['sort.candidates'].widget
+
+    local function expect_rows(rows)
+        for i,vec in ipairs(vecs) do
+            expect.eq(#rows, #vec)
+            for idx,row in ipairs(rows) do
+                expect.eq(row[i], vec[idx-1])
+            end
+        end
+    end
+
+    dfhack.with_finalize(function()
+        admin.assigning_symbol = false
+        for _,vec in ipairs(vecs) do vec:resize(0) end
+        w:reset()
+    end, function()
+        admin.assigning_symbol = true
+        for i,vec in ipairs(vecs) do
+            vec:assign(({{items[0], items[1], items[2]}, {-1, 0, -1}, {-1, 0, -1}, {100, 20, 10}})[i])
+        end
+        mock.patch({
+            {dfhack.items, 'getReadableDescription', function(item) return names[item.id] end},
+            {dfhack.items, 'getDescription', function(item) return plain_names[item.id] end},
+        }, function()
+            w:do_search('', true)
+            w:do_search('subtleties')
+            expect_rows{{items[0], -1, -1, 100}}
+            w:do_search('iron')
+            expect_rows{{items[0], -1, -1, 100}}
+            admin.cand_symbol_new_ind[0] = 0  -- choose the pick
+            w:do_search('copper')
+            expect_rows{{items[0], 0, -1, 100}, {items[1], 0, 0, 20}}
+            admin.cand_symbol_new_ind[0] = -1  -- undo the choice
+            w:do_search('')
+            expect_rows{{items[0], -1, -1, 100}, {items[1], 0, 0, 20}, {items[2], -1, -1, 10}}
+        end)
+    end)
+end
