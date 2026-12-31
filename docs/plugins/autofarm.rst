@@ -17,6 +17,11 @@ that appear on the farm plot information sheet. That sheet also provides a
 shortcut to `gui/autofarm`, a convenient UI for setting crop thresholds and
 enabling or disabling autofarm.
 
+If you choose crops yourself, click ``plant this crop in all seasons`` on the
+farm plot information sheet (or press :kbd:`Ctrl`:kbd:`e`) to copy the crop of
+the season you are looking at to every other season that it can grow in. Seasons
+that it cannot grow in keep their current crop.
+
 Usage
 -----
 

@@ -102,3 +102,30 @@ function test.get_data()
     expect.eq('table', type(data.growth_counts))
     expect.eq('table', type(data.excluded_farms))
 end
+
+function test.plant_in_all_seasons()
+    local plugin = require('plugins.autofarm')
+    local quarry_bush = find_plant('BUSH_QUARRY').index -- grows in every season except winter
+    local plump_helmet = find_plant('MUSHROOM_HELMET_PLUMP').index -- grows in every season
+    local farm = df.building_farmplotst:new()
+    dfhack.with_finalize(function() farm:delete() end, function()
+        local function plant_crops(crops)
+            for i, plant_id in ipairs(crops) do farm.plant_id[i-1] = plant_id end
+        end
+        local function expect_crops(crops)
+            for i, plant_id in ipairs(crops) do expect.eq(plant_id, farm.plant_id[i-1]) end
+        end
+
+        plant_crops{-1, quarry_bush, plump_helmet, plump_helmet}
+        plugin.plant_in_all_seasons(farm, df.season.Summer)
+        expect_crops{quarry_bush, quarry_bush, quarry_bush, plump_helmet}
+
+        plugin.plant_in_all_seasons(farm, df.season.Winter)
+        expect_crops{plump_helmet, plump_helmet, plump_helmet, plump_helmet}
+
+        -- a fallow season is not copied
+        plant_crops{-1, plump_helmet, -1, -1}
+        plugin.plant_in_all_seasons(farm, df.season.Spring)
+        expect_crops{-1, plump_helmet, -1, -1}
+    end)
+end

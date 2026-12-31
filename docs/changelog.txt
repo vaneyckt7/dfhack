@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `autofarm`: new ``plant this crop in all seasons`` button on the farm plot information sheet copies the crop of the shown season to the other seasons it can grow in (issue #4362)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
