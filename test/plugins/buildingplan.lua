@@ -3,7 +3,8 @@ config.target = 'buildingplan'
 
 local buildingplan = require('plugins.buildingplan')
 
-local function find_floor_pos()
+-- is_ok(pos) is an optional extra check
+local function find_floor_pos(is_ok)
     for _, unit in ipairs(df.global.world.units.active) do
         for dx = -4, 4 do
             for dy = -4, 4 do
@@ -12,7 +13,8 @@ local function find_floor_pos()
                 local block = dfhack.maps.getTileBlock(pos)
                 if tt and block
                         and df.tiletype.attrs[tt].shape == df.tiletype_shape.FLOOR
-                        and block.occupancy[pos.x % 16][pos.y % 16].building == 0 then
+                        and block.occupancy[pos.x % 16][pos.y % 16].building == 0
+                        and (not is_ok or is_ok(pos)) then
                     return pos
                 end
             end
@@ -101,6 +103,8 @@ function test.ignore_burrow()
             expect.eq(-1, buildingplan.getGlobalSettings().ignore_burrow)
             buildingplan.setIgnoreBurrow(burrows.next_id)
             expect.eq(-1, buildingplan.getGlobalSettings().ignore_burrow, 'a burrow that does not exist')
+        end)
+end
 
 function test.total_quality_counts_decorations()
     local iron = dfhack.matinfo.find('INORGANIC:IRON')
@@ -126,5 +130,82 @@ function test.total_quality_counts_decorations()
             expect.eq(total + 1, count_masterful(1))
             buildingplan.clearFilter(type, subtype, custom, index)
             expect.eq(0, buildingplan.getQualityFilter(type, subtype, custom, index).total)
+        end)
+end
+
+function test.open_space_only()
+    local open_pos
+    local floor_pos = find_floor_pos(function(pos)
+        open_pos = xyz2pos(pos.x, pos.y, pos.z + 1)
+        local tt = dfhack.maps.getTileType(open_pos)
+        return tt and df.tiletype.attrs[tt].shape == df.tiletype_shape.EMPTY
+            and dfhack.buildings.checkFreeTiles(pos, xy2pos(1, 1))
+            and dfhack.buildings.checkFreeTiles(open_pos, xy2pos(1, 1))
+    end)
+    expect.ne(nil, floor_pos, 'test needs a free floor tile under open space')
+    local uibs, mi = df.global.buildreq, df.global.game.main_interface
+    local planner = require('plugins.buildingplan.planneroverlay').PlannerOverlay{}
+    local toggle = planner.subviews.open_space_only
+    local old = {type=uibs.building_type, subtype=uibs.building_subtype, custom=uibs.custom_type,
+        pos=copyall(uibs.pos), selection_pos=copyall(uibs.selection_pos), mode=mi.bottom_mode_selected}
+    dfhack.with_finalize(
+        function()
+            toggle:setOption(false, true)
+            uibs.building_type, uibs.building_subtype, uibs.custom_type = old.type, old.subtype, old.custom
+            uibs.pos, uibs.selection_pos = old.pos, old.selection_pos
+            mi.bottom_mode_selected = old.mode
+            for _, pos in ipairs{floor_pos, open_pos} do
+                local bld = dfhack.buildings.findAtTile(pos)
+                if bld then dfhack.buildings.deconstruct(bld) end
+            end
+        end,
+        function()
+            uibs.building_type, uibs.custom_type = df.building_type.Construction, -1
+            uibs.building_subtype = df.construction_type.Floor
+            uibs.selection_pos, uibs.pos = floor_pos, open_pos
+
+            local item = planner.subviews.item1
+            item:get_item_line_text()
+            expect.eq(2, item.quantity)
+
+            toggle:setOption(true, true)
+            item:get_item_line_text()
+            expect.eq(1, item.quantity)
+
+            -- the option is hidden for other constructions, so it must not affect them
+            uibs.building_subtype = df.construction_type.Wall
+            item:get_item_line_text()
+            expect.eq(2, item.quantity)
+
+            uibs.building_subtype = df.construction_type.Floor
+            mi.bottom_mode_selected = df.main_bottom_mode_type.BUILDING_PLACEMENT
+            planner:overlay_onupdate()
+            expect.true_(toggle:getOptionValue())
+
+            -- the item and filter screens leave placement too, but the option must stay on until they close
+            mi.bottom_mode_selected = df.main_bottom_mode_type.NONE
+            planner:save_placement()
+            planner:overlay_onupdate()
+            expect.true_(toggle:getOptionValue())
+            planner:restore_placement()
+            planner.filter_screen = {isActive=function() return true end}
+            planner:overlay_onupdate()
+            expect.true_(toggle:getOptionValue())
+            planner.filter_screen = nil
+
+            -- leaving placement turns the option off
+            planner:overlay_onupdate()
+            item:get_item_line_text()
+            expect.eq(2, item.quantity)
+            local hollow = planner.subviews.hollow
+            hollow:setOption(true)
+            planner:overlay_onupdate()
+            expect.false_(hollow:getOptionValue())
+
+            toggle:setOption(true, true)
+            planner:place_building{x1=floor_pos.x, y1=floor_pos.y, z1=floor_pos.z,
+                x2=open_pos.x, y2=open_pos.y, z2=open_pos.z, width=1, height=1}
+            expect.nil_(dfhack.buildings.findAtTile(floor_pos))
+            expect.ne(nil, dfhack.buildings.findAtTile(open_pos))
         end)
 end

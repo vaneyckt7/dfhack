@@ -142,6 +142,10 @@ top and bottom of a stairwell. Also, unlike other buildings, it is ok if some
 tiles selected in the construction area are not appropriate for building. For
 example, if you want to fill an area with flooring, you can select the entire
 area, and any tiles with existing buildings or walls will simply be skipped.
+When building floors, you can also toggle "Open space only" (or hit :kbd:`o`)
+to skip every tile that already has something to stand on, natural or
+constructed. This is handy for finding and covering holes in the ground, such
+as those left by a cave-in. The tops of ramps count as open space.
 
 Some building types will have other options available as well, such as a
 selector for how many weapons you want in weapon traps or whether you want to

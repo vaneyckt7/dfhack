@@ -73,6 +73,7 @@ Template for new versions:
 - `preserve-rooms`: citizens who leave the map now keep their rooms, instead of the rooms being given to their spouse or disabled (issue #5189)
 - `dig-now`: natural tiles above constructions can now be channeled, with the same result as when a miner does it (issue #4355)
 - `dig-now`: channeling into a ramp or an open area below now leaves a ramp top above the ramp and updates the light/outside flags of the tiles below
+- `buildingplan`: "Hollow area" now turns off however you leave building placement, not only on Esc or right click
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - `dig-now`: digging a tile with grass, cavern moss, a pool, a river, driftwood, or ashes now leaves bare soil or stone, like DF does, instead of a grassy or "underworld gate" tile (issue #4287)
 - `dig-now`: constructed ramps, sloping tree trunks, and roots are no longer destroyed when the last wall next to them is dug
@@ -95,6 +96,7 @@ Template for new versions:
 - `help`, `ls`, `gui/launcher`: a script added while the game is running shows up with its help text once it has been run (issue #5079)
 - `clean`: new ``only`` option for ``clean map`` that removes just the kinds of spatter you name, and new ``leaves`` and ``blood`` options, e.g. ``clean map only leaves`` (issue #5273)
 - `buildingplan`: the item quality filter can now go by total quality, which counts decorations, instead of only the item's own quality
+- `buildingplan`: new "Open space only" option when placing constructed floors, for covering holes without also flooring the ground around them (issue #5016)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
