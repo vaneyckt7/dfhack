@@ -923,7 +923,7 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
         config.set_bool(CONFIG_PREVENT_BLOCKING, true);
     }
 
-    is_enabled = config.get_bool(CONFIG_IS_ENABLED);
+    is_enabled = World::isFortressMode() && config.get_bool(CONFIG_IS_ENABLED);
     suspendmanager_instance->prevent_blocking = config.get_bool(CONFIG_PREVENT_BLOCKING);
     DEBUG(control,out).print("loading persisted state: enabled is {} / prevent_blocking is {}\n",
                             is_enabled ? "true" : "false",

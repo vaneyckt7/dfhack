@@ -109,7 +109,7 @@ DFhackCExport command_result plugin_load_site_data(color_ostream &out)
     wdm.reset();
     init_labor_to_skill();
 
-    is_enabled = config_flag(CF_ENABLED);
+    is_enabled = World::isFortressMode() && config_flag(CF_ENABLED);
     active_engine = NULL;
     if (is_enabled)
         activate_mode(out, engine_mode());
@@ -126,8 +126,8 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &out,
         modern_engine.map_unload();
         monitor_engine.map_unload();
         active_engine = NULL;
-        // is_enabled stays set; CF_ENABLED persists the user's intent and
-        // plugin_load_site_data will re-enable the engine on the next map
+        // CF_ENABLED persists the user's intent; plugin_load_site_data reads it on the next map
+        is_enabled = false;
     }
     return CR_OK;
 }

@@ -609,7 +609,7 @@ public:
 
         cfg_enabled = World::GetPersistentSiteData("autofarm/enabled");
         if (cfg_enabled.isValid())
-            enabled = cfg_enabled.ival(0) != 0;
+            enabled = World::isFortressMode() && cfg_enabled.ival(0) != 0;
         else {
             cfg_enabled = World::AddPersistentSiteData("autofarm/enabled");
             cfg_enabled.ival(0) = enabled;

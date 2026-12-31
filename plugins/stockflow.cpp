@@ -40,7 +40,7 @@ public:
     }
 
     bool reset(color_ostream &out, bool load) {
-        if (load) {
+        if (load && World::isFortressMode()) {
             return initialized = command_method("initialize_world", out);
         } else if (initialized) {
             initialized = false;

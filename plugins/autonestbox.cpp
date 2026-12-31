@@ -93,7 +93,7 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
     // we have to copy our enabled flag into the global plugin variable, but
     // all the other state we can directly read/modify from the persistent
     // data structure.
-    is_enabled = config.get_bool(CONFIG_IS_ENABLED);
+    is_enabled = World::isFortressMode() && config.get_bool(CONFIG_IS_ENABLED);
     DEBUG(control,out).print("loading persisted enabled state: {}\n",
                             is_enabled ? "true" : "false");
     did_complain = false;
