@@ -1415,7 +1415,7 @@ static const LuaWrapper::FunctionReg dfhack_module[] = {
     WRAP(isWorldLoaded),
     WRAP(isMapLoaded),
     WRAP(isSiteLoaded),
-    WRAPN(Translation, Translation::translateName), // left for backward compatibility
+    WRAPN(TranslateName, Translation::translateName), // left for backward compatibility
     WRAP(df2utf),
     WRAP(utf2df),
     WRAP(df2console),
@@ -3199,6 +3199,7 @@ static bool burrows_setAssignedBlockTile(df::burrow *burrow, df::map_block *bloc
 }
 
 static const LuaWrapper::FunctionReg dfhack_burrows_module[] = {
+    WRAPM(Burrows, getName),
     WRAPM(Burrows, findByName),
     WRAPM(Burrows, clearUnits),
     WRAPM(Burrows, isAssignedUnit),

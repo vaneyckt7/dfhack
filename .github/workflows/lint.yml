@@ -45,6 +45,9 @@ jobs:
     - name: Check for missing documentation
       if: always()
       run: python ci/script-docs.py
+    - name: Check for missing Lua API documentation
+      if: always()
+      run: python ci/check-lua-api-docs.py
     - name: Check Lua syntax
       if: always()
       run: python ci/script-syntax.py --ext=lua --cmd="luac5.3 -p" --github-actions

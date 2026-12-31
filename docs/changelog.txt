@@ -77,6 +77,8 @@ Template for new versions:
 - `script-manager`: scripts in a mod's ``scripts_modactive`` folder are loaded again each time a world with the mod is loaded, also on Windows and also those in ``internal`` folders (issue #5469)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - ``dfhack.gui.showPopupAnnouncement``: popups no longer show the portrait left over from an earlier popup
+- ``dfhack.burrows.getName``: now available in Lua, as documented
+- ``dfhack.TranslateName``: works again as the old name of ``dfhack.translation.translateName``
 
 ## Misc Improvements
 - Most DFHack search boxes and the `sort` search overlays: put double quotes around words to match them as one phrase, e.g. ``"urist ur"`` finds Urist Urirur but not every Urist (issue #5336)
@@ -87,6 +89,7 @@ Template for new versions:
 - `modding-guide`: explain when DFHack loads the scripts of a mod and how a mod starts and stops by itself; fix the example mod so it also works after the first world (issue #5469)
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
 - `cleanconst`: explain why some construction items stay in the stocks, and that building in the same tile as a cleaned construction loses its item (issue #5745)
+- Lua API: documented the functions in the C++ module tables that were missing, e.g. those of ``dfhack.designations``; a lint check now reports new ones
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
