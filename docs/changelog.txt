@@ -70,6 +70,7 @@ Template for new versions:
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
+- `clean`: new ``only`` option for ``clean map`` that removes just the kinds of spatter you name, and new ``leaves`` and ``blood`` options, e.g. ``clean map only leaves`` (issue #5273)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

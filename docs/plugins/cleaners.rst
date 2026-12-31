@@ -26,6 +26,7 @@ Usage
 ::
 
     clean all|map|items|units|plants [<options>]
+    clean map only <options>
     spotclean
 
 By default, cleaning the map leaves mud and snow alone. Note that cleaning units
@@ -47,6 +48,10 @@ Examples
 ``clean map mud item snow``
     Removes all spatter, including mud, leaves, and snow from map tiles. Farm
     plots will retain their mud.
+``clean map only leaves``
+    Remove fallen leaves from map tiles and nothing else.
+``clean map only blood``
+    Remove blood from map tiles, but leave vomit, leaves, and other spatter.
 
 Options
 -------
@@ -56,6 +61,15 @@ When cleaning the map, you can specify extra options for extra cleaning:
 ``mud``
     Also remove mud.
 ``item``
-    Also remove item spatter, like fallen leaves and flowers.
+    Also remove item spatter, like fallen leaves, flowers, and fruit.
+``leaves``
+    Also remove fallen leaves, but no other item spatter.
 ``snow``
     Also remove snow coverings.
+``only``
+    Remove only the kinds of spatter that are named by the other options. Can
+    only be used with ``clean map``.
+``blood``
+    Remove blood. Since blood is always removed without ``only``, this option
+    can only be used together with ``only``. It does not match the other fluids
+    that creatures can bleed, such as ichor and goo.
