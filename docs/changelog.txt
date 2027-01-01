@@ -70,6 +70,8 @@ Template for new versions:
 - Translation: names and professions that start with an accented letter (e.g. ``é``, ``ö``) are now capitalized like DF does, instead of left lowercase (issue #2855)
 - `prospector`: ``prospect -s trees`` now lists the wood in trees instead of a total of 0 when shrubs are not also shown (issue #5347)
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
+- `forceequip`: the reason why nothing was equipped is now shown in `gui/launcher` instead of only in the DFHack console (issue #5236)
+- `forceequip`: forbidden items are now skipped, as documented
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - `buildingplan`: in the filter dialog, enabling a material type now also selects its materials when specific materials are already selected (issue #3279)
@@ -88,6 +90,7 @@ Template for new versions:
 - `orders`: imported orders now always have to be validated by the manager again, and orders for reactions that don't exist in the current world (e.g. for another world's instruments) are skipped; exported files no longer contain the validated and active status (issue #4096)
 - `orders`: ``orders import`` now skips orders for items and reactions that your civilization doesn't know how to make, and prints which ones (issue #5618)
 - `logistics`: stockpiles with both autotrade and autoforbid enabled now keep their items forbidden until a caravan comes, then unforbid them and mark them for trade (issue #5846)
+- `forceequip`: can now equip the selected unit, without the keyboard cursor (issue #5236)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

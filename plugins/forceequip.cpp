@@ -17,6 +17,7 @@
 #include "modules/Gui.h"
 #include "modules/Items.h"
 #include "modules/Materials.h"
+#include "modules/Units.h"
 #include "DataDefs.h"
 #include "df/item.h"
 #include "df/itemdef.h"
@@ -69,18 +70,18 @@ DFhackCExport command_result plugin_shutdown ( color_ostream &out )
     return CR_OK;
 }
 
-static bool moveToInventory(df::item *item, df::unit *unit, df::body_part_raw * targetBodyPart, bool ignoreRestrictions, int multiEquipLimit, bool verbose)
+static bool moveToInventory(color_ostream &out, df::item *item, df::unit *unit, df::body_part_raw * targetBodyPart, bool ignoreRestrictions, int multiEquipLimit, bool verbose)
 {
     // Step 1: Check for anti-requisite conditions
     df::unit * itemOwner = Items::getOwner(item);
     if (ignoreRestrictions)
     {
         // If the ignoreRestrictions cmdline switch was specified, then skip all of the normal preventative rules
-        if (verbose) { DEBUG(log).print("Skipping integrity checks...\n"); }
+        if (verbose) { DEBUG(log, out).print("Skipping integrity checks...\n"); }
     }
     else if(!item->isClothing() && !item->isArmorNotClothing())
     {
-        if (verbose) { WARN(log).print("Item {} is not clothing or armor; it cannot be equipped.  Please choose a different item (or use the Ignore option if you really want to equip an inappropriate item).\n", item->id); }
+        if (verbose) { WARN(log, out).print("Item {} is not clothing or armor; it cannot be equipped.  Please choose a different item (or use the Ignore option if you really want to equip an inappropriate item).\n", item->id); }
         return false;
     }
     else if (item->getType() != df::enums::item_type::GLOVES &&
@@ -90,22 +91,22 @@ static bool moveToInventory(df::item *item, df::unit *unit, df::body_part_raw * 
         item->getType() != df::enums::item_type::SHOES &&
         !targetBodyPart)
     {
-        if (verbose) { WARN(log).print("Item {} is of an unrecognized type; it cannot be equipped (because the module wouldn't know where to put it).\n", item->id); }
+        if (verbose) { WARN(log, out).print("Item {} is of an unrecognized type; it cannot be equipped (because the module wouldn't know where to put it).\n", item->id); }
         return false;
     }
     else if (itemOwner && itemOwner->id != unit->id)
     {
-        if (verbose) { WARN(log).print("Item {} is owned by someone else.  Equipping it on this unit is not recommended.  Please use DFHack's Confiscate plugin, choose a different item, or use the Ignore option to proceed in spite of this warning.\n", item->id); }
+        if (verbose) { WARN(log, out).print("Item {} is owned by someone else.  Equipping it on this unit is not recommended.  Please use DFHack's Confiscate plugin, choose a different item, or use the Ignore option to proceed in spite of this warning.\n", item->id); }
         return false;
     }
     else if (item->flags.bits.in_inventory)
     {
-        if (verbose) { WARN(log).print("Item {} is already in a unit's inventory.  Direct inventory transfers are not recommended; please move the item to the ground first (or use the Ignore option).\n", item->id); }
+        if (verbose) { WARN(log, out).print("Item {} is already in a unit's inventory.  Direct inventory transfers are not recommended; please move the item to the ground first (or use the Ignore option).\n", item->id); }
         return false;
     }
     else if (item->flags.bits.in_job)
     {
-        if (verbose) { WARN(log).print("Item {} is reserved for use in a queued job.  Equipping it is not recommended, as this might interfere with the completion of vital jobs.  Use the Ignore option to ignore this warning.\n", item->id); }
+        if (verbose) { WARN(log, out).print("Item {} is reserved for use in a queued job.  Equipping it is not recommended, as this might interfere with the completion of vital jobs.  Use the Ignore option to ignore this warning.\n", item->id); }
         return false;
     }
 
@@ -132,55 +133,55 @@ static bool moveToInventory(df::item *item, df::unit *unit, df::body_part_raw * 
         else if (bpIndex < unit->body.body_plan->body_parts.size())
         {
             // The current body part is not the one that was specified in the function call, but we can keep searching
-            if (verbose) { WARN(log).print("Found bodypart {}; not a match; continuing search.\n", currPart->token); }
+            if (verbose) { WARN(log, out).print("Found bodypart {}; not a match; continuing search.\n", currPart->token); }
             continue;
         }
         else
         {
             // The specified body part has not been found, and we've reached the end of the list.  Report failure.
-            if (verbose) { WARN(log).print("The specified body part ({}) does not belong to the chosen unit.  Please double-check to ensure that your spelling is correct, and that you have not chosen a dismembered bodypart.\n",targetBodyPart->token); }
+            if (verbose) { WARN(log, out).print("The specified body part ({}) does not belong to the chosen unit.  Please double-check to ensure that your spelling is correct, and that you have not chosen a dismembered bodypart.\n",targetBodyPart->token); }
             return false;
         }
 
-        if (verbose) { DEBUG(log).print("Inspecting bodypart {}.\n", currPart->token); }
+        if (verbose) { DEBUG(log, out).print("Inspecting bodypart {}.\n", currPart->token); }
 
         // Inspect the current bodypart
         if (item->getType() == df::enums::item_type::GLOVES && currPart->flags.is_set(df::body_part_raw_flags::GRASP) &&
             ((item->getGloveHandedness() == const_GloveLeftHandedness && currPart->flags.is_set(df::body_part_raw_flags::LEFT)) ||
             (item->getGloveHandedness() == const_GloveRightHandedness && currPart->flags.is_set(df::body_part_raw_flags::RIGHT))))
         {
-            if (verbose) { DEBUG(log).print("Hand found ({}).", currPart->token); }
+            if (verbose) { DEBUG(log, out).print("Hand found ({}).", currPart->token); }
         }
         else if (item->getType() == df::enums::item_type::HELM && currPart->flags.is_set(df::body_part_raw_flags::HEAD))
         {
-            if (verbose) { DEBUG(log).print("Head found ({}).", currPart->token); }
+            if (verbose) { DEBUG(log, out).print("Head found ({}).", currPart->token); }
         }
         else if (item->getType() == df::enums::item_type::ARMOR && currPart->flags.is_set(df::body_part_raw_flags::UPPERBODY))
         {
-            if (verbose) { DEBUG(log).print("Upper body found ({}).", currPart->token); }
+            if (verbose) { DEBUG(log, out).print("Upper body found ({}).", currPart->token); }
         }
         else if (item->getType() == df::enums::item_type::PANTS && currPart->flags.is_set(df::body_part_raw_flags::LOWERBODY))
         {
-            if (verbose) { DEBUG(log).print("Lower body found ({}).", currPart->token); }
+            if (verbose) { DEBUG(log, out).print("Lower body found ({}).", currPart->token); }
         }
         else if (item->getType() == df::enums::item_type::SHOES && currPart->flags.is_set(df::body_part_raw_flags::STANCE))
         {
-            if (verbose) { DEBUG(log).print("Foot found ({}).", currPart->token); }
+            if (verbose) { DEBUG(log, out).print("Foot found ({}).", currPart->token); }
         }
         else if (targetBodyPart && ignoreRestrictions)
         {
             // The BP in question would normally be considered ineligible for equipment.  But since it was deliberately specified by the user, we'll proceed anyways.
-            if (verbose) { DEBUG(log).print("Non-standard bodypart found ({}).", targetBodyPart->token); }
+            if (verbose) { DEBUG(log, out).print("Non-standard bodypart found ({}).", targetBodyPart->token); }
         }
         else if (targetBodyPart)
         {
             // The BP in question is not eligible for equipment and the ignore flag was not specified.  Report failure.
-            if (verbose) { WARN(log).print("Non-standard bodypart found, but it is ineligible for standard equipment.  Use the Ignore flag to override this warning.\n"); }
+            if (verbose) { WARN(log, out).print("Non-standard bodypart found, but it is ineligible for standard equipment.  Use the Ignore flag to override this warning.\n"); }
             return false;
         }
         else
         {
-            if (verbose) { DEBUG(log).print("Skipping ineligible bodypart.\n"); }
+            if (verbose) { DEBUG(log, out).print("Skipping ineligible bodypart.\n"); }
             // This body part is not eligible for the equipment in question; skip it
             continue;
         }
@@ -190,7 +191,7 @@ static bool moveToInventory(df::item *item, df::unit *unit, df::body_part_raw * 
         if (multiEquipLimit == INT_MAX)
         {
             // Note: this loop/check is skipped if the MultiEquip option is specified; we'll simply add the item to the bodyPart even if it's already holding a dozen gloves, shoes, and millstones (or whatever)
-            if (verbose) { DEBUG(log).print(" inventory checking skipped..."); }
+            if (verbose) { DEBUG(log, out).print(" inventory checking skipped..."); }
             confirmedBodyPart = currPart;
             break;
         }
@@ -205,7 +206,7 @@ static bool moveToInventory(df::item *item, df::unit *unit, df::body_part_raw * 
                     // Collision detected; have we reached the limit?
                     if (++collisions >= multiEquipLimit)
                     {
-                        if (verbose) { WARN(log).print(" but it already carries {} piece(s) of equipment.  Either remove the existing equipment or use the Multi option.\n", multiEquipLimit); }
+                        if (verbose) { WARN(log, out).print("Bodypart {} already carries {} piece(s) of equipment.  Either remove the existing equipment or use the Multi option.\n", currPart->token, multiEquipLimit); }
                         confirmedBodyPart = NULL;
                         break;
                     }
@@ -215,7 +216,7 @@ static bool moveToInventory(df::item *item, df::unit *unit, df::body_part_raw * 
             if (confirmedBodyPart)
             {
                 // Match found; no need to examine any other BPs
-                if (verbose) { DEBUG(log).print(" eligibility confirmed..."); }
+                if (verbose) { DEBUG(log, out).print(" eligibility confirmed..."); }
                 break;
             }
             else if (!targetBodyPart)
@@ -234,17 +235,17 @@ static bool moveToInventory(df::item *item, df::unit *unit, df::body_part_raw * 
 
     if (!confirmedBodyPart) {
         // No matching body parts found; report failure
-        if (verbose) { WARN(log).print("\nThe item could not be equipped because the relevant body part(s) of the unit are missing or already occupied.  Try again with the Multi option if you're like to over-equip a body part, or choose a different unit-item combination (e.g. stop trying to put shoes on a trout).\n" ); }
+        if (verbose) { WARN(log, out).print("The item could not be equipped because the relevant body part(s) of the unit are missing or already occupied.  Try again with the Multi option if you'd like to over-equip a body part, or choose a different unit-item combination (e.g. stop trying to put shoes on a trout).\n" ); }
         return false;
     }
 
     if (!Items::moveToInventory(item, unit, df::inv_item_role_type::Worn, bpIndex))
     {
-        if (verbose) { WARN(log).print("\nEquipping failed - failed to retrieve item from its current location/container/inventory.  Please move it to the ground and try again.\n"); }
+        if (verbose) { WARN(log, out).print("Equipping failed - failed to retrieve item from its current location/container/inventory.  Please move it to the ground and try again.\n"); }
         return false;
     }
 
-    if (verbose) { DEBUG(log).print("  Success!\n"); }
+    if (verbose) { DEBUG(log, out).print("  Success!\n"); }
     return true;
 }
 
@@ -318,7 +319,7 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
             // must be followed by bodypart code (e.g. NECK)
             if(i == parameters.size()-1 || parameters[i+1].size() == 0)
             {
-                WARN(log).print("The bp switch must be followed by a bodypart code!\n");
+                WARN(log, out).print("The bp switch must be followed by a bodypart code!\n");
                 return CR_FAILURE;
             }
             targetBodyPartCode = parameters[i+1];
@@ -334,39 +335,55 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
     // Ensure that the map information is available (e.g. a game is actually in-progress)
     if (!Maps::IsValid())
     {
-        WARN(log).print("Map is not available!\n");
+        WARN(log, out).print("Map is not available!\n");
         return CR_FAILURE;
     }
 
-    // Lookup the cursor position
-    int cx, cy, cz;
-    DFCoord pos_cursor;
-
-    // needs a cursor
-    if (!Gui::getCursorCoords(cx,cy,cz))
+    df::item *selectedItem = nullptr;
+    df::unit *targetUnit = nullptr;
+    if (selected)
     {
-        WARN(log).print("Cursor position not found. Please enable the cursor.\n");
-        return CR_FAILURE;
+        selectedItem = Gui::getSelectedItem(out);
+        if (!selectedItem) { return CR_FAILURE; }
     }
-    pos_cursor = DFCoord(cx,cy,cz);
-
-    // Iterate over all units, process the first one whose pos == pos_cursor
-    df::unit * targetUnit = nullptr;
-    size_t numUnits = world->units.all.size();
-    for(size_t i=0; i< numUnits; i++)
+    else
     {
-        targetUnit = world->units.all[i];    // tentatively assume that we have a match; then verify
-        DFCoord pos_unit(targetUnit->pos.x, targetUnit->pos.y, targetUnit->pos.z);
-
-        if (pos_unit == pos_cursor)
-            break;
-
-        targetUnit = nullptr;
+        targetUnit = Gui::getSelectedUnit(out, true);
     }
 
     if (!targetUnit)
     {
-        WARN(log).print("No unit found at cursor!\n");
+        // No unit is selected: take the first one at the selected item or at the cursor
+        df::coord pos = selectedItem ? Items::getPosition(selectedItem) : Gui::getCursorPos();
+        if (!pos.isValid())
+        {
+            if (selectedItem) { WARN(log, out).print("The selected item is not on the map!\n"); }
+            else { WARN(log, out).print("No unit selected. Please select a unit or place the keyboard cursor on one.\n"); }
+            return CR_FAILURE;
+        }
+
+        for (auto unit : world->units.active)
+        {
+            // A caged unit only counts if nobody stands on the tile
+            if (Units::isUnitInBox(unit, pos) && (!targetUnit || !unit->flags1.bits.caged))
+            {
+                targetUnit = unit;
+                if (!unit->flags1.bits.caged) { break; }
+            }
+        }
+        if (!targetUnit)
+        {
+            WARN(log, out).print("No unit found at ({}, {}, {})!\n", pos.x, pos.y, pos.z);
+            return CR_FAILURE;
+        }
+    }
+
+    // unit->pos can be wrong for a caged unit
+    const df::coord unitPos = Units::getPosition(targetUnit);
+    if (!Units::isActive(targetUnit) || !unitPos.isValid())
+    {
+        // Artifacts that are not on the map have the same invalid position, so they would count as lying under this unit
+        WARN(log, out).print("The selected unit is not on the map!\n");
         return CR_FAILURE;
     }
 
@@ -382,13 +399,13 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
             if (targetBodyPart->token.compare(targetBodyPartCode) == 0)
             {
                 // It is indeed a match; exit the loop (while leaving the variable populated)
-                if (verbose) { INFO(log).print("Matching bodypart ({}) found.\n", targetBodyPart->token); }
+                if (verbose) { INFO(log, out).print("Matching bodypart ({}) found.\n", targetBodyPart->token); }
                 break;
             }
             else
             {
                 // Not a match; nullify the variable (it will get re-populated on the next pass through the loop)
-                if (verbose) { WARN(log).print("Bodypart ({}) does not match ({}).\n", targetBodyPart->token, targetBodyPartCode); }
+                if (verbose) { WARN(log, out).print("Bodypart ({}) does not match ({}).\n", targetBodyPart->token, targetBodyPartCode); }
                 targetBodyPart = NULL;
             }
         }
@@ -396,13 +413,15 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
         if (!targetBodyPart)
         {
             // Loop iteration is complete but no match was found.
-            WARN(log).print("The unit does not possess a bodypart of type ({}).  Please check the spelling or choose a different unit.\n", targetBodyPartCode);
+            WARN(log, out).print("The unit does not possess a bodypart of type ({}).  Please check the spelling or choose a different unit.\n", targetBodyPartCode);
             return CR_FAILURE;
         }
     }
 
+    const void *outerContainer = Units::getOuterContainerRef(targetUnit).data.object;        // the unit itself if it is not caged
+
     // Search for item(s)
-    // iterate over all items, process those where pos == pos_cursor
+    // iterate over all items, process those where pos == unitPos
     int itemsEquipped = 0;
     int itemsFound = 0;
     int numItems = world->items.all.size();        // Normally, we iterate through EVERY ITEM in the world.  This is expensive, but currently necessary.
@@ -411,44 +430,50 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
     {
         df::item * currentItem;
 
-        // Search behaviour depends on whether the operation is driven by cursor location or UI selection
+        // Search behaviour depends on whether the operation is driven by unit location or UI selection
         if (selected)
         {
             // The "search" is trivial - the selection must always cover either one or zero items
-            currentItem = Gui::getSelectedItem(out);
-            if (!currentItem) { return CR_FAILURE; }
+            currentItem = selectedItem;
         }
         else
         {
             // Lookup the current item in the world-space
             currentItem = world->items.all[i];
             // Test the item's position
-            DFCoord pos_item(currentItem->pos.x, currentItem->pos.y, currentItem->pos.z);
-            if (pos_item != pos_cursor)
+            if (currentItem->pos != unitPos)
             {
                 // The item is in the wrong place; skip it
                 // Note: we do not emit any notification, even with the "verbose" switch, because the search space is enormous and we'd invariably flood the UI with useless text
                 continue;
             }
-            // Bypass any forbidden items
-            else if (currentItem->flags.bits.forbid == 1)
-            {
-                // The item is forbidden; skip it
-                if (verbose) { WARN(log).print("Forbidden item encountered; skipping to next item.\n"); }
-            }
+        }
 
+        // A cage inside its own prisoner's inventory would make getPosition() recurse forever
+        if (currentItem == outerContainer)
+        {
+            if (verbose) { WARN(log, out).print("The unit is inside item {}; skipping to next item.\n", currentItem->id); }
+            continue;
+        }
+
+        // Bypass any forbidden items
+        if (currentItem->flags.bits.forbid == 1)
+        {
+            // The item is forbidden; skip it
+            if (verbose) { WARN(log, out).print("Forbidden item encountered; skipping to next item.\n"); }
+            continue;
         }
 
         // Test the item; check whether we have any grounds to disqualify/reject it
         if (currentItem->flags.bits.in_inventory == 1)
         {
             // The item is in a unit's inventory; skip it
-            if (verbose) { WARN(log).print("Inventory item encountered; skipping to next item.\n"); }
+            if (verbose) { WARN(log, out).print("Inventory item encountered; skipping to next item.\n"); }
         }
         else
         {
-            itemsFound ++;                        // Track the number of items found under the cursor (for feedback purposes)
-            if (moveToInventory(currentItem, targetUnit, targetBodyPart, ignore, multiEquipLimit, verbose))
+            itemsFound ++;                        // Track the number of items found under the unit (for feedback purposes)
+            if (moveToInventory(out, currentItem, targetUnit, targetBodyPart, ignore, multiEquipLimit, verbose))
             {
 //                // TODO TEMP EXPERIMENTAL - try to alter the item size in order to conform to its wearer
 //                currentItem->getRace();
@@ -460,13 +485,13 @@ command_result df_forceequip(color_ostream &out, vector <string> & parameters)
     }
 
     if (itemsFound == 0) {
-        WARN(log).print("No usable items found at the cursor position.  Please choose a different location and try again.\n");
+        WARN(log, out).print("No usable items found under the unit.  Items must be on the ground and not forbidden.\n");
         return CR_OK;
     }
 
 
-    if (itemsEquipped == 0 && !verbose) { WARN(log).print("Some items were found but no equipment changes could be made.  Use the /verbose switch to display the reasons for failure.\n"); }
-    if (itemsEquipped > 0) { INFO(log).print("{} items equipped.\n", itemsEquipped); }
+    if (itemsEquipped == 0 && !verbose) { WARN(log, out).print("Some items were found but no equipment changes could be made.  Use the verbose option to display the reasons for failure.\n"); }
+    if (itemsEquipped > 0) { INFO(log, out).print("{} items equipped.\n", itemsEquipped); }
 
     // Note: we might expect to recalculate the unit's weight at this point, in order to account for the
     // added items.  In fact, this recalculation occurs automatically during each dwarf's "turn".
