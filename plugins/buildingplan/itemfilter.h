@@ -26,6 +26,7 @@ public:
 
     df::item_quality getMinQuality() const { return min_quality; }
     df::item_quality getMaxQuality() const {return max_quality; }
+    df::item_quality getDefaultMaxQuality() const { return default_max_quality; }
     bool getDecoratedOnly() const { return decorated_only; }
     df::dfhack_material_category getMaterialMask() const { return mat_mask; }
     std::set<DFHack::MaterialInfo> getMaterials() const { return materials; }

@@ -79,6 +79,7 @@ Template for new versions:
 - `hotkeys`: the menu now slides in from the edge of the screen instead of just appearing (issue #2457)
 - `gui/launcher` and other DFHack windows: borders are now darker while the window does not have keyboard focus (issue #2585)
 - `logistics`: autotrade now brings just the item to the depot when a bin holds only one item, so the bin stays in the stockpile (issue #3659)
+- `buildingplan`: the info sheet of a planned building now shows which filters (e.g. material, quality, or engraved slabs only) apply to the items it is waiting for (issue #4010)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

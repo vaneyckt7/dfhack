@@ -1144,6 +1144,61 @@ static string getDescString(color_ostream &out, df::building *bld, int index) {
     return int_to_string(jitem->quantity) + " " + get_desc_string(out, jitem, pb.vector_ids[index]);
 }
 
+// describes the restrictions on the items that can still be attached, e.g. "engraved, marble"; empty if there are none
+static string getFilterDescString(color_ostream &out, df::building *bld, int index) {
+    TRACE(control,out).print("entering getFilterDescString\n");
+    if (!validate_pb(out, bld, index))
+        return "";
+
+    PlannedBuilding &pb = planned_buildings.at(bld->id);
+    auto &jitems = bld->jobs[0]->job_items.elements;
+    if ((int)pb.item_filters.size() <= index || jitems[jitems.size() - (index + 1)]->quantity <= 0)
+        return "";
+
+    vector<string> descs(pb.specials.begin(), pb.specials.end());
+
+    if (pb.heat_safety == HEAT_SAFETY_MAGMA)
+        descs.emplace_back("magma-safe");
+    else if (pb.heat_safety == HEAT_SAFETY_FIRE)
+        descs.emplace_back("fire-safe");
+
+    auto &filter = pb.item_filters[index];
+    if (filter.getDecoratedOnly())
+        descs.emplace_back("decorated");
+
+    auto min_quality = filter.getMinQuality();
+    auto max_quality = filter.getMaxQuality();
+    if (min_quality != df::item_quality::Ordinary || max_quality != filter.getDefaultMaxQuality()) {
+        static const char * const quality_names[] = {
+            "ordinary", "well crafted", "finely crafted", "superior", "exceptional", "masterful", "artifact"};
+        string desc = quality_names[min_quality];
+        if (min_quality != max_quality)
+            desc += string(" to ") + quality_names[max_quality];
+        descs.emplace_back(desc);
+    }
+
+    // like ItemFilter::matches(), ignore the materials if no category is set
+    auto mask = filter.getMaterialMask();
+    auto materials = filter.getMaterials();
+    if (mask.whole && materials.empty())
+        descs.emplace_back(bitfield_to_string(mask, " or "));
+    else if (mask.whole) {
+        // a filter can allow hundreds of materials
+        const size_t MAX_NAMES = 3;
+        vector<string> names;
+        for (auto &mat : materials) {
+            if (names.size() == MAX_NAMES) {
+                names.emplace_back(int_to_string(materials.size() - MAX_NAMES) + " more");
+                break;
+            }
+            names.emplace_back(mat.toString());
+        }
+        descs.emplace_back(join_strings(" or ", names));
+    }
+
+    return join_strings(", ", descs);
+}
+
 static int getQueuePosition(color_ostream &out, df::building *bld, int index) {
     TRACE(control,out).print("entering getQueuePosition\n");
     if (!validate_pb(out, bld, index))
@@ -1228,6 +1283,7 @@ DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(setSpecial),
     DFHACK_LUA_FUNCTION(setQualityFilter),
     DFHACK_LUA_FUNCTION(getDescString),
+    DFHACK_LUA_FUNCTION(getFilterDescString),
     DFHACK_LUA_FUNCTION(getQueuePosition),
     DFHACK_LUA_FUNCTION(makeTopPriority),
     DFHACK_LUA_FUNCTION(setIgnoreBurrow),
