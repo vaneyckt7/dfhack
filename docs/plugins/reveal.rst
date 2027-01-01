@@ -41,7 +41,7 @@ Usage
     about the revealed secrets!
 ``unreveal``
     Reverts the effects of ``reveal`` if run immediately afterwards. If you
-    have saved the fort in a revealed state and want to restore the map, use
+    have saved the game in a revealed state and want to restore the map, use
     ``revflood``.
 ``revtoggle``
     Switches between ``reveal`` and ``unreveal``. Convenient to bind to a
@@ -55,7 +55,9 @@ Usage
     enabled) or the selected unit (if a unit is selected) or else a random
     citizen. This allows repairing maps that you accidentally saved while they
     were revealed. Note that tiles behind constructed walls are also revealed
-    as a workaround for :bug:`1871`.
+    as a workaround for :bug:`1871`. In adventure mode, this only hides
+    everything, including the places that the adventurer has explored. The area
+    that the adventurer can see is shown again when the adventurer takes a step.
 
 Caveats
 -------
@@ -68,5 +70,7 @@ This would happen anyway even if you don't use `reveal`, but be aware that it
 is possible to trigger *some* events when you run `reveal`, even without the
 ``hell`` option.
 
-When running ``unreveal`` to restore the map in adventure mode, the vision cone
-for the adventurer isn't fully restored until the adventurer takes a step.
+When running ``unreveal`` in adventure mode, the map goes back to what the
+adventurer knew when you ran ``reveal``, so units and places that the adventurer
+saw in between are forgotten. If the adventurer is no longer in the same place,
+the area that the adventurer can see stays dark until the adventurer takes a step.

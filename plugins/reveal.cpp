@@ -16,7 +16,9 @@
 #include "df/map_block.h"
 #include "df/world.h"
 
+#include <array>
 #include <stack>
+#include <unordered_map>
 #include <unordered_set>
 
 using std::string;
@@ -38,6 +40,17 @@ struct hideblock {
 std::unordered_set<df::coord> trigger_cache;
 static vector<hideblock> hidesaved;
 
+// what the adventurer knew about a map block before the reveal
+struct known_block {
+    bool hidden[16][16];
+    bool lit[16][16];
+    uint8_t glyphs[16][16]; // last seen glyph per tile, which DF draws when the tile is out of sight; 0 if never seen
+};
+
+// blocks with at least one known tile, by world position, since the loaded map shifts as the adventurer travels
+static std::unordered_map<df::coord, known_block> known_blocks;
+static std::array<int32_t, 3> reveal_pos; // where in the world the adventurer was when the map was revealed
+
 enum revealstate {
     NOT_REVEALED,
     REVEALED,
@@ -52,6 +65,7 @@ static void reset_state() {
     is_active = false;
     trigger_cache.clear();
     hidesaved.clear();
+    known_blocks.clear();
     revealed = NOT_REVEALED;
     cycle_timestamp = 0;
 }
@@ -166,8 +180,8 @@ static void initialize_trigger_cache() {
 
 // identify blocks that have tiles within the box that contains the unit's
 // 26 tile radius vision cylinder
-static bool is_vision_block(const df::coord & upos, const df::coord & bpos, int offset = 0) {
-    const int radius = 27 + offset;
+static bool is_vision_block(const df::coord & upos, const df::coord & bpos) {
+    const int radius = 27;
 
     int ux1, ux2, uy1, uy2;
     ux1 = upos.x - radius;
@@ -204,6 +218,52 @@ static void do_reveal_adventure(color_ostream &out, bool no_hell, bool increment
             designations[x][y].bits.hidden = 0;
             // set "lit" property (named "pile" because of how it is used in fort mode)
             designations[x][y].bits.pile = 1;
+        }
+    }
+}
+
+static df::coord get_world_block_pos(const df::map_block *block) {
+    auto & map = world->map;
+    return df::coord(map.region_x*3 + block->map_pos.x/16, map.region_y*3 + block->map_pos.y/16,
+        map.region_z + block->map_pos.z);
+}
+
+static std::array<int32_t, 3> get_adventurer_world_pos() {
+    df::coord pos;
+    if (auto unit = World::getAdventurer())
+        pos = Units::getPosition(unit);
+    auto & map = world->map;
+    return {map.region_x*48 + pos.x, map.region_y*48 + pos.y, map.region_z + pos.z};
+}
+
+static void save_known_blocks() {
+    reveal_pos = get_adventurer_world_pos();
+    for (auto & block : world->map.map_blocks) {
+        known_block known;
+        bool any_known = false;
+        for (uint32_t x = 0; x < 16; x++) for (uint32_t y = 0; y < 16; y++) {
+            auto & bits = block->designation[x][y].bits;
+            known.hidden[x][y] = bits.hidden;
+            known.lit[x][y] = bits.pile;
+            known.glyphs[x][y] = block->fog_of_war[x][y];
+            any_known |= !bits.hidden || known.glyphs[x][y];
+        }
+        if (any_known)
+            known_blocks.emplace(get_world_block_pos(block), known);
+    }
+}
+
+static void restore_known_blocks() {
+    // DF only recalculates the light around the adventurer, and only on a step, so light saved elsewhere could stay on for good
+    bool restore_light = reveal_pos == get_adventurer_world_pos();
+    for (auto & block : world->map.map_blocks) {
+        auto it = known_blocks.find(get_world_block_pos(block));
+        bool any_known = it != known_blocks.end();
+        for (uint32_t x = 0; x < 16; x++) for (uint32_t y = 0; y < 16; y++) {
+            auto & bits = block->designation[x][y].bits;
+            bits.hidden = !any_known || it->second.hidden[x][y];
+            bits.pile = any_known && restore_light && it->second.lit[x][y];
+            block->fog_of_war[x][y] = any_known ? it->second.glyphs[x][y] : 0;
         }
     }
 }
@@ -261,6 +321,7 @@ command_result reveal(color_ostream &out, vector<string> & params) {
 
     out.print("Map revealed.\n\n");
     if (World::isAdventureMode()) {
+        save_known_blocks();
         do_reveal_adventure(out, no_hell);
         is_active = true;
     } else if (World::isFortressMode()) {
@@ -314,19 +375,7 @@ command_result unreveal(color_ostream &out, vector<string> & params) {
     }
 
     if (World::isAdventureMode()) {
-        auto unit = World::getAdventurer();
-        df::coord upos;
-        if (unit)
-            upos = Units::getPosition(unit);
-        for (auto & block : world->map.map_blocks) {
-            if (unit && is_vision_block(upos, block->map_pos, -1) && upos.z == block->map_pos.z)
-                continue;
-            designations40d & designations = block->designation;
-            for (uint32_t x = 0; x < 16; x++) for (uint32_t y = 0; y < 16; y++) {
-                designations[x][y].bits.hidden = 1;
-                designations[x][y].bits.pile = 0;
-            }
-        }
+        restore_known_blocks();
     } else {
         for (auto & hb : hidesaved) {
             df::map_block * b = Maps::getTileBlock(hb.c.x, hb.c.y, hb.c.z);
@@ -477,6 +526,11 @@ command_result revflood(color_ostream &out, vector<string> & params) {
     if (revealed != NOT_REVEALED) {
         out.printerr("This is only safe to use with non-revealed map.\n");
         return CR_FAILURE;
+    }
+
+    if (World::isAdventureMode()) {
+        restore_known_blocks(); // nothing is known when the map is not revealed, so this hides everything
+        return CR_OK;
     }
 
     if(!World::isFortressMode()) {
