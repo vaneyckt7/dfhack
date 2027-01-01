@@ -16,6 +16,10 @@ dumping, and/or training, respectively.
 For autotrade, items will be marked for trading only when a caravan is
 approaching or is already at the trade depot. Items (or bins that contain
 items) of which a noble has forbidden export will not be marked for trade.
+Items in bins are brought to the depot together with their bin, unless there is
+only one item in the bin or one of the items is already being brought to the
+depot by itself. Then the items are brought one by one, and the bin stays in the
+stockpile.
 
 Stockpiles can be registered for ``logistics`` features by toggling the options
 in the `stockpiles` overlay that comes up when you select a stockpile in the UI.

@@ -20,6 +20,8 @@
 #include "df/plotinfost.h"
 #include "df/world.h"
 
+#include <algorithm>
+
 using std::string;
 using std::unordered_map;
 using std::vector;
@@ -283,7 +285,10 @@ public:
     }
 
     bool can_designate(color_ostream& out, df::item* item) override {
-        return !item->flags.bits.forbid && Items::canTradeAnyWithContents(item);
+        if (item->flags.bits.forbid)
+            return false;
+        // canTradeAnyWithContents() rejects everything that is inside a container
+        return Items::getContainer(item) ? Items::canTrade(item) : Items::canTradeAnyWithContents(item);
     }
 
     bool designate(color_ostream& out, df::item* item) override {
@@ -488,6 +493,16 @@ static bool non_accepted_storage_item(df::building_stockpilest *bld, df::item *i
     return false;
 }
 
+// hauling a bin to the depot for a single item makes dwarves claim a new bin for the next item, so such a bin stays.
+// a bin also stays if any of its items has its own trip to the depot: if both are hauled, that item can end up on the floor
+static bool should_leave_bin(color_ostream &out, df::item *item, const vector<df::item *> &contents,
+        TradeStockProcessor &trade_stock_processor) {
+    return item->getType() == df::item_type::BIN && !item->flags.bits.forbid &&
+        (contents.size() <= 1 || std::any_of(contents.begin(), contents.end(), [&](df::item *contained_item) {
+            return trade_stock_processor.is_designated(out, contained_item);
+        }));
+}
+
 static void scan_stockpile(color_ostream &out, df::building_stockpilest *bld,
         MeltStockProcessor &melt_stock_processor,
         TradeStockProcessor &trade_stock_processor,
@@ -505,12 +520,16 @@ static void scan_stockpile(color_ostream &out, df::building_stockpilest *bld,
         }
         if (!item->isAssignedToThisStockpile(id) && non_accepted_storage_item(bld, item))
             continue;
-        scan_item(out, item, trade_stock_processor);
         if (item->isAssignedToThisStockpile(id)) {
             TRACE(cycle,out).print("assignedToStockpile\n");
             vector<df::item *> contents;
             Items::getContainedItems(item, &contents);
+            bool leave_bin = should_leave_bin(out, item, contents, trade_stock_processor);
+            if (!leave_bin)
+                scan_item(out, item, trade_stock_processor);
             for (df::item *contained_item : contents) {
+                if (leave_bin)
+                    scan_item(out, contained_item, trade_stock_processor);
                 scan_item(out, contained_item, forbid_stock_processor);
                 scan_item(out, contained_item, claim_stock_processor);
                 scan_item(out, contained_item, melt_stock_processor);
@@ -518,6 +537,7 @@ static void scan_stockpile(color_ostream &out, df::building_stockpilest *bld,
             }
             continue;
         }
+        scan_item(out, item, trade_stock_processor);
         scan_item(out, item, forbid_stock_processor);
         scan_item(out, item, claim_stock_processor);
         scan_item(out, item, melt_stock_processor);
