@@ -262,10 +262,9 @@ public:
     UnitsPQ ma_units;
 
     WatchedRace(color_ostream &out, int id, bool watch, unsigned _fk, unsigned _mk, unsigned _fa, unsigned _ma)
-        : raceId(id), isWatched(watch), fk(_fk), mk(_mk), fa(_fa), ma(_ma),
-        fk_prot(0), fa_prot(0), mk_prot(0), ma_prot(0),
-        fk_units(compareKids), mk_units(compareKids), fa_units(compareAdults), ma_units(compareAdults)
+        : raceId(id), isWatched(watch), fk(_fk), mk(_mk), fa(_fa), ma(_ma)
     {
+        ClearUnits();
         TRACE(control,out).print("creating new WatchedRace: id={}, watched={}, fk={}, mk={}, fa={}, ma={}\n",
                 id, watch ? "true" : "false", fk, mk, fa, ma);
     }
@@ -338,8 +337,8 @@ public:
     void ClearUnits() {
         fk_prot = fa_prot = mk_prot = ma_prot = 0;
         fk_units = UnitsPQ(compareKids);
-        fa_units = UnitsPQ(compareKids);
-        mk_units = UnitsPQ(compareAdults);
+        mk_units = UnitsPQ(compareKids);
+        fa_units = UnitsPQ(compareAdults);
         ma_units = UnitsPQ(compareAdults);
     }
 
@@ -393,6 +392,8 @@ static void autobutcher_export(color_ostream &out);
 static void autobutcher_control(color_ostream &out);
 static void autobutcher_target(color_ostream &out, const autobutcher_options &opts);
 static void autobutcher_modify_watchlist(color_ostream &out, const autobutcher_options &opts);
+static void autobutcher_setDefaultTargetNew(color_ostream &out, unsigned fk, unsigned mk, unsigned fa, unsigned ma);
+static void autobutcher_setDefaultTargetAll(color_ostream &out, unsigned fk, unsigned mk, unsigned fa, unsigned ma);
 
 static command_result df_autobutcher(color_ostream &out, vector<string> &parameters) {
     if (!Core::getInstance().isMapLoaded() || !World::isFortressMode()) {
@@ -507,26 +508,10 @@ static void autobutcher_control(color_ostream &out) {
 }
 
 static void autobutcher_target(color_ostream &out, const autobutcher_options &opts) {
-    if (opts.races_new) {
-        DEBUG(control,out).print("setting targets for new races to fk={}, mk={}, fa={}, ma={}\n",
-                                opts.fk, opts.mk, opts.fa, opts.ma);
-        config.set_int(CONFIG_DEFAULT_FK, opts.fk);
-        config.set_int(CONFIG_DEFAULT_MK, opts.mk);
-        config.set_int(CONFIG_DEFAULT_FA, opts.fa);
-        config.set_int(CONFIG_DEFAULT_MA, opts.ma);
-    }
-
-    if (opts.races_all) {
-        DEBUG(control,out).print("setting targets for all races on watchlist to fk={}, mk={}, fa={}, ma={}\n",
-                                opts.fk, opts.mk, opts.fa, opts.ma);
-        for (auto w : watched_races) {
-            w.second->fk = opts.fk;
-            w.second->mk = opts.mk;
-            w.second->fa = opts.fa;
-            w.second->ma = opts.ma;
-            w.second->UpdateConfig(out);
-        }
-    }
+    if (opts.races_all)
+        autobutcher_setDefaultTargetAll(out, opts.fk, opts.mk, opts.fa, opts.ma);
+    else if (opts.races_new)
+        autobutcher_setDefaultTargetNew(out, opts.fk, opts.mk, opts.fa, opts.ma);
 
     for (auto race : opts.races) {
         if (!race_to_id.count(*race)) {
@@ -859,6 +844,7 @@ static void autobutcher_removeFromWatchList(color_ostream &out, unsigned id) {
 
 // set default target values for new races
 static void autobutcher_setDefaultTargetNew(color_ostream &out, unsigned fk, unsigned mk, unsigned fa, unsigned ma) {
+    DEBUG(control,out).print("setting targets for new races to fk={}, mk={}, fa={}, ma={}\n", fk, mk, fa, ma);
     config.set_int(CONFIG_DEFAULT_FK, fk);
     config.set_int(CONFIG_DEFAULT_MK, mk);
     config.set_int(CONFIG_DEFAULT_FA, fa);
@@ -867,6 +853,7 @@ static void autobutcher_setDefaultTargetNew(color_ostream &out, unsigned fk, uns
 
 // set default target values for ALL races (update watchlist and set new default)
 static void autobutcher_setDefaultTargetAll(color_ostream &out, unsigned fk, unsigned mk, unsigned fa, unsigned ma) {
+    DEBUG(control,out).print("setting targets for all races on watchlist to fk={}, mk={}, fa={}, ma={}\n", fk, mk, fa, ma);
     for (auto w : watched_races) {
         w.second->fk = fk;
         w.second->mk = mk;
