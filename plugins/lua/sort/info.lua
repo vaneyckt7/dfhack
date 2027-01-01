@@ -105,6 +105,33 @@ local function get_candidate_search_key(cand)
         serialize_skills(cand.un))
 end
 
+local function candidate_search(vec, data, text, incremental)
+    local function get_sort_fn()
+        administrators.scroll_position_candidate = 0 -- show the best candidates
+        local search_tokens, skills = text:split(), {}
+        for skill, name in ipairs(df.job_skill) do
+            if utils.search_text(name, search_tokens) then table.insert(skills, skill) end
+        end
+        local levels, original_idx = {}, {}
+        for idx, cand in ipairs(data.saved_original) do
+            local id = cand.un and cand.un.id or -1
+            levels[id] = cand.un and 0 or math.huge -- keep "Leave Vacant" at the top
+            for _, skill in ipairs(cand.un and skills or {}) do
+                levels[id] = math.max(levels[id], dfhack.units.getNominalSkill(cand.un, skill, true))
+            end
+            original_idx[id] = idx
+        end
+        return function(a, b)
+            local a_id, b_id = a.un and a.un.id or -1, b.un and b.un.id or -1
+            if levels[a_id] ~= levels[b_id] then return levels[a_id] > levels[b_id] end
+            return original_idx[a_id] < original_idx[b_id]
+        end
+    end
+    sortoverlay.single_vector_search(
+        {get_search_key_fn=get_candidate_search_key, get_sort_fn=text:find('%S') and get_sort_fn},
+        vec, data, text, incremental)
+end
+
 -- ----------------------
 -- InfoOverlay
 --
@@ -401,9 +428,7 @@ function CandidatesOverlay:init()
         },
     }
 
-    self:register_handler('CANDIDATE', administrators.candidate,
-        curry(sortoverlay.single_vector_search, {get_search_key_fn=get_candidate_search_key}),
-        free_allocated_data)
+    self:register_handler('CANDIDATE', administrators.candidate, candidate_search, free_allocated_data)
 end
 
 function CandidatesOverlay:get_key()

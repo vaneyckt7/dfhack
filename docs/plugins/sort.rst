@@ -159,7 +159,9 @@ When you select the button to choose a candidate to assign to a noble role on
 the nobles screen, you can search for units by name, profession, or any of the
 skills in which they have achieved at least "novice" level. For example, when
 assigning a broker, you can search for "appraisal" to find candidates that have
-at least some appraisal skill.
+at least some appraisal skill. If the search text is the name of a skill, or the
+start of one, the candidates with the highest level in that skill are listed
+first.
 
 Location selection overlay
 --------------------------
