@@ -252,8 +252,11 @@ static df::building * popInvalidTasks(color_ostream &out, Bucket &task_queue,
         auto id = task.first;
         if (planned_buildings.count(id) > 0) {
             auto bld = planned_buildings.at(id).getBuildingIfValidOrRemoveIfNot(out);
-            if (bld && bld->jobs[0]->job_items.elements[task.second]->quantity)
-                return bld;
+            if (bld) {
+                auto &jitems = bld->jobs[0]->job_items.elements;
+                if ((size_t)task.second < jitems.size() && jitems[task.second]->quantity)
+                    return bld;
+            }
         }
         DEBUG(cycle,out).print("discarding invalid task: bld={}, job_item_idx={}\n", id, task.second);
         task_queue.pop_front();
@@ -261,6 +264,18 @@ static df::building * popInvalidTasks(color_ostream &out, Bucket &task_queue,
     return NULL;
 }
 
+
+// if the player resumes a planned building, DF can attach the items itself. no task is left to finalize it then.
+static void finalizeReadyBuildings(color_ostream &out, unordered_map<int32_t, PlannedBuilding> &planned_buildings) {
+    for (auto it = planned_buildings.begin(); it != planned_buildings.end(); ) {
+        auto &pb = (it++)->second; // advance first: the calls below can erase pb
+        auto bld = pb.getBuildingIfValidOrRemoveIfNot(out);
+        if (bld && isJobReady(out, bld->jobs[0]->job_items.elements)) {
+            finalizeBuilding(out, bld, false); // the player or DF can have suspended the job again: do not resume it
+            pb.remove(out);
+        }
+    }
+}
 
 static int distance(df::coord pos1, df::coord pos2) {
     return std::max(abs(pos1.x - pos2.x), abs(pos1.y - pos2.y)) + abs(pos1.z - pos2.z);
@@ -405,6 +420,7 @@ void buildingplan_cycle(color_ostream &out, Tasks &tasks,
             "running buildingplan cycle for %zu registered buildings\n",
             planned_buildings.size());
 
+    finalizeReadyBuildings(out, planned_buildings);
     update_walkability_groups();
 
     for (auto it = tasks.begin(); it != tasks.end(); ) {

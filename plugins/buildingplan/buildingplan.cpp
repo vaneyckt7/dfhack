@@ -471,11 +471,6 @@ static bool registerPlannedBuilding(color_ostream &out, PlannedBuilding & pb, bo
     if (!bld)
         return false;
 
-    if (bld->jobs.size() != 1) {
-        DEBUG(control,out).print("unexpected number of jobs: want 1, got {}\n", bld->jobs.size());
-        return false;
-    }
-
     // suspend jobs
     for (auto job : bld->jobs)
         job->flags.bits.suspend = true;
@@ -552,7 +547,7 @@ static void printStatus(color_ostream &out) {
         // don't actually remove bad buildings from the list while we're
         // actively iterating through that list
         auto bld = pb.getBuildingIfValidOrRemoveIfNot(out, true);
-        if (!bld || bld->jobs.size() != 1)
+        if (!bld)
             continue;
         auto &job_items = bld->jobs[0]->job_items.elements;
         const size_t num_job_items = job_items.size();
@@ -631,7 +626,9 @@ static bool isPlannableBuilding(color_ostream &out, df::building_type type, int1
 
 static bool isPlannedBuilding(color_ostream &out, df::building *bld) {
     TRACE(control,out).print("entering isPlannedBuilding\n");
-    return bld && planned_buildings.count(bld->id);
+    // a building that is built or has lost its job stays registered until the next cycle
+    return bld && planned_buildings.count(bld->id)
+        && planned_buildings.at(bld->id).getBuildingIfValidOrRemoveIfNot(out, true);
 }
 
 static bool addPlannedBuilding(color_ostream &out, df::building *bld) {
@@ -786,7 +783,7 @@ static int countAvailableItems(color_ostream &out, df::building_type type, int16
         // don't actually remove bad buildings from the list while we're
         // actively iterating through that list
         auto bld = pb.getBuildingIfValidOrRemoveIfNot(out, true);
-        if (!bld || bld->jobs.size() != 1)
+        if (!bld)
             continue;
         for (auto pb_jitem : bld->jobs[0]->job_items.elements) {
             if (pb_jitem->item_type == jitem->item_type && pb_jitem->item_subtype == jitem->item_subtype)
@@ -1094,7 +1091,7 @@ static int getQualityFilter(lua_State *L) {
 }
 
 static bool validate_pb(color_ostream &out, df::building *bld, int index) {
-    if (!isPlannedBuilding(out, bld) || bld->jobs.size() != 1)
+    if (!isPlannedBuilding(out, bld))
         return false;
 
     auto &job_items = bld->jobs[0]->job_items.elements;

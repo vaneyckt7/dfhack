@@ -87,6 +87,8 @@ Template for new versions:
 - `autodump`: ``autodump-destroy-item`` no longer destroys items in a container that a unit carries
 - `work-now`: no longer pokes dwarves while it is disabled, and pokes them after each finished job again when a fort is loaded with it enabled
 - `fastdwarf`: fast mode 2 is now applied when a fort saved with it is loaded, and no longer stays on for the next fort, adventure, or arena
+- `buildingplan`: a planned building that gets its items from DF after you resume it no longer keeps counting as planned, which left it marked ``INVALID`` after it was built (issue #5204)
+- `buildingplan`: fixed a crash when a planned building has lost its construction job, e.g. after ``forbid all`` while a dwarf carries its item
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - `reveal`: ``unreveal`` in adventure mode now also hides the distant units and terrain that ``reveal`` made visible, and keeps the places the adventurer had already explored; ``revflood`` now works in adventure mode, to hide a map that was saved while revealed (issue #4554)
 - `suspendmanager`: now suspends stairs planned on a tree branch, twig, or floor that can only be reached from the stairs directly below; dwarves took these jobs and then stood still with the material forever (issue #4666)
