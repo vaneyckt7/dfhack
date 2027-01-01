@@ -56,21 +56,37 @@ TEST_F(CoreSuspenderTest, BusyToolsDoNotStopTheGame) {
         }
         main_suspend.unlock();
     });
-    for (auto& count : turns)
-        tools.emplace_back([&] {
+    const auto use_core = [](std::atomic<int>& count) {
+        ++count;
+        std::this_thread::sleep_for(milliseconds(5));
+        CoreSuspender nested;    // must not wait for the game, because the game waits for this thread
+    };
+    for (int i = 0; i < 4; i += 2) {
+        tools.emplace_back([&, i] {
             while (!stop) {
                 CoreSuspender suspend;
-                ++count;
-                std::this_thread::sleep_for(milliseconds(5));
+                use_core(turns[i]);
             }
         });
+        tools.emplace_back([&, i] {
+            while (!stop) {
+                ConditionalCoreSuspender suspend;
+                if (suspend)
+                    use_core(turns[i + 1]);
+            }
+        });
+    }
 
     const auto deadline = steady_clock::now() + seconds(30);
-    while (updates < 20 && steady_clock::now() < deadline)
-        std::this_thread::sleep_for(milliseconds(1));
-    EXPECT_GE(updates, 20);
+    const auto wait_until = [&](auto done) {
+        while (!done() && steady_clock::now() < deadline)
+            std::this_thread::sleep_for(milliseconds(1));
+        return done();
+    };
     for (auto& count : turns)
-        EXPECT_GT(count, 0);
+        EXPECT_TRUE(wait_until([&] { return count > 0; }));
+    const int updates_before = updates;
+    EXPECT_TRUE(wait_until([&] { return updates >= updates_before + 20; }));
 
     stop = true;
     for (auto& tool : tools)

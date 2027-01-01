@@ -361,7 +361,7 @@ namespace DFHack
         std::recursive_timed_mutex CoreSuspendMutex;
         std::atomic<std::thread::id> ownerThread;
         std::atomic<size_t> toolCount;      // threads that want or have the core
-        std::atomic<size_t> waitPhase;      // odd while the game waits for these threads
+        // when the game started to wait for these threads, or zero while it does not wait
         std::atomic<std::chrono::steady_clock::time_point> waitStart;
         std::atomic<bool> shutdown;
         //! \}
@@ -413,7 +413,7 @@ namespace DFHack
 
         bool try_lock()
         {
-            bool locked = parent_t::try_lock_for(std::chrono::milliseconds(100));
+            bool locked = parent_t::try_lock();
             if (locked) complete_lock();
             return locked;
         }
@@ -455,11 +455,10 @@ namespace DFHack
      *   and then locking Core::CoreSuspendMutex. After locking CoreSuspendMutex
      *   success callers exchange their std::thread::id to Core::ownerThread.
      * - Core::Update() makes sure that queued tools are run when it calls
-     *   std::atomic::wait. The wait keeps Core::CoreSuspendMutex unlocked
-     *   and waits until Core::toolCount is reduced back to zero.
-     *   Core::waitPhase is odd during this wait. Threads that ask after its first
-     *   milliseconds stay out until it changes, so a steady stream of them cannot
-     *   keep the game waiting.
+     *   Core::runWaitingTools, which unlocks Core::CoreSuspendMutex and waits
+     *   until Core::toolCount is reduced back to zero. Threads that ask after the
+     *   first milliseconds of this wait stay out until it ends, so a steady
+     *   stream of them cannot keep the game waiting.
      * - CoreSuspender::~CoreSuspender() first stores the previous Core::ownerThread
      *   back. In case of recursive call Core::ownerThread equals tid. If tis is
      *   zero then we are releasing the recursive_mutex which means suspend
@@ -497,9 +496,9 @@ namespace DFHack
 
         void lock()
         {
-            const size_t phase = core.waitPhase;
-            if (is_too_late(phase))
-                core.waitPhase.wait(phase);
+            const auto wait_start = core.waitStart.load();
+            if (is_too_late(wait_start))
+                core.waitStart.wait(wait_start);
             inc_tool_count();
             parent_t::lock();
         }
@@ -507,16 +506,21 @@ namespace DFHack
         bool try_lock()
         {
             using namespace std::chrono;
-            // A short sleep: with Wine's msvcp140.dll a wait with a time limit always lasts until the limit
-            const size_t phase = core.waitPhase;
-            const auto deadline = steady_clock::now() + milliseconds(100);
-            while (is_too_late(phase) && core.waitPhase == phase) {
-                if (steady_clock::now() >= deadline)
-                    return false;
-                std::this_thread::sleep_for(milliseconds(1));
-            }
+            const auto deadline = steady_clock::now() + milliseconds(500);
+            // Short sleeps: with Wine's msvcp140.dll a wait with a time limit always lasts until the limit
+            const auto wait_until = [&](auto done) {
+                while (!done()) {
+                    if (steady_clock::now() >= deadline)
+                        return false;
+                    std::this_thread::sleep_for(milliseconds(1));
+                }
+                return true;
+            };
+            const auto wait_start = core.waitStart.load();
+            if (is_too_late(wait_start) && !wait_until([&] { return core.waitStart.load() != wait_start; }))
+                return false;
             inc_tool_count();
-            if (parent_t::try_lock())
+            if (wait_until([&] { return parent_t::try_lock(); }))
                 return true;
             dec_tool_count();
             return false;
@@ -529,12 +533,12 @@ namespace DFHack
         }
 
         // true if the game only waits for the threads that asked before this one
-        bool is_too_late(size_t phase)
+        bool is_too_late(std::chrono::steady_clock::time_point wait_start)
         {
             using namespace std::chrono;
             // the first milliseconds are for a thread that asks many times in a row, such as a command file
-            return phase % 2 == 1 && !core.isSuspended() &&
-                steady_clock::now() - core.waitStart.load() > milliseconds(5);
+            return wait_start != steady_clock::time_point{} && !core.isSuspended() &&
+                steady_clock::now() - wait_start > milliseconds(5);
         }
 
         void inc_tool_count()

@@ -1035,7 +1035,6 @@ Core::Core() :
     CoreSuspendMutex{},
     ownerThread{},
     toolCount{0},
-    waitPhase{0},
     waitStart{}
 {
     // init the console. This must be always the first step!
@@ -1676,13 +1675,12 @@ void Core::runWaitingTools(CoreSuspenderBase& main_suspend)
     if (toolCount == 0)
         return;
     waitStart = std::chrono::steady_clock::now();
-    ++waitPhase;
     main_suspend.unlock();
     while (const size_t count = toolCount)
         toolCount.wait(count);
     main_suspend.lock();
-    ++waitPhase;
-    waitPhase.notify_all();
+    waitStart = std::chrono::steady_clock::time_point{};
+    waitStart.notify_all();
 }
 
 extern bool buildings_do_onupdate;
