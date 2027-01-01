@@ -67,6 +67,8 @@ Template for new versions:
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
+- `buildingplan`: a planned building that gets its items from DF after you resume it no longer keeps counting as planned, which left it marked ``INVALID`` after it was built (issue #5204)
+- `buildingplan`: fixed a crash when a planned building has lost its construction job, e.g. after ``forbid all`` while a dwarf carries its item
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements

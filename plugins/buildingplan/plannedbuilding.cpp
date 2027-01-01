@@ -121,7 +121,7 @@ PlannedBuilding::PlannedBuilding(color_ostream &out, PersistentDataItem &bld_con
 // disabled, manually removing the building, modifying it via the API, etc.
 df::building * PlannedBuilding::getBuildingIfValidOrRemoveIfNot(color_ostream &out, bool skip_remove) {
     auto bld = df::building::find(id);
-    bool valid = bld && bld->getBuildStage() == 0;
+    bool valid = bld && bld->getBuildStage() == 0 && bld->jobs.size() == 1;
     if (!valid) {
         if (!skip_remove)
             remove(out);

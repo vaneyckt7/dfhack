@@ -68,3 +68,49 @@ function test.do_now_flag_survives_registration()
             expect.true_(buildingplan.getDoNow(bld))
         end)
 end
+
+function test.cycle_unregisters_building_with_all_items()
+    local pos = find_floor_pos()
+    expect.ne(nil, pos, 'test needs a free floor tile')
+    local bld = place_box(pos)
+    expect.ne(nil, bld, 'failed to place test building')
+    local item
+    dfhack.with_finalize(
+        function()
+            dfhack.buildings.deconstruct(bld)
+            if item then dfhack.items.remove(item) end
+        end,
+        function()
+            buildingplan.addPlannedBuilding(bld)
+            expect.true_(buildingplan.isPlannedBuilding(bld))
+            bld.construction_stage = 1 -- already built
+            expect.false_(buildingplan.isPlannedBuilding(bld))
+            bld.construction_stage = 0
+            -- DF does this when it attaches the item itself after the player resumes the job
+            local unit = dfhack.units.getCitizens(true)[1]
+            item = dfhack.items.createItem(unit, df.item_type.BOX, -1, 0, 0)[1]
+            dfhack.job.attachJobItem(bld.jobs[0], item, df.job_role_type.Hauled, 0, -1)
+            bld.jobs[0].job_items.elements[0].quantity = 0
+            buildingplan.doCycle()
+            expect.false_(buildingplan.isPlannedBuilding(bld))
+            expect.eq(0, bld.mat_type) -- suspendmanager leaves the job to buildingplan while this is -1
+            -- the cycle must not resume a job that was suspended again
+            expect.true_(bld.jobs[0].flags.suspend)
+        end)
+end
+
+function test.cycle_unregisters_building_without_job()
+    local pos = find_floor_pos()
+    expect.ne(nil, pos, 'test needs a free floor tile')
+    local bld = place_box(pos)
+    expect.ne(nil, bld, 'failed to place test building')
+    dfhack.with_finalize(
+        function() dfhack.buildings.deconstruct(bld) end,
+        function()
+            buildingplan.addPlannedBuilding(bld)
+            -- DF does this after `forbid all` forbids the item that a dwarf is carrying to the building
+            dfhack.job.removeJob(bld.jobs[0])
+            expect.false_(buildingplan.isPlannedBuilding(bld))
+            buildingplan.doCycle() -- must not read the missing job
+        end)
+end
