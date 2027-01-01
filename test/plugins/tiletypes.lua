@@ -104,6 +104,133 @@ function test.painting_trunk_removes_tree()
     end)
 end
 
+-- the middle of a block with nothing but open space around it
+local function find_open_space()
+    for _, block in ipairs(df.global.world.map.map_blocks) do
+        local open = true
+        for x = 6, 10 do
+            for y = 6, 10 do
+                open = open and block.tiletype[x][y] == df.tiletype.OpenSpace
+            end
+        end
+        if open then return block, xyz2pos(block.map_pos.x + 8, block.map_pos.y + 8, block.map_pos.z) end
+    end
+end
+
+function test.smooth_walls_connect()
+    local block, pos = find_open_space()
+    if not block then qerror('no open space found on the map') end
+    local west, east, south = xyz2pos(pos.x-1, pos.y, pos.z), xyz2pos(pos.x+1, pos.y, pos.z), xyz2pos(pos.x, pos.y+1, pos.z)
+    local SMOOTH = {shape=df.tiletype_shape.WALL, material=df.tiletype_material.STONE, special=df.tiletype_special.SMOOTH}
+    local CONSTRUCTED = {shape=df.tiletype_shape.WALL, material=df.tiletype_material.CONSTRUCTION}
+    local MICROCLINE = {material=df.tiletype_material.STONE, stone_material=dfhack.matinfo.find('MICROCLINE').index}
+    local function check(p, expected)
+        expect.eq(expected, df.tiletype[dfhack.maps.getTileType(p)])
+    end
+    dfhack.with_finalize(function()
+        for _, p in ipairs{pos, west, east, south} do
+            block.tiletype[p.x % 16][p.y % 16] = df.tiletype.OpenSpace
+        end
+        reset_cursor()
+    end, function()
+        -- the three walls are painted as one area
+        set_cursor(west)
+        dfhack.run_command_silent(
+            'tiletypes-command filter any ; range 3 1 ; paint any ; paint all WALL STONE SMOOTH ; run ; point')
+        check(west, 'StonePillar')
+        check(pos, 'StoneWallSmoothLR')
+        check(east, 'StonePillar')
+
+        -- the direction of the track is not one that a smooth wall can have
+        block.tiletype[south.x % 16][south.y % 16] = df.tiletype.StoneFloorTrackN
+        expect.true_(tiletypes.tiletypes_setTile(south, SMOOTH))
+        check(south, 'StonePillar')
+        check(pos, 'StoneWallSmoothLRD')
+
+        expect.true_(tiletypes.tiletypes_setTile(south, {shape=df.tiletype_shape.FLOOR, special=df.tiletype_special.NORMAL}))
+        check(pos, 'StoneWallSmoothLR')
+
+        -- walls can't have the direction of this brook either
+        block.tiletype[south.x % 16][south.y % 16] = df.tiletype.BrookN
+        expect.true_(tiletypes.tiletypes_setTile(south, CONSTRUCTED))
+        check(south, 'ConstructedPillar')
+        check(pos, 'StoneWallSmoothLRD')
+
+        -- the wall stays connected to the fortification
+        expect.true_(tiletypes.tiletypes_setTile(south, {shape=df.tiletype_shape.FORTIFICATION}))
+        check(south, 'ConstructedFortification')
+        check(pos, 'StoneWallSmoothLRD')
+
+        -- repainting a constructed wall connects it
+        block.tiletype[pos.x % 16][pos.y % 16] = df.tiletype.ConstructedPillar
+        expect.true_(tiletypes.tiletypes_setTile(pos, CONSTRUCTED))
+        check(pos, 'ConstructedWallLRD')
+
+        -- buildings count once they are built
+        expect.true_(tiletypes.tiletypes_setTile(east, {shape=df.tiletype_shape.FLOOR}))
+        for _, btype in ipairs{'Door', 'Floodgate', 'WindowGlass', 'WindowGem'} do
+            local bld = dfhack.buildings.constructBuilding{type=df.building_type[btype], pos=east}
+            dfhack.with_finalize(function()
+                bld.flags.exists = false -- so that it is removed at once
+                dfhack.buildings.deconstruct(bld)
+            end, function()
+                expect.true_(tiletypes.tiletypes_setTile(pos, CONSTRUCTED))
+                expect.eq('ConstructedWallLD', df.tiletype[dfhack.maps.getTileType(pos)], 'planned ' .. btype)
+                bld.flags.exists = true
+                expect.true_(tiletypes.tiletypes_setTile(pos, CONSTRUCTED))
+                expect.eq('ConstructedWallLRD', df.tiletype[dfhack.maps.getTileType(pos)], 'built ' .. btype)
+            end)
+        end
+
+        -- a fortification, new or repainted, and a changed material also connect walls that were not connected yet
+        for _, p in ipairs{west, pos, east} do
+            block.tiletype[p.x % 16][p.y % 16] = df.tiletype.StonePillar
+        end
+        expect.true_(tiletypes.tiletypes_setTile(south, {shape=df.tiletype_shape.FORTIFICATION, material=df.tiletype_material.STONE}))
+        check(pos, 'StoneWallSmoothLRD')
+        block.tiletype[pos.x % 16][pos.y % 16] = df.tiletype.StonePillar
+        expect.true_(tiletypes.tiletypes_setTile(pos, MICROCLINE))
+        check(pos, 'MineralWallSmoothLRD')
+        block.tiletype[pos.x % 16][pos.y % 16] = df.tiletype.StonePillar
+        expect.true_(tiletypes.tiletypes_setTile(south, {shape=df.tiletype_shape.FORTIFICATION}))
+        check(pos, 'StoneWallSmoothLRD')
+
+        -- a wall that the game curved into a hidden tile only changes if smooth walls are painted or removed
+        block.tiletype[west.x % 16][west.y % 16] = df.tiletype.StoneWallSmoothRD
+        expect.true_(tiletypes.tiletypes_setTile(west, {hidden=0}))
+        check(west, 'StoneWallSmoothRD')
+        tiletypes.tiletypes_setTile(west, {shape=df.tiletype_shape.SHRUB}) -- there are no smooth stone shrubs
+        check(west, 'StoneWallSmoothRD')
+
+        -- painting stone under ice, or under a wall that was built there, leaves the wall alone
+        block.tiletype[west.x % 16][west.y % 16] = df.tiletype.FrozenWallSmoothRD
+        expect.true_(tiletypes.tiletypes_setTile(west, MICROCLINE))
+        check(west, 'FrozenWallSmoothRD')
+        local construction = df.construction:new()
+        construction.pos = west
+        construction.original_tile = df.tiletype.StoneFloor1
+        dfhack.constructions.insert(construction)
+        dfhack.with_finalize(function()
+            local constructions = df.global.world.event.constructions
+            for i = #constructions-1, 0, -1 do
+                if constructions[i] == construction then constructions:erase(i) end
+            end
+            construction:delete()
+        end, function()
+            block.tiletype[west.x % 16][west.y % 16] = df.tiletype.ConstructedWallRD
+            expect.true_(tiletypes.tiletypes_setTile(west, MICROCLINE))
+            check(west, 'ConstructedWallRD')
+            expect.ne(df.tiletype.StoneFloor1, construction.original_tile)
+        end)
+
+        -- cap walls of giant mushrooms are SMOOTH too, but they stay as they are and walls don't connect to them
+        block.tiletype[west.x % 16][west.y % 16] = df.tiletype.TreeCapWallThickSW
+        expect.true_(tiletypes.tiletypes_setTile(pos, CONSTRUCTED))
+        check(west, 'TreeCapWallThickSW')
+        check(pos, 'ConstructedWallRD')
+    end)
+end
+
 function test.tiletypes_needs_console()
     local _, status = dfhack.run_command_silent('tiletypes')
     expect.eq(CR_NEEDS_CONSOLE, status)

@@ -438,6 +438,12 @@ class DFHACK_EXPORT MapCache
     /// between an open and a solid shape.
     void propagateVerticalFlags(DFCoord pos);
 
+    /// Connect the smooth wall at pos, and the smooth walls next to it, to
+    /// the smooth walls, fortifications, doors, floodgates, and windows
+    /// around them. Call after the tile at pos became or stopped being a
+    /// smooth wall or fortification.
+    void connectSmoothWalls(DFCoord pos);
+
     /// delete the block from memory
     void discardBlock(Block *block);
 

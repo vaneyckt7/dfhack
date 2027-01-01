@@ -9,7 +9,6 @@
 #include "PluginLua.h"
 #include "TileTypes.h"
 
-#include "modules/Buildings.h"
 #include "modules/EventManager.h"
 #include "modules/Gui.h"
 #include "modules/Job.h"
@@ -19,7 +18,6 @@
 #include "modules/Units.h"
 #include "modules/World.h"
 
-#include "df/building.h"
 #include "df/builtin_mats.h"
 #include "df/historical_entity.h"
 #include "df/item.h"
@@ -531,85 +529,6 @@ static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
     return true;
 }
 
-static bool is_smooth_wall(MapExtras::MapCache &map, const DFCoord &pos) {
-    if (!map.ensureBlockAt(pos))
-        return false;
-    df::tiletype tt = map.tiletypeAt(pos);
-    return tileSpecial(tt) == df::tiletype_special::SMOOTH
-                && tileShape(tt) == df::tiletype_shape::WALL;
-}
-
-static bool is_connector(MapExtras::MapCache &map, const DFCoord &pos) {
-    df::building *bld = Buildings::findAtTile(pos);
-
-    return bld &&
-        (bld->getType() == df::building_type::Door ||
-         bld->getType() == df::building_type::Floodgate);
-}
-
-static bool is_smooth_wall_or_connector(MapExtras::MapCache &map,
-                                        const DFCoord &pos) {
-    return is_smooth_wall(map, pos) || is_connector(map, pos);
-}
-
-// adds adjacent smooth walls and doors to the given tdir
-static TileDirection get_adjacent_smooth_walls(MapExtras::MapCache &map,
-                                               const DFCoord &pos,
-                                               TileDirection tdir) {
-    if (is_smooth_wall_or_connector(map, DFCoord(pos.x, pos.y-1, pos.z)))
-        tdir.north = 1;
-    if (is_smooth_wall_or_connector(map, DFCoord(pos.x, pos.y+1, pos.z)))
-        tdir.south = 1;
-    if (is_smooth_wall_or_connector(map, DFCoord(pos.x-1, pos.y, pos.z)))
-        tdir.west = 1;
-    if (is_smooth_wall_or_connector(map, DFCoord(pos.x+1, pos.y, pos.z)))
-        tdir.east = 1;
-    return tdir;
-}
-
-// ensure we have at least two directions enabled (or 0) so we can find a
-// matching tiletype. The game chooses to curve "end piece" walls into
-// orthogonally adjacent hidden tiles, or uses a pillar if there are no such
-// tiles. we take the easier, but not quite conformant, path here and always use
-// a pillar for end pieces. If we want to become faithful to how the game does
-// it, this code should be moved to the post-processing phase after hidden tiles
-// have been revealed. We would also have to scan for wall ends that are no
-// longer adjacent to hidden tiles and convert them to pillars when we dig two
-// tiles away from such a wall end and reveal their adjacent hidden tile.
-static TileDirection ensure_valid_tdir(TileDirection tdir) {
-    if (tdir.sum() < 2)
-        tdir.whole = 0;
-    return tdir;
-}
-
-// connects adjacent smooth walls to our new smooth wall
-static TileDirection BLANK_TILE_DIRECTION;
-static bool adjust_smooth_wall_dir(MapExtras::MapCache &map,
-                                   const DFCoord &pos,
-                                   TileDirection tdir = BLANK_TILE_DIRECTION) {
-    if (!is_smooth_wall(map, pos))
-        return is_connector(map, pos);
-
-    tdir = ensure_valid_tdir(get_adjacent_smooth_walls(map, pos, tdir));
-
-    df::tiletype tt = map.tiletypeAt(pos);
-    tt = findTileType(tileShape(tt), tileMaterial(tt), tileVariant(tt),
-                      tileSpecial(tt), tdir);
-    if (tt == df::tiletype::Void)
-        return false;
-
-    map.setTiletypeAt(pos, tt);
-    return true;
-}
-
-static void refresh_adjacent_smooth_walls(MapExtras::MapCache &map,
-                                          const DFCoord &pos) {
-    adjust_smooth_wall_dir(map, DFCoord(pos.x, pos.y-1, pos.z));
-    adjust_smooth_wall_dir(map, DFCoord(pos.x, pos.y+1, pos.z));
-    adjust_smooth_wall_dir(map, DFCoord(pos.x-1, pos.y, pos.z));
-    adjust_smooth_wall_dir(map, DFCoord(pos.x+1, pos.y, pos.z));
-}
-
 // assumes that if the game let you designate a tile for smoothing, it must be
 // valid to do so.
 static bool smooth_tile(color_ostream &out, MapExtras::MapCache &map,
@@ -620,35 +539,21 @@ static bool smooth_tile(color_ostream &out, MapExtras::MapCache &map,
     df::tiletype_variant variant = tileVariant(tt);
     df::tiletype_special special = df::tiletype_special::SMOOTH;
 
-    TileDirection tdir;
-    if (is_smooth_wall(map, pos)) {
+    if (isSmoothWall(tt)) {
         // engraving is filtered out at a higher level, so this is a
         // fortification designation
         shape = tiletype_shape::FORTIFICATION;
         variant = df::tiletype_variant::NONE;
         special = df::tiletype_special::NONE;
     }
-    else if (shape == df::tiletype_shape::WALL) {
-        if (adjust_smooth_wall_dir(map, DFCoord(pos.x, pos.y-1, pos.z),
-                                   TileDirection(0, 1, 0, 0)))
-            tdir.north = 1;
-        if (adjust_smooth_wall_dir(map, DFCoord(pos.x, pos.y+1, pos.z),
-                                TileDirection(1, 0, 0, 0)))
-            tdir.south = 1;
-        if (adjust_smooth_wall_dir(map, DFCoord(pos.x-1, pos.y, pos.z),
-                                TileDirection(0, 0, 0, 1)))
-            tdir.west = 1;
-        if (adjust_smooth_wall_dir(map, DFCoord(pos.x+1, pos.y, pos.z),
-                                TileDirection(0, 0, 1, 0)))
-            tdir.east = 1;
-        tdir = ensure_valid_tdir(tdir);
-    }
 
-    tt = findTileType(shape, tileMaterial(tt), variant, special, tdir);
+    tt = findTileType(shape, tileMaterial(tt), variant, special, TileDirection());
     if (tt == df::tiletype::Void)
         return false;
 
     map.setTiletypeAt(pos, tt);
+    if (shape == df::tiletype_shape::WALL)
+        map.connectSmoothWalls(pos);
     return true;
 }
 
@@ -764,7 +669,7 @@ static void do_dig(color_ostream &out, std::vector<DFCoord> &dug_coords,
                     map.setDesignationAt(info.pos, td);
 
                     dug_coords.push_back(info.pos);
-                    refresh_adjacent_smooth_walls(map, info.pos);
+                    map.connectSmoothWalls(info.pos);
                     if (info.imat < 0)
                         continue;
                     if (produces_item(options.boulder_percents,
@@ -1060,8 +965,7 @@ static int link_adjacent_smooth_walls(lua_State *L)
                       luaL_checkint(L, 3));
 
     MapExtras::MapCache map;
-    adjust_smooth_wall_dir(map, pos);
-    refresh_adjacent_smooth_walls(map, pos);
+    map.connectSmoothWalls(pos);
     map.WriteAll();
     return 0;
 }

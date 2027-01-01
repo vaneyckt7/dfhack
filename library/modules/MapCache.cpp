@@ -1456,6 +1456,54 @@ void MapExtras::MapCache::propagateVerticalFlags(DFCoord pos)
     }
 }
 
+static bool isSmoothWallOrConnector(MapCache &map, const DFCoord &pos)
+{
+    if (isSmoothWallOrFortification(map.tiletypeAt(pos)))
+        return true;
+
+    // the game connects walls to a planned building once it is built
+    df::building *bld = Buildings::findAtTile(pos);
+    return bld && bld->flags.bits.exists &&
+        (bld->getType() == building_type::Door ||
+         bld->getType() == building_type::Floodgate ||
+         bld->getType() == building_type::WindowGlass ||
+         bld->getType() == building_type::WindowGem);
+}
+
+static void connectSmoothWall(MapCache &map, const DFCoord &pos)
+{
+    df::tiletype tt = map.tiletypeAt(pos);
+    if (!isSmoothWall(tt))
+        return;
+
+    TileDirection tdir(isSmoothWallOrConnector(map, DFCoord(pos.x, pos.y-1, pos.z)),
+                       isSmoothWallOrConnector(map, DFCoord(pos.x, pos.y+1, pos.z)),
+                       isSmoothWallOrConnector(map, DFCoord(pos.x-1, pos.y, pos.z)),
+                       isSmoothWallOrConnector(map, DFCoord(pos.x+1, pos.y, pos.z)));
+
+    // There are no tiles with a single direction, so end pieces become pillars. The game instead curves them into orthogonally
+    // adjacent hidden tiles, if there are any. To do the same, callers would have to reveal hidden tiles before they call this, and
+    // wall ends would have to be found and changed to pillars once the hidden tiles next to them are revealed.
+    if (tdir.sum() < 2)
+        tdir.whole = 0;
+
+    if (tdir == tileDirection(tt))
+        return;
+
+    tt = findTileType(tileShape(tt), tileMaterial(tt), tileVariant(tt), tileSpecial(tt), tdir);
+    if (tt != tiletype::Void)
+        map.setTiletypeAt(pos, tt);
+}
+
+void MapExtras::MapCache::connectSmoothWalls(DFCoord pos)
+{
+    connectSmoothWall(*this, pos);
+    connectSmoothWall(*this, DFCoord(pos.x, pos.y-1, pos.z));
+    connectSmoothWall(*this, DFCoord(pos.x, pos.y+1, pos.z));
+    connectSmoothWall(*this, DFCoord(pos.x-1, pos.y, pos.z));
+    connectSmoothWall(*this, DFCoord(pos.x+1, pos.y, pos.z));
+}
+
 void MapExtras::MapCache::resetTags()
 {
     for (auto it = blocks.begin(); it != blocks.end(); ++it)
