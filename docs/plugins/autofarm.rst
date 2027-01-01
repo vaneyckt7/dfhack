@@ -17,6 +17,10 @@ that appear on the farm plot information sheet. That sheet also provides a
 shortcut to `gui/autofarm`, a convenient UI for setting crop thresholds and
 enabling or disabling autofarm.
 
+The farm plot information sheet also lists the biomes that the farm covers.
+Biomes that no crop can grow in, such as mountains, are marked in red with
+``No crops``. This is shown whether or not autofarm is enabled.
+
 Usage
 -----
 

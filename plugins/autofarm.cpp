@@ -910,6 +910,24 @@ static int autofarm_getData(lua_State* L)
     return 1;
 }
 
+// returns a table of df.biome_type value -> whether any crop can grow there
+static int autofarm_getFarmBiomes(lua_State* L)
+{
+    auto farm = Lua::CheckDFObject<df::building_farmplotst>(L, 1);
+    CHECK_NULL_POINTER(farm);
+    std::map<df::biome_type, bool> has_crops;
+    for (auto biome : autofarmInstance->get_farm_biomes(farm))
+    {
+        auto biome_flag = ENUM_ATTR(biome_type, plant_raw_flag, biome);
+        has_crops[biome] = std::ranges::any_of(world->raws.plants.all, [&](df::plant_raw* plant) {
+            return plant->flags.is_set(df::plant_raw_flags::SEED) && !plant->flags.is_set(df::plant_raw_flags::TREE) &&
+                plant->flags.is_set(biome_flag);
+        });
+    }
+    Lua::Push(L, has_crops);
+    return 1;
+}
+
 DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(autofarm_setDefaultThreshold),
     DFHACK_LUA_FUNCTION(autofarm_setThreshold),
@@ -923,5 +941,6 @@ DFHACK_PLUGIN_LUA_FUNCTIONS {
 
 DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(autofarm_getData),
+    DFHACK_LUA_COMMAND(autofarm_getFarmBiomes),
     DFHACK_LUA_END
 };

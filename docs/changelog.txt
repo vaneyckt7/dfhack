@@ -58,6 +58,7 @@ Template for new versions:
 
 ## New Features
 - DFHack tool windows and overlays: hotkeys can now be hidden from labels and list items that you can also click, with ``:lua require('gui').HIDE_HOTKEYS = true`` (issue #3945)
+- `autofarm`: the farm plot information sheet now shows the biomes that the farm covers and warns if no crops can grow there (issue #4723)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
