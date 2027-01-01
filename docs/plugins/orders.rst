@@ -17,7 +17,10 @@ Usage
     manager orders. It will not clear the orders that already exist. Imported
     orders always start out as not yet validated, so your manager checks them
     before any jobs are created. Orders for reactions that don't exist in the
-    current world (e.g. for another world's instruments) are skipped.
+    current world (e.g. for another world's instruments) are skipped, and so are
+    orders for items or reactions that your civilization doesn't know. Run
+    `add-recipe` before you import if you want to make unknown weapons, armor,
+    or tools anyway.
 ``orders clear``
     Deletes all manager orders in the current embark.
 ``orders recheck [this]``
