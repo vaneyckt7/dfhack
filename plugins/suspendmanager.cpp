@@ -6,6 +6,7 @@
 
 #include "modules/Buildings.h"
 #include "modules/EventManager.h"
+#include "modules/Items.h"
 #include "modules/Job.h"
 #include "modules/Maps.h"
 #include "modules/World.h"
@@ -86,6 +87,8 @@ enum Reason {
     ITEM_IN_JOB = 7,
     // Removing the building would orphan machine components
     DANGER_OF_COLLAPSE = 8,
+    // Stairs on a tile that dwarves can only reach from the stairs directly below
+    ONLY_REACHABLE_FROM_BELOW = 9,
 };
 
 inline bool isExternalReason(Reason reason) {
@@ -110,6 +113,8 @@ static string reasonToString(Reason reason) {
         return "Blocked by an unmovable item";
     case Reason::DANGER_OF_COLLAPSE:
         return "Would collapse machinery";
+    case Reason::ONLY_REACHABLE_FROM_BELOW:
+        return "Only reachable from below";
     default:
         return "External reason";
     }
@@ -550,6 +555,47 @@ private:
         return true;
     }
 
+    // Dwarves can build stairs from the stairs below only if the tile is open space. On any other tile (e.g. a tree branch)
+    // they still take the job, but then wait forever with the material in hand unless they can also get there another way.
+    static bool isStairOnlyReachableFromBelow(df::job* job) {
+        auto building = Job::getHolder(job);
+        if (!building || building->getType() != df::building_type::Construction || job->items.empty())
+            return false;
+
+        auto constr_type = building->getSubtype();
+        if (constr_type != construction_type::DownStair && constr_type != construction_type::UpDownStair)
+            return false;
+
+        coord pos(building->centerx,building->centery,building->z);
+        auto shape_at = [](coord pos) {
+            auto tile_type = Maps::getTileType(pos);
+            return tile_type ? tileShape(*tile_type) : tiletype_shape::NONE;
+        };
+
+        auto below = shape_at(pos + offset(0,0,-1));
+        if (shape_at(pos) == tiletype_shape::EMPTY ||
+            (below != tiletype_shape::STAIR_UP && below != tiletype_shape::STAIR_UPDOWN))
+            return false;
+
+        // only dwarves who can walk to the material can do the job, so others (e.g. stranded in the tree) do not count
+        auto material_pos = Items::getPosition(job->items[0]->item);
+        if (!Maps::canWalkBetween(material_pos, pos + offset(0,0,-1)))
+            return false;
+
+        // the tile itself and the 8 tiles around it
+        for (int dx = -1; dx <= 1; ++dx)
+            for (int dy = -1; dy <= 1; ++dy)
+                if (Maps::canWalkBetween(material_pos, pos + offset(dx,dy,0)))
+                    return false;
+
+        // up/down stairs can also be built from the stairs above
+        coord above_pos = pos + offset(0,0,+1);
+        auto above = shape_at(above_pos);
+        return constr_type != construction_type::UpDownStair ||
+            (above != tiletype_shape::STAIR_DOWN && above != tiletype_shape::STAIR_UPDOWN) ||
+            !Maps::canWalkBetween(material_pos, above_pos);
+    }
+
     // A machine node is anchored only if its entire footprint sits on
     // non-open tiles. Nodes hanging over open space survive only through
     // graph connectivity to an anchored node; the stability pass destroys
@@ -763,6 +809,8 @@ public:
 
             if (constructionIsUnsupported(out, job))
                 suspensions[job->id]=Reason::UNSUPPORTED;
+            else if (isStairOnlyReachableFromBelow(job))
+                suspensions[job->id]=Reason::ONLY_REACHABLE_FROM_BELOW;
 
             if (!prevent_blocking) continue;
 

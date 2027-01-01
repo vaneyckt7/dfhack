@@ -19,6 +19,10 @@ When enabled, ``suspendmanager`` will watch your active jobs and:
   which would cause the designation to be lost.
 - suspend construction jobs that would cave in immediately on completion,
   such as when building walls or floors next to grates/bars.
+- suspend construction jobs for stairs on a tree branch, twig, or floor that
+  dwarves can only reach from the stairs directly below. Dwarves take such a
+  job, but can't finish it until they can reach the tile from the side, or, for
+  up/down stairs, from stairs above.
 - suspend deconstruction jobs on machine components (gears, axles,
   waterwheels, etc.) whose removal would leave part of the machine without
   support and collapse it.
@@ -55,8 +59,8 @@ Options
     Also resume jobs that may block other jobs.
 
 ``-f``, ``--force``
-    Resume all construction jobs, even if they are submerged or will collapse on
-    completion; implies ``--skipblocking``.
+    Resume all construction jobs, even if they are submerged, will collapse on
+    completion, or can't be finished; implies ``--skipblocking``.
 
 Overlay
 -------

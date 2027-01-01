@@ -68,6 +68,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `suspendmanager`: now suspends stairs planned on a tree branch, twig, or floor that can only be reached from the stairs directly below; dwarves took these jobs and then stood still with the material forever (issue #4666)
 
 ## Misc Improvements
 
