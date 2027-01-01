@@ -130,7 +130,7 @@ function List:getContentWidth()
     for i,v in ipairs(self.choices) do
         Label.render_text(v)
         local roww = v.text_width
-        if v.key then
+        if v.key and not gui.HIDE_HOTKEYS then
             roww = roww + 3 + #gui.getKeyDisplay(v.key)
         end
         width = math.max(width, roww)
@@ -278,7 +278,7 @@ function List:onRenderBody(dc)
 
         local ip = dc.width
 
-        if obj.key then
+        if obj.key and not gui.HIDE_HOTKEYS then
             local keystr = gui.getKeyDisplay(obj.key)
             ip = ip-3-#keystr
             dc:seek(ip,y):pen(self.text_pen)

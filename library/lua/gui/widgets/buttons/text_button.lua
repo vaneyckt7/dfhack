@@ -18,6 +18,7 @@ function TextButton:init(info)
         frame={t=0, l=1, r=1},
         key=info.key,
         key_sep=info.key_sep,
+        can_hide_key=info.can_hide_key,
         label=info.label,
         on_activate=info.on_activate,
         text_pen=info.text_pen,

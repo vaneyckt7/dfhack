@@ -17,6 +17,7 @@ end
 ---@field key_sep string
 ---@field label? string|fun(): string
 ---@field on_activate? function
+---@field can_hide_key boolean
 
 ---@class widgets.HotkeyLabel.attrs.partial: widgets.HotkeyLabel.attrs
 
@@ -31,6 +32,7 @@ HotkeyLabel.ATTRS{
     key_sep=': ',
     label=DEFAULT_NIL,
     on_activate=DEFAULT_NIL,
+    can_hide_key=true,
 }
 
 function HotkeyLabel:init()
@@ -54,7 +56,7 @@ end
 
 function HotkeyLabel:initializeLabel()
     self:setText{{key=self.key, key_sep=self.key_sep, text=self.label,
-                  on_activate=self.on_activate}}
+                  on_activate=self.on_activate, can_hide_key=self.can_hide_key and self.on_activate ~= nil}}
 end
 
 function HotkeyLabel:onInput(keys)

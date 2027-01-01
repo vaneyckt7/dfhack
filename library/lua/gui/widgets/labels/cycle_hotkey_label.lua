@@ -23,6 +23,7 @@ end
 ---@field options? { label: string, value: string, pen: dfhack.pen|nil }[]
 ---@field initial_option integer|string
 ---@field on_change? fun(new_option_value: integer|string, old_option_value: integer|string)
+---@field can_hide_key boolean
 
 ---@class widgets.CycleHotkeyLabel.attrs.partial: widgets.CycleHotkeyLabel.attrs
 
@@ -43,6 +44,7 @@ CycleHotkeyLabel.ATTRS{
     options=DEFAULT_NIL,
     initial_option=1,
     on_change=DEFAULT_NIL,
+    can_hide_key=true,
 }
 
 function CycleHotkeyLabel:init()
@@ -55,7 +57,10 @@ function CycleHotkeyLabel:init()
     self:setText{
         self.key_back ~= nil and {key=self.key_back, key_sep='', width=0, on_activate=self:callback('cycle', true)} or {},
         {key=self.key, key_sep=self.key_sep, text=self.label, width=self.label_width,
-         on_activate=self:callback('cycle')},
+         -- the two keys of a label with a key_back are what the player clicks to choose the direction.
+         -- with a negative option_gap, the option is drawn over the end of the key and would lose a letter without it.
+         on_activate=self:callback('cycle'),
+         can_hide_key=self.can_hide_key and self.key_back == nil and self.option_gap >= 0},
         self.label_below and NEWLINE or '',
         {gap=self.option_gap, text=self:callback('getOptionLabel'),
          pen=self:callback('getOptionPen')},

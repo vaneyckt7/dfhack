@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- DFHack tool windows and overlays: hotkeys can now be hidden from labels and list items that you can also click, with ``:lua require('gui').HIDE_HOTKEYS = true`` (issue #3945)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items

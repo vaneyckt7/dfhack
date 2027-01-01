@@ -110,7 +110,7 @@ function render_text(obj,dc,x0,y0,pen,dpen,disabled,hpen,hovered)
             if y > dc.height - 1 then break end
             dc:seek(x+x0, y)
         end
-        for _,token in ipairs(line) do
+        for i,token in ipairs(line) do
             token.line = iline
             token.x1 = x
 
@@ -183,6 +183,13 @@ function render_text(obj,dc,x0,y0,pen,dpen,disabled,hpen,hovered)
                     local keystr = gui.getKeyDisplay(token.key)
                     local sep = token.key_sep or ''
 
+                    -- a custom separator can carry words or position a neighboring widget, so its key stays.
+                    -- a key without text on or right after it is all there is to click, so it stays too.
+                    if gui.HIDE_HOTKEYS and token.can_hide_key and sep:match('^:? ?$')
+                            and (text ~= '' or (getval((line[i+1] or {}).text) or '') ~= '') then
+                        keystr, sep = '', ''
+                    end
+
                     x = x + #keystr
 
                     if sep:startswith('()') then
@@ -236,6 +243,7 @@ end
 ---@field pad_char? string
 ---@field key? string
 ---@field key_sep? string
+---@field can_hide_key? boolean
 ---@field disabled? boolean|fun(): boolean
 ---@field enabled? boolean|fun(): boolean
 ---@field pen? dfhack.color|dfhack.pen
