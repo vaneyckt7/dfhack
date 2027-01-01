@@ -245,3 +245,80 @@ function test.get_border_pen()
     expect.eq(COLOR_GREY, pen.fg)
     expect.nil_(pen.tile_fg)
 end
+
+local function with_screens(screens, fn)
+    table.insert(screens, 1, gui.Screen{}) -- focusNextZScreen stops here, so windows that were already open don't matter
+    dfhack.with_finalize(function()
+        for _,screen in ipairs(screens) do
+            if screen:isActive() then screen:dismiss() end
+        end
+    end, function()
+        for _,screen in ipairs(screens) do screen:show() end
+        fn(table.unpack(screens, 2))
+    end)
+end
+
+function test.focusNextZScreen_visits_all()
+    with_screens({gui.ZScreen{}, gui.ZScreen{}, gui.ZScreen{}}, function(a, b, c)
+        expect.true_(c:hasFocus())
+        for _,screen in ipairs{a, b, c, a} do
+            gui.focusNextZScreen()
+            expect.true_(screen:hasFocus())
+        end
+        b:dismiss()
+        gui.focusNextZScreen()
+        expect.true_(c:hasFocus())
+        gui.focusNextZScreen()
+        expect.true_(a:hasFocus())
+    end)
+end
+
+function test.focusNextZScreen_refocuses_top_first()
+    with_screens({gui.ZScreen{}, gui.ZScreen{}}, function(a, b)
+        b.defocused = true
+        gui.focusNextZScreen()
+        expect.true_(b:hasFocus())
+        gui.focusNextZScreen()
+        expect.true_(a:hasFocus())
+    end)
+end
+
+function test.focusNextZScreen_stays_on_modal()
+    with_screens({gui.ZScreen{}, gui.ZScreenModal{}, gui.ZScreen{}}, function(_, modal)
+        for _ = 1, 2 do
+            gui.focusNextZScreen()
+            expect.true_(modal:hasFocus())
+        end
+    end)
+end
+
+function test.focusNextZScreen_leaves_undefocusable_on_world_map()
+    with_screens({gui.ZScreen{}, gui.ZScreen{defocusable=false}}, function(a, undefocusable)
+        undefocusable.pass_mouse_clicks = false -- as ZScreen:onIdle does on the world map
+        gui.focusNextZScreen()
+        expect.true_(a:hasFocus())
+    end)
+end
+
+function test.focusNextZScreen_skips_class_that_starts_defocused()
+    local Background = defclass(nil, gui.ZScreen)
+    Background.ATTRS{defocused=true}
+    with_screens({gui.ZScreen{}, Background{}}, function(window)
+        for _ = 1, 2 do
+            gui.focusNextZScreen()
+            expect.true_(window:hasFocus())
+        end
+    end)
+end
+
+function test.focusNextZScreen_stops_at_other_screens()
+    with_screens({gui.ZScreen{}, gui.Screen{}}, function(below)
+        gui.focusNextZScreen()
+        expect.false_(below:hasFocus())
+        with_screens({gui.ZScreen{}}, function(above)
+            gui.focusNextZScreen()
+            expect.true_(above:hasFocus())
+            expect.false_(below:hasFocus())
+        end)
+    end)
+end

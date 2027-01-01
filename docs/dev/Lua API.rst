@@ -5457,6 +5457,18 @@ ZScreen provides the following functions:
   check this because they can assume if they are getting input, then they have
   focus.
 
+The ``gui`` module also provides:
+
+* ``gui.focusNextZScreen()``
+
+  Gives keyboard focus to the next open ZScreen, so that repeated calls visit
+  all of them in turn. If the topmost ZScreen has lost focus, it gets it back
+  first. Does not go past a modal ZScreen (one created with both
+  ``defocusable`` and ``pass_mouse_clicks`` set to ``false``) or a screen that
+  is not a ZScreen (e.g. a world map opened on top of the windows), and skips
+  ZScreens whose class sets ``defocused`` to ``true``. Bound to
+  :kbd:`Ctrl`:kbd:`Tab` by default.
+
 ZScreen subclasses can set the following attributes:
 
 * ``defocusable`` (default: ``true``)

@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 - `orders`: new ``orders.autosort`` overlay (disabled by default) sorts the manager orders whenever a new order is created
 - `orders`: ``orders sort`` and the ``sort`` button on the work orders screen can now also sort by name, job, or material within each repeat frequency
+- Core: press Ctrl-Tab to give keyboard focus to the next open DFHack window (issue #2584)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
@@ -95,6 +96,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``gui.focusNextZScreen``: new function that gives keyboard focus to the next open ZScreen
 
 ## Removed
 

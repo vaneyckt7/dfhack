@@ -202,6 +202,10 @@ end
 
 function Menu:init()
     local hotkeys, bindings = getHotkeys()
+    -- not listed: Ctrl-Tab sorts first, and Enter in a freshly opened menu has to start gui/launcher
+    for i = #hotkeys, 1, -1 do
+        if bindings[hotkeys[i]]:find('focusNextZScreen', 1, true) then table.remove(hotkeys, i) end
+    end
     if #hotkeys == 0 then
         hotkeys = {''}
         bindings = {['']='gui/launcher'}

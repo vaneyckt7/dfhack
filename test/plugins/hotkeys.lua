@@ -44,3 +44,4 @@ end
 function test.menu_slides_in_from_bottom()
     check_slide_in({l=4, b=12, w=4, h=3}, function(menu, help_rect) return menu.frame_body.height - help_rect.y1 end)
 end
+

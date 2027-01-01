@@ -25,6 +25,9 @@ keybinding add Ctrl-Shift-K gui/cp437-table
 # customizable quick command list
 keybinding add Ctrl-Shift-A gui/quickcmd
 
+# give keyboard focus to the next open DFHack window
+keybinding add Ctrl-Tab ":lua require('gui').focusNextZScreen()"
+
 
 ###################
 # embark bindings #

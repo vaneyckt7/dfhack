@@ -1024,7 +1024,18 @@ function ZScreen:preinit(args)
     end
 end
 
+-- ZScreens that still exist -> whether they were created modal. Read at creation, because ZScreen:onIdle() turns off
+-- pass_mouse_clicks for every ZScreen on some DF screens (e.g. the world map)
+zscreens = zscreens or setmetatable({}, {__mode='k'})
+
+local function get_zscreen(native)
+    for zscreen in pairs(zscreens) do
+        if zscreen._native == native then return zscreen end
+    end
+end
+
 function ZScreen:init()
+    zscreens[self] = not self.defocusable and not self.pass_mouse_clicks
     self.saved_pause_state = df.global.pause_state
     if self.initial_pause and dfhack.isMapLoaded() then
         df.global.pause_state = true
@@ -1160,6 +1171,28 @@ function ZScreen:raise()
     dscreen.raise(self)
     self.defocused = false
     return self
+end
+
+-- raising the lowest ZScreen each time visits all of them in turn
+function focusNextZScreen()
+    local native = dfhack.gui.getCurViewscreen(true)
+    local next_zscreen
+    while native do
+        if not dscreen.isDismissed(native) then
+            local zscreen = get_zscreen(native)
+            -- windows under another kind of screen can't be used until that screen is closed
+            if not zscreen then break end
+            -- a ZScreen that starts defocused has no window to focus (e.g. open-legends)
+            if not zscreen.ATTRS.defocused then
+                local top_lost_focus = not next_zscreen and zscreen.defocused
+                next_zscreen = zscreen
+                -- a modal has to be closed before any window under it can be used
+                if top_lost_focus or zscreens[zscreen] then break end
+            end
+        end
+        native = native.parent
+    end
+    if next_zscreen then next_zscreen:raise() end
 end
 
 function ZScreen:isMouseOver()
