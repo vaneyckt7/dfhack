@@ -94,4 +94,38 @@ TEST_F(CoreSuspenderTest, BusyToolsDoNotStopTheGame) {
     game.join();
 }
 
+// A thread that asks too late for an update must be woken when that update ends, also if no other thread asks.
+TEST_F(CoreSuspenderTest, LateToolGetsItsTurn) {
+    std::atomic<bool> is_done{false};
+    std::thread game([&] {
+        MainSuspend main_suspend;
+        main_suspend.lock();
+        while (!is_done) {
+            runWaitingTools(main_suspend);
+            std::this_thread::sleep_for(milliseconds(1));
+        }
+        main_suspend.unlock();
+    });
+
+    // without the wake-up, `late` can still get its turn by luck
+    for (int i = 0; i < 10; ++i) {
+        std::atomic<bool> early_has_core{false};
+        std::thread early([&] {
+            CoreSuspender suspend;
+            early_has_core = true;
+            std::this_thread::sleep_for(milliseconds(40));
+        });
+        std::thread late([&] {
+            while (!early_has_core)
+                std::this_thread::sleep_for(milliseconds(1));
+            std::this_thread::sleep_for(milliseconds(20));
+            CoreSuspender suspend;
+        });
+        early.join();
+        late.join();
+    }
+    is_done = true;
+    game.join();
+}
+
 }
