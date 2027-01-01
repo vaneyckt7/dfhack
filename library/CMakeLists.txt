@@ -123,6 +123,9 @@ file(GLOB_RECURSE TEST_SOURCES
     LIST_DIRECTORIES false
     *test.cpp)
 dfhack_test(dfhack-test "${TEST_SOURCES}")
+if(TARGET dfhack-test)
+    target_link_libraries(dfhack-test protobuf-lite) # RemoteClient.h includes its headers
+endif()
 
 if(WIN32)
     set(CONSOLE_SOURCES Console-windows.cpp)
