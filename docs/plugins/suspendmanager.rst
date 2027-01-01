@@ -37,6 +37,11 @@ Usage
 ``suspendmanager set preventblocking (true|false)``
     Prevent construction jobs from blocking each others (enabled by default). See `suspend`.
 
+``suspendmanager set raisepriority (true|false)``
+    When a building has to wait for smoothing, engraving, or track carving on
+    its tiles, give those tiles designation priority 1 so they are done before
+    other designations (disabled by default).
+
 ``unsuspend [-s|--skipblocking] [-q|--quiet] [-f|--force]``
     Perform a single cycle, suspending and unsuspending jobs as described above,
     regardless of whether `suspendmanager` is enabled.

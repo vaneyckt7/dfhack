@@ -330,6 +330,61 @@ function test.run_once_unsuspends_everything()
     expect.false_(job.flags.suspend)
 end
 
+local function find_priority_event(events)
+    for i,event in ipairs(events) do
+        if event:getType() == df.block_square_event_type.designation_priority then
+            return event, i
+        end
+    end
+end
+
+function test.raise_priority()
+    local bld = construct_test_building()
+    if not bld then return end
+    local pos = xyz2pos(bld.x1, bld.y1, bld.z)
+    local x, y = pos.x % 16, pos.y % 16
+    local events = dfhack.maps.getTileBlock(pos).block_events
+    local was_raising = dfhack.run_command_silent('suspendmanager'):find('raising') ~= nil
+
+    -- DF turns smoothing designations into jobs like this one
+    local smooth_job = df.job:new()
+    smooth_job.job_type = df.job_type.SmoothFloor
+    smooth_job.pos = pos
+    dfhack.job.linkIntoWorld(smooth_job, true)
+
+    -- take out the stored priorities so that suspendmanager has to create them
+    local saved_event, saved_index = find_priority_event(events)
+    if saved_event then events:erase(saved_index) end
+
+    return dfhack.with_finalize(function()
+        dfhack.job.removeJob(smooth_job)
+        local created_event, created_index = find_priority_event(events)
+        if created_event then
+            events:erase(created_index)
+            created_event:delete()
+        end
+        if saved_event then events:insert('#', saved_event) end
+        dfhack.run_command_silent('suspendmanager', 'set', 'raisepriority', tostring(was_raising))
+    end, function()
+        dfhack.run_command_silent('suspendmanager', 'set', 'raisepriority', 'false')
+        dfhack.run_command_silent('suspendmanager', 'now')
+        expect.nil_(find_priority_event(events))
+
+        local _, status = dfhack.run_command_silent('suspendmanager', 'set', 'raisepriority', 'true')
+        expect.eq(CR_OK, status)
+        dfhack.run_command_silent('suspendmanager', 'now')
+        local event = find_priority_event(events)
+        expect.ne(nil, event)
+        if not event then return end
+        expect.eq(1000, event.priority[x][y])
+        expect.eq(4000, event.priority[x][(y + 1) % 16])
+
+        event.priority[x][y] = 4000
+        dfhack.run_command_silent('suspendmanager', 'now')
+        expect.eq(1000, event.priority[x][y])
+    end)
+end
+
 function test.unsuspend_command_args()
     local bld = construct_test_building()
     if not bld then return end
