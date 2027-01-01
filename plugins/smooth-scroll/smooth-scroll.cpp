@@ -120,8 +120,6 @@ namespace {
 std::mutex mtx;
 smooth_scroll::virtual_camera virtual_camera;
 smooth_scroll::minimap_redraw minimap;
-// Held while DF makes its viewports in one of our hooks: plugin_shutdown waits for it. DF's resize calls grid_resize.
-std::recursive_mutex resize_mtx;
 std::mutex key_mtx; // for held: a key event can come in while the feed hook runs
 smooth_scroll::held_keys held;
 float tiles_per_second = smooth_scroll::default_speed; // while a key is held
@@ -200,9 +198,8 @@ void add_extra_tiles(int32_t viewport_zoom_factor) {
 // just then.
 // Returns whether DF's viewports are ready to use.
 bool finish_viewports(bool only_map_screen_renders = false) {
-    std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);
     std::lock_guard<std::mutex> lock(mtx);
-    if (!resize_lock || gps->main_thread_requesting_reshape)
+    if (gps->main_thread_requesting_reshape)
         return false; // DF still has to make them, or does so now
     restore_window_px();
     if (has_extra_tiles == needs_extra_tiles() || (*gamemode == df::game_mode::DWARF && !only_map_screen_renders))
@@ -679,7 +676,6 @@ void clear_our_leftovers() {
 
 // DF's window has its own size before and after a call in which DF makes its viewports.
 class making_viewports {
-    std::lock_guard<std::recursive_mutex> lock{resize_mtx};
     static void restore() {
         std::lock_guard<std::mutex> state_lock(mtx);
         restore_window_px();
@@ -694,7 +690,7 @@ struct renderer_hook : df::renderer_2d_base {
     typedef df::renderer_2d_base interpose_base;
 
     DEFINE_VMETHOD_INTERPOSE(void, update_full_viewport, (df::graphic_viewportst * vp)) {
-        std::lock_guard<std::mutex> lock(mtx); // held while DF draws: plugin_shutdown waits for it
+        std::lock_guard<std::mutex> lock(mtx); // held while DF draws
         restore_df_origin(this); // only if update_all did not run since the last map draw
         const bool is_main = vp == gps->main_viewport;
         const auto &lower = gps->lower_viewport;
@@ -852,7 +848,7 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     set_hooks(false);
     std::lock_guard<std::mutex> lock(mtx);
     restore_window_px();
-    if (has_extra_tiles && !gps->main_thread_requesting_reshape)
+    if (has_extra_tiles)
         cut_extra_tiles();
     return CR_OK;
 }
