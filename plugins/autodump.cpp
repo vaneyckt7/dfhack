@@ -13,6 +13,8 @@
 
 #include "df/general_ref.h"
 #include "df/item.h"
+#include "df/job.h"
+#include "df/job_item_ref.h"
 #include "df/proj_itemst.h"
 #include "df/world.h"
 
@@ -72,10 +74,16 @@ static constexpr uint32_t proj_flags = (
     df::projectile_flags::mask_no_collide
 );
 
-// Original flags of items marked for destruction, so the marking can be
-// reverted while the game is still paused (once a frame passes, the garbage
-// collector may have already deleted the items)
-static map<int, df::item_flags> pending_destroy;
+struct PendingDestroy
+{
+    df::item_flags flags; // from before the item was marked
+    vector<int32_t> contents; // ids of the items that were moved out of it
+};
+
+// Items marked for destruction, so the marking can be reverted while the game
+// is still paused (once a frame passes, the garbage collector may have already
+// deleted the items)
+static map<int, PendingDestroy> pending_destroy;
 static int last_frame = 0;
 
 static void reset_pending_destroy()
@@ -87,22 +95,104 @@ static void reset_pending_destroy()
     }
 }
 
-// mark an item for destruction, along with anything it contains, so that
-// contained items are not left pointing at a deleted container
-static void mark_for_destroy(df::item *itm)
+// the frame counter is 0 again after each load, so it does not show that another save was loaded
+DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_change_event event) {
+    if (event == SC_MAP_UNLOADED)
+        pending_destroy.clear();
+    return CR_OK;
+}
+
+static df::item *get_outermost_container(df::item *itm)
 {
-    if (!pending_destroy.contains(itm->id))
-        pending_destroy[itm->id] = itm->flags;
+    while (auto container = Items::getContainer(itm))
+        itm = container;
+    return itm;
+}
+
+// Moves an item into a container, or to the ground at pos if container is null. The Items functions refuse an item that is
+// used by a job, so its links to jobs are taken off during the move. Afterwards, the jobs go on with the moved item.
+static bool move_and_keep_jobs(df::item *itm, df::item *container, df::coord pos = {})
+{
+    auto &refs = itm->specific_refs;
+    auto first_job = std::stable_partition(refs.begin(), refs.end(),
+        [](auto ref) { return ref->type != specific_ref_type::JOB; });
+    vector<df::specific_ref *> job_refs(first_job, refs.end());
+    refs.erase(first_job, refs.end());
+    // Ask the jobs, not the in_job flag: DF also sets it on a falling item, and never for a job that only fills the item
+    bool in_job = std::ranges::any_of(job_refs, [&](auto ref) {
+        return std::ranges::any_of(ref->data.job->items, [&](auto job_item) {
+            return job_item->item == itm && job_item->role != df::job_role_type::TargetContainer;
+        });
+    });
+    bool moved = container ? Items::moveToContainer(itm, container) : Items::moveToGround(itm, pos);
+    // the move itself can add a link, e.g. from a tame vermin to its loose self
+    refs.insert(refs.end(), job_refs.begin(), job_refs.end());
+    if (in_job)
+        itm->flags.bits.in_job = true;
+    return moved;
+}
+
+// returns false if the item no longer exists
+static bool undo_destroy(int id)
+{
+    auto pending = pending_destroy[id];
+    pending_destroy.erase(id);
+
+    // Items already garbage collected or deleted by another plugin
+    // are no longer in items.all, so find() returns NULL for them.
+    auto itm = df::item::find(id);
+    if (!itm)
+        return false;
+
+    for (auto child_id : pending.contents)
+    {
+        auto child = df::item::find(child_id);
+        // moveToContainer clears garbage_collect on a liquid or powder, also if that item is marked for destruction itself
+        if (child && move_and_keep_jobs(child, itm) && pending_destroy.contains(child_id))
+            child->flags.bits.garbage_collect = true;
+    }
+
+    // DF removes a liquid or powder that is moved to the ground. It needs garbage_collect until moveToContainer brings it back.
+    if (!itm->flags.bits.removed)
+        itm->flags.bits.garbage_collect = pending.flags.bits.garbage_collect;
+    itm->flags.bits.hidden = pending.flags.bits.hidden;
+    itm->flags.bits.dump = pending.flags.bits.dump;
+    itm->flags.bits.forbid = pending.flags.bits.forbid;
+    return true;
+}
+
+// Moves the contents to the ground first: DF does not do that when it deletes a container, so they would be left without
+// a position. Returns false, and changes nothing, if an item can't be moved out.
+static bool mark_for_destroy(color_ostream &out, df::item *itm)
+{
+    if (Items::getGeneralRef(itm, general_ref_type::CONTAINS_UNIT))
+    {
+        out.printerr("Not destroying {}: there is a creature inside.\n", Items::getDescription(itm, 0, true));
+        return false;
+    }
+
+    auto &pending = pending_destroy[itm->id];
+    pending.flags = itm->flags;
+
+    vector<df::item *> contained_items;
+    Items::getContainedItems(itm, &contained_items);
+    auto pos = Items::getPosition(itm);
+    for (auto child : contained_items)
+    {
+        if (!pos.isValid() || !move_and_keep_jobs(child, nullptr, pos))
+        {
+            out.printerr("Not destroying {}: could not move its contents to the ground.\n", Items::getDescription(itm, 0, true));
+            undo_destroy(itm->id);
+            return false;
+        }
+        pending.contents.push_back(child->id);
+    }
 
     itm->flags.bits.garbage_collect = true;
     // Cosmetic changes: make them disappear from view instantly.
     itm->flags.bits.forbid = true;
     itm->flags.bits.hidden = true;
-
-    vector<df::item *> contained_items;
-    Items::getContainedItems(itm, &contained_items);
-    for (auto child : contained_items)
-        mark_for_destroy(child);
+    return true;
 }
 
 static command_result autodump_main(color_ostream &out, vector<string> &parameters)
@@ -146,20 +236,11 @@ static command_result autodump_main(color_ostream &out, vector<string> &paramete
     if (undestroy)
     {   // Revert items marked for destruction while the game is still paused.
         int restored_total = 0;
-        for (auto &entry : pending_destroy)
+        while (!pending_destroy.empty())
         {
-            // Items already garbage collected or deleted by another plugin
-            // are no longer in items.all, so find() returns NULL for them.
-            df::item *itm = df::item::find(entry.first);
-            if (!itm)
-                continue;
-            itm->flags.bits.garbage_collect = entry.second.bits.garbage_collect;
-            itm->flags.bits.hidden = entry.second.bits.hidden;
-            itm->flags.bits.dump = entry.second.bits.dump;
-            itm->flags.bits.forbid = entry.second.bits.forbid;
-            restored_total++;
+            if (undo_destroy(pending_destroy.begin()->first))
+                restored_total++;
         }
-        pending_destroy.clear();
         out.print("Done. {} items unmarked for destruction.\n", restored_total);
         return CR_OK;
     }
@@ -194,9 +275,12 @@ static command_result autodump_main(color_ostream &out, vector<string> &paramete
     }
 
     // Proceed with the dumpification operation.
-    for (auto itm : world->items.other.IN_PLAY) {
+    // Loop over a copy: DF takes a liquid or powder out of IN_PLAY when it is moved to the ground.
+    auto items = world->items.other.IN_PLAY;
+    for (auto itm : items) {
         // Only dump valid stuff marked for dumping.
         if (!itm->flags.bits.dump ||
+            itm->flags.bits.garbage_collect ||
             itm->flags.bits.construction ||
             itm->flags.bits.in_building ||
             itm->flags.bits.artifact
@@ -233,20 +317,15 @@ static command_result autodump_main(color_ostream &out, vector<string> &paramete
             }
         }
         else { // Destroy
-            if (here && itm->pos != pos_cursor)
+            if (here && Items::getPosition(itm) != pos_cursor)
                 continue;
             // Don't destroy items in unit inventories (including items inside
             // carried containers); deleting them leaves unit equipment refs
-            // dangling. Matches the check in autodump-destroy-item.
-            bool held_by_unit = itm->flags.bits.in_inventory;
-            for (auto ref : itm->general_refs)
-            {
-                if (ref->getType() == general_ref_type::UNIT_HOLDER)
-                    held_by_unit = true;
-            }
-            if (held_by_unit)
+            // dangling.
+            if (Items::getGeneralRef(get_outermost_container(itm), general_ref_type::UNIT_HOLDER))
                 continue;
-            mark_for_destroy(itm);
+            if (!mark_for_destroy(out, itm))
+                continue;
         }
         dumped_total++;
     }
@@ -283,13 +362,7 @@ command_result df_autodump_destroy_item(color_ostream &out, vector<string> &para
 
     if (pending_destroy.contains(item->id))
     {
-        df::item_flags old_flags = pending_destroy[item->id];
-        pending_destroy.erase(item->id);
-
-        item->flags.bits.garbage_collect = old_flags.bits.garbage_collect;
-        item->flags.bits.hidden = old_flags.bits.hidden;
-        item->flags.bits.dump = old_flags.bits.dump;
-        item->flags.bits.forbid = old_flags.bits.forbid;
+        undo_destroy(item->id);
         return CR_OK;
     }
 
@@ -307,19 +380,13 @@ command_result df_autodump_destroy_item(color_ostream &out, vector<string> &para
         return CR_FAILURE;
     }
 
-    for (auto ref : item->general_refs) {
-        if (ref->getType() == general_ref_type::UNIT_HOLDER) {
-            out.printerr("Choosing not to destroy items in unit inventory.\n");
-            return CR_FAILURE;
-        }
+    if (Items::getGeneralRef(get_outermost_container(item), general_ref_type::UNIT_HOLDER)) {
+        out.printerr("Choosing not to destroy items in unit inventory.\n");
+        return CR_FAILURE;
     }
 
-    // Set the flags.
-    pending_destroy[item->id] = item->flags;
-
-    item->flags.bits.garbage_collect = true;
-    item->flags.bits.hidden = true;
+    if (!mark_for_destroy(out, item))
+        return CR_FAILURE;
     item->flags.bits.dump = true;
-    item->flags.bits.forbid = true;
     return CR_OK;
 }

@@ -2,6 +2,7 @@ config.mode = 'fortress'
 config.target = 'autodump'
 
 local dwarfmode = require('gui.dwarfmode')
+local utils = require('utils')
 
 local function find_floor_pos()
     for _, block in ipairs(df.global.world.map.map_blocks) do
@@ -143,5 +144,129 @@ function test.destroy_and_undestroy()
         -- undestroy restores the pre-destroy flags, including the dump
         -- flag we set ourselves
         expect.true_(item.flags.dump)
+    end)
+end
+
+function test.destroy_container_keeps_contents()
+    local container = find_dumpable_item()
+    expect.ne(nil, container, 'test needs a dumpable item')
+    container.flags.dump = true
+    local item = find_dumpable_item()
+    expect.ne(nil, item, 'test needs a second dumpable item')
+    local pos = xyz2pos(dfhack.items.getPosition(item))
+
+    local was_paused = dfhack.world.ReadPauseState()
+    return dfhack.with_finalize(function()
+        dfhack.run_command_silent('autodump', 'undestroy')
+        container.flags.dump = false
+        item.flags.dump = false
+        local job_ref = dfhack.items.getSpecificRef(item, df.specific_ref_type.JOB)
+        if job_ref then dfhack.job.removeJob(job_ref.data.job) end
+        dfhack.items.moveToGround(item, pos)
+        dfhack.items.moveToGround(container, pos)
+        dfhack.world.SetPauseState(was_paused)
+    end, function()
+        dfhack.world.SetPauseState(true)
+        expect.true_(dfhack.items.moveToContainer(item, container))
+        local job = df.job:new()
+        dfhack.job.linkIntoWorld(job, true)
+        expect.true_(dfhack.job.attachJobItem(job, item, df.job_role_type.Reagent, -1, -1))
+
+        -- unmarked contents are left on the ground
+        dfhack.run_command_silent('autodump', 'destroy')
+        expect.true_(container.flags.garbage_collect)
+        expect.false_(item.flags.garbage_collect)
+        expect.true_(item.flags.on_ground)
+        expect.eq(nil, dfhack.items.getContainer(item))
+
+        dfhack.run_command_silent('autodump', 'undestroy')
+        expect.false_(container.flags.garbage_collect)
+        expect.eq(container, dfhack.items.getContainer(item))
+        -- a job that uses the contents is not canceled
+        expect.ne(nil, dfhack.items.getSpecificRef(item, df.specific_ref_type.JOB))
+        expect.true_(item.flags.in_job)
+
+        -- DF does not set in_job for a job that only fills the item, but does set it while the item falls. Undo clears it again.
+        job.items[0].role = df.job_role_type.TargetContainer
+        item.flags.in_job = false
+        local air_pos = xyz2pos(pos.x, pos.y, df.global.world.map.z_count - 2)
+        -- an item only falls if the map blocks of its own tile and of the tile below it exist
+        expect.ne(nil, dfhack.maps.ensureTileBlock(air_pos))
+        expect.ne(nil, dfhack.maps.ensureTileBlock(pos.x, pos.y, air_pos.z - 1))
+        expect.true_(dfhack.items.moveToGround(container, air_pos))
+        dfhack.run_command_silent('autodump', 'destroy')
+        expect.true_(item.flags.in_job)
+        dfhack.run_command_silent('autodump', 'undestroy')
+        expect.eq(container, dfhack.items.getContainer(item))
+        expect.false_(item.flags.in_job)
+        dfhack.items.moveToGround(container, pos)
+
+        -- marked contents are destroyed, also when their container is not
+        container.flags.dump = false
+        item.flags.dump = true
+        dfhack.run_command_silent('autodump', 'destroy')
+        expect.false_(container.flags.garbage_collect)
+        expect.true_(item.flags.garbage_collect)
+
+        -- but not when a unit carries the container
+        dfhack.run_command_silent('autodump', 'undestroy')
+        expect.true_(dfhack.items.moveToInventory(container, dfhack.units.getCitizens()[1]))
+        expect.eq(container, dfhack.items.getContainer(item))
+        dfhack.run_command_silent('autodump', 'destroy')
+        expect.true_(item.flags.dump)
+        expect.false_(item.flags.garbage_collect)
+    end)
+end
+
+function test.undestroy_restores_marked_drink()
+    local drink, barrel
+    for _, item in ipairs(df.global.world.items.other.DRINK) do
+        barrel = dfhack.items.getContainer(item)
+        if barrel and not barrel.flags.in_inventory and not barrel.flags.in_job then
+            drink = item
+            break
+        end
+    end
+    expect.ne(nil, drink, 'test needs a barrel with a drink')
+
+    local was_paused = dfhack.world.ReadPauseState()
+    return dfhack.with_finalize(function()
+        dfhack.run_command_silent('autodump', 'undestroy')
+        drink.flags.dump = false
+        barrel.flags.dump = false
+        dfhack.world.SetPauseState(was_paused)
+    end, function()
+        dfhack.world.SetPauseState(true)
+        drink.flags.dump = true
+        barrel.flags.dump = true
+        dfhack.run_command_silent('autodump', 'destroy')
+        expect.true_(barrel.flags.garbage_collect)
+
+        dfhack.run_command_silent('autodump', 'undestroy')
+        expect.eq(barrel, dfhack.items.getContainer(drink))
+        expect.false_(drink.flags.garbage_collect)
+        -- DF takes a drink out of the item lists when it is moved to the ground
+        expect.true_(utils.linear_index(df.global.world.items.other.DRINK, drink))
+    end)
+end
+
+function test.destroy_skips_container_with_creature()
+    local container = find_dumpable_item()
+    expect.ne(nil, container, 'test needs a dumpable item')
+
+    container.general_refs:insert('#', {new=df.general_ref_contains_unitst, unit_id=-1})
+
+    local was_paused = dfhack.world.ReadPauseState()
+    return dfhack.with_finalize(function()
+        dfhack.run_command_silent('autodump', 'undestroy')
+        container.general_refs[#container.general_refs-1]:delete()
+        container.general_refs:erase(#container.general_refs-1)
+        container.flags.dump = false
+        dfhack.world.SetPauseState(was_paused)
+    end, function()
+        dfhack.world.SetPauseState(true)
+        container.flags.dump = true
+        dfhack.run_command_silent('autodump', 'destroy')
+        expect.false_(container.flags.garbage_collect)
     end)
 end
