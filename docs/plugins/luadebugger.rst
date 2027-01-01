@@ -113,7 +113,10 @@ Notes and limitations
   Units, items, buildings, jobs and other objects that the game keeps in a list
   are shown as "not in the game's list: deleted, or never added" when they are
   not in it. You can expand them, but not edit their fields. An object that the
-  script itself just made is also "never added".
+  script itself just made is also "never added": the debugger cannot tell it from
+  a deleted one. An expression can use an object that it makes itself, until that
+  object was passed to a function and ``df.delete()`` was used after that, or until
+  it was put in another object and taken out again.
 - A part of an object, such as ``unit.name``, has no such list. If a script keeps
   only the part, as in ``local name = unit.name``, and the unit is deleted, the
   part can show old or wrong values without a warning. So you can expand such a
@@ -126,9 +129,15 @@ Notes and limitations
   ``#unit.name.words`` gives an error if the unit's memory cannot be read. A
   function of DFHack, such as ``dfhack.units.getReadableName(unit)``, refuses an
   object that is not in the game's list, or a part such as ``local name =
-  unit.name``: open it from ``df.global`` instead. Parts with only plain values,
-  such as positions, are allowed. Lua code that DFHack starts for an expression,
-  such as ``dfhack.run_command('...')`` or showing a screen, is not checked.
+  unit.name``: open it from ``df.global`` instead. The same goes for a job that a
+  function such as ``dfhack.job.removeJob(job)`` took out of the game's list earlier
+  during this pause. The debugger cannot see everything that a function does: if one
+  puts a new object in another object and a later one deletes it there, it still
+  counts as safe during that pause. So does an object that a function deleted before
+  the debugger ever saw it, if the game still has a pointer to it. Parts with only
+  plain values, such as positions, are allowed.
+  Lua code that DFHack starts for an expression, such as
+  ``dfhack.run_command('...')`` or showing a screen, is not checked.
 - A typed expression runs in its own coroutine, so ``debug.traceback()`` does not
   show the paused script. If an expression never finishes, type ``luadebugger
   stop`` in the DFHack console.

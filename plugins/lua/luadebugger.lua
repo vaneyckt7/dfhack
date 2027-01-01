@@ -21,7 +21,6 @@
 local _ENV = mkmodule('plugins.luadebugger')
 
 local json = require('json')
-local utils = require('utils')
 
 local recv_raw = debugger_recv
 local send_raw = debugger_send
@@ -274,35 +273,191 @@ local function has_pairs(v)
     return mt and rawget(mt, '__pairs') ~= nil
 end
 
--- The game keeps lists of its units, items, jobs and so on. Returns whether v is in
--- the list for its type, or nil if there is no such list. Only compares addresses.
-local function is_listed(v)
-    local ok, object_type = pcall(function() return v._type end)
-    if not ok then return nil end
-    if df.job and object_type == df.job then
-        for _, job in utils.listpairs(df.global.world.jobs.list) do
-            if job == v then return true end
-        end
-        return false
-    end
-    local has_list, list = pcall(function() return object_type.get_vector() end)
-    if not has_list then return nil end
-    if #list == 0 then return false end
-    return dfhack.with_temp_object(df.new('uintptr_t'), function(address)
-        local size = df.sizeof(address)
-        address.value = select(2, df.sizeof(v))
-        return dfhack.internal.memscan(
-            list:_field(0), #list, size, address, size) ~= nil
-    end)
+local function is_game_object(v)
+    return type(v) == 'userdata' and has_pairs(v)
 end
 
--- source: the var_refs entry of the object or table that v was read from.
--- Entries of game objects have two marks, which the values inside them inherit:
+local function object_id(object)
+    local _, address = df.sizeof(object)
+    return ('%s %s'):format(debug.getmetatable(object).__metatable, address)
+end
+
+-- What is known about each game object that was seen in this pause: object_id() -> marks.
 --   is_live: reached from df.global, so the game has not deleted it. Not set inside a
 --     C++ union if DFHack does not know which of its fields is in use
 --   in_game: reached from df.global or from an object in the game's list for its type.
 --     Only these can be edited: anything else may be deleted
-local function var_entry(name, v, source)
+--   source, key: it was read from source[key]. Without a key, a function got source and
+--     returned it, and df.global means that df.new() made it. An object in the game's
+--     list needs none
+--   source_id: object_id(source), or nil for df.global
+--   given_at: the value of deletion_count when a function returned it
+--   is_listed: from is_listed()
+--   is_gone: it was in the game's list, and is not any more. Another object can still
+--     point to it, so finding it there does not make it safe
+--   is_deleted: the expression passed it to df.delete()
+--   passed_to: the last function that got it as an argument
+--   renewed_at: the value of deletion_count when the marks were right
+local all_marks = {}
+-- Goes up each time when a function may have deleted objects.
+local deletion_count = 0
+local last_delete = 0       -- the value of deletion_count at the last df.delete()
+local linked_objects = {}   -- object_id() of the objects in linked lists, and of the links
+local last_indexes = {}     -- address of a list -> where the last object was found in it
+
+local function forget_marks()
+    all_marks, linked_objects = {}, {}
+end
+
+-- The game keeps its jobs and projectiles in linked lists.
+local function list_linked_objects()
+    local found = {made_at = deletion_count, is_fresh = true}
+    for _, link in ipairs{df.global.world.jobs.list, df.global.world.projectiles.all} do
+        while link do
+            found[object_id(link)] = true
+            if link.item then found[object_id(link.item)] = true end
+            link = link.next
+        end
+    end
+    return found
+end
+
+-- The game keeps lists of its units, items, jobs and so on. Returns whether v is in
+-- the list for its type, or nil if there is no such list. This compares addresses only:
+-- the list can have deleted objects, and reading one can crash the game.
+local function is_listed(v)
+    local ok, object_type = pcall(function() return v._type end)
+    if not ok then return nil end
+    if object_type == df.job or object_type == df.job_list_link or
+       object_type == df.proj_list_link or df.projectile:is_instance(v) then
+        local id = object_id(v)
+        if linked_objects.made_at ~= deletion_count or
+           not (linked_objects[id] or linked_objects.is_fresh) then
+            linked_objects = list_linked_objects()
+        end
+        return linked_objects[id] or false
+    end
+    local has_list, list = pcall(function() return object_type.get_vector() end)
+    if not has_list then return nil end
+    return dfhack.with_temp_object(df.new('uintptr_t'), function(address)
+        local size = df.sizeof(address)
+        address.value = select(2, df.sizeof(v))
+        local function find(first, count)
+            if count == 0 then return nil end
+            local index = dfhack.internal.memscan(list:_field(first), count, size, address, size)
+            return index and first + index
+        end
+        -- A loop often finds the next or the previous object. So start one place before
+        -- the last one, and search the places before that only if it is not there.
+        local _, id = df.sizeof(list)
+        local start = math.min(math.max((last_indexes[id] or 0) - 1, 0), #list)
+        local index = find(start, #list - start) or find(0, start)
+        last_indexes[id] = index or last_indexes[id]
+        return index ~= nil
+    end)
+end
+
+local get_marks
+
+local function set_source(marks, source, key)
+    marks.source, marks.key = source, key
+    marks.source_id = source ~= df.global and object_id(source) or nil
+end
+
+-- True if the object can still be read from the place where it was read before.
+local function is_still_there(object, marks)
+    local source, key = marks.source, marks.key
+    local source_marks = get_marks(source)
+    if not source_marks.in_game then return false end
+    if key == nil then return true end
+    local function is_at(k)
+        if source ~= df.global and
+           debugger_read_problem(source, k, source_marks.is_live) then return false end
+        return source[k] == object
+    end
+    if source == df.global or source._kind ~= 'container' then return is_at(key) end
+    if key < #source and is_at(key) then return true end
+    -- the items before it may be gone
+    for i = 0, #source - 1 do
+        if is_at(i) then
+            marks.key = i
+            return true
+        end
+    end
+    return false
+end
+
+-- Returns the marks of the object, renewed if a function may have deleted it.
+function get_marks(object)
+    if object == df.global then return {is_live = true, in_game = true} end
+    local id = object_id(object)
+    local marks = all_marks[id]
+    if not marks then
+        marks = {}
+        all_marks[id] = marks
+    end
+    if marks.renewed_at == deletion_count then return marks end
+    local listed
+    -- nil the first time: this type has no list, and never will
+    if not marks.renewed_at or marks.is_listed ~= nil then
+        listed = is_listed(object)
+    end
+    marks.renewed_at = deletion_count
+    if marks.is_deleted then
+        -- a new object can have its address, and the game puts that one in the list
+        local is_new = marks.is_listed == false and listed
+        marks.is_listed = listed
+        if not is_new then return marks end
+        marks.is_deleted = false
+    end
+    if listed then
+        -- without a source, so the sources never go round in a circle
+        marks.in_game, marks.is_gone, marks.source = true, false, nil
+    elseif marks.is_listed or marks.source and not is_still_there(object, marks) then
+        marks.is_live, marks.in_game, marks.source = false, false, nil
+        marks.is_gone = marks.is_listed
+        forget_readable_memory()
+    elseif marks.in_game and not marks.source and (marks.given_at or 0) < last_delete then
+        marks.is_live, marks.in_game = nil, nil     -- it may be a part of what was deleted
+    end
+    if listed == false then marks.in_game = marks.in_game or false end
+    marks.is_listed = listed
+    return marks
+end
+
+-- A list can have names for its indexes. Returns the index for a name, else the key.
+local function index_of(object, key)
+    local enum = type(key) == 'string' and object ~= df.global and
+        object._kind == 'container' and object._enum
+    return enum and enum[key] or key
+end
+
+-- True if the source was found through the object: then it cannot show that the object
+-- is still in the game.
+local function is_found_through(source, object)
+    local id, wanted = source ~= df.global and object_id(source), object_id(object)
+    while id and id ~= wanted do
+        local marks = all_marks[id]
+        id = marks and marks.source and marks.source_id
+    end
+    return id == wanted
+end
+
+-- The object was just read from source[key].
+-- is_live: the mark of the values in the source
+local function mark_value(source, key, object, is_live)
+    local marks = get_marks(object)
+    if marks.is_deleted or marks.is_gone then return end
+    marks.is_live = marks.is_live or is_live
+    -- an object that a function gave is in the game, but this is its first place
+    if marks.in_game and (marks.key ~= nil or marks.is_listed or
+                          is_found_through(source, object)) then return end
+    local is_source_in_game = get_marks(source).in_game
+    if is_source_in_game then set_source(marks, source, key) end
+    marks.in_game = marks.in_game or is_source_in_game
+end
+
+local function var_entry(name, v)
     local t = type(v)
     local e = {name = tostring_safe(name), type = t, variablesReference = 0}
     if t == 'string' then
@@ -320,8 +475,7 @@ local function var_entry(name, v, source)
             e.namedVariables = named
             e.indexedVariables = indexed
         end
-        e.variablesReference = make_var_ref{
-            kind = 'table', t = v, is_live = v == df.global, in_game = v == df.global}
+        e.variablesReference = make_var_ref{kind = 'table', t = v}
     elseif t == 'function' then
         local info = debug.getinfo(v, 'nS')
         if info then
@@ -329,8 +483,9 @@ local function var_entry(name, v, source)
         else
             e.value = tostring_safe(v)
         end
-    elseif t == 'userdata' and has_pairs(v) then
-        local problem, is_live = debugger_read_problem(v, nil, source and source.is_live)
+    elseif is_game_object(v) then
+        local marks = get_marks(v)
+        local problem = debugger_read_problem(v, nil, marks.is_live)
         if problem then
             e.value = ('<%s> (%s)'):format(debug.getmetatable(v).__metatable, problem)
             return e
@@ -339,15 +494,10 @@ local function var_entry(name, v, source)
         -- the running game may free an object before its fields are read, so
         -- only list them during a pause
         if not stopped_co then return e end
-        local in_game = source and source.in_game
-        if not in_game then
-            in_game = is_listed(v)
-            if in_game == false then
-                e.value = e.value .. " (not in the game's list: deleted, or never added)"
-            end
+        if marks.in_game == false then
+            e.value = e.value .. " (not in the game's list: deleted, or never added)"
         end
-        e.variablesReference = make_var_ref{
-            kind = 'table', t = v, is_live = is_live, in_game = in_game}
+        e.variablesReference = make_var_ref{kind = 'table', t = v}
         -- VSCode reads a list in pages only if it knows the length. Flags
         -- have a length too, but names instead of numbers.
         if v._kind == 'container' and not v._enum and #v > MAX_CHILDREN then
@@ -361,11 +511,20 @@ end
 
 -- Like pairs(), but for a game object it also returns why a value cannot be read, if
 -- that is so. pairs() itself would crash the game there.
-local function safe_pairs(entry)
-    local t = entry.t
+local function safe_pairs(t)
+    if t == df.global then
+        local next_item, state, key = pairs(t)
+        return function()
+            local v
+            key, v = next_item(state, key)
+            if is_game_object(v) then mark_value(t, key, v, true) end
+            return key, v
+        end
+    end
     if type(t) ~= 'userdata' then return pairs(t) end
+    local is_live = get_marks(t).is_live
     -- the debug console may have deleted it since it was shown
-    local object_problem = debugger_read_problem(t, nil, entry.is_live)
+    local object_problem = debugger_read_problem(t, nil, is_live)
     if object_problem then error(object_problem, 0) end
     local is_list = t._kind == 'container'
     local names = not is_list and debugger_field_names(t)
@@ -377,14 +536,16 @@ local function safe_pairs(entry)
         if i >= count then return end
         local key = is_list and i or names[i + 1]
         local shown_key = enum and enum[i] or key
-        local problem = debugger_read_problem(t, key, entry.is_live)
+        local problem, is_value_live = debugger_read_problem(t, key, is_live)
         if problem then return shown_key, nil, problem end
-        return shown_key, t[key]
+        local v = t[key]
+        if is_game_object(v) then mark_value(t, key, v, is_value_live) end
+        return shown_key, v
     end
 end
 
 -- Lists the values in a table or the fields of a game object.
-local function children(entry, args)
+local function children(t, args)
     local vars = {}
     local start = args.start or 0
     local count = args.count
@@ -396,7 +557,7 @@ local function children(entry, args)
                            type = 'string', variablesReference = 0}
     end
     local ok, err = pcall(function()
-        for k, v, problem in safe_pairs(entry) do
+        for k, v, problem in safe_pairs(t) do
             local indexed = type(k) == 'number'
             if not filter or (filter == 'indexed') == indexed then
                 idx = idx + 1
@@ -405,7 +566,7 @@ local function children(entry, args)
                         if not count then add_note('(truncated)') end
                         break
                     end
-                    local e = var_entry(k, v, entry)
+                    local e = var_entry(k, v)
                     if problem then e.value = '(' .. problem .. ')' end
                     vars[#vars + 1] = e
                 end
@@ -417,9 +578,9 @@ local function children(entry, args)
 end
 
 -- The client sends a key as text, so the keys 7 and '7' both arrive as '7'.
-local function find_key(entry, name)
+local function find_key(t, name)
     local found
-    for k, _, problem in safe_pairs(entry) do
+    for k, _, problem in safe_pairs(t) do
         if tostring_safe(k) == name then
             if problem then error(problem, 0) end
             if found ~= nil then
@@ -562,11 +723,11 @@ request_handlers.variables = function(req, args)
     local vars = {}
     if entry then
         if entry.kind == 'table' then
-            vars = children(entry, args)
+            vars = children(entry.t, args)
         elseif entry.kind == 'globals' then
             local level = user_base_for(entry.co) + entry.rel
             local fenv = frame_func_env(entry.co, level) or dfhack.BASE_G
-            vars = children({t = fenv}, args)
+            vars = children(fenv, args)
         else
             local level = user_base_for(entry.co) + entry.rel
             if entry.kind == 'locals' then
@@ -647,18 +808,46 @@ for _, name in ipairs{'is_instance', 'isnull', 'isvalid', 'sizeof'} do
     lua_functions[df[name]] = true
 end
 
-local function is_game_object(v)
-    return type(v) == 'userdata' and has_pairs(v)
+-- These functions of DFHack only look at the game or make an object, so they delete nothing.
+local only_looks = {[df.new] = true}
+for _, library in pairs(dfhack) do
+    for name, f in pairs(type(library) == 'table' and library or {}) do
+        if type(name) == 'string' and (name:find('^get%u') or name:find('^is%u') or
+                                       name:find('^can%u') or name:find('^has%u')) then
+            only_looks[f] = true
+        end
+    end
 end
+-- These catch an error, or run code that was set up earlier. The function that raised
+-- the error may have deleted an object.
+local may_hide_deletion = {[pcall] = true, [xpcall] = true, [dfhack.safecall] = true,
+                           [load] = true, [coroutine.resume] = true,
+                           [collectgarbage] = true}
 
 -- True for an object with only numbers, text and so on, such as a position. It has no
 -- pointers or lists, which a function would follow without checking them.
 local function has_only_plain_values(object)
     if object._kind == 'container' then return false end
-    for _, v, problem in safe_pairs{t = object} do
+    for _, v, problem in safe_pairs(object) do
         if problem or type(v) == 'userdata' then return false end
     end
     return true
+end
+
+-- A function got the object and returned this part of it. The game can delete a
+-- general_ref or a specific_ref while it keeps the object, so its marks need its place.
+local function mark_reference(object, part, marks)
+    for field, part_type in pairs{general_refs = df.general_ref,
+                                  specific_refs = df.specific_ref} do
+        local has_list, list = pcall(function() return object[field] end)
+        if has_list and part_type:is_instance(part) then
+            mark_value(object, field, list, true)
+            local place = {source = list, key = 0}
+            if is_still_there(part, place) then
+                set_source(marks, place.source, place.key)
+            end
+        end
+    end
 end
 
 -- Runs a typed expression. An editor also does this for the name under the mouse,
@@ -668,29 +857,11 @@ end
 -- in the metatable of the object: #list calls __len. So Lua's call hook checks the
 -- objects in each call before it runs, and raises an error instead of a crash.
 --
--- Returns like pcall(), followed by the marks of the result, see var_entry.
+-- Returns like pcall().
 local function run_checked(chunk)
-    local all_marks = {}    -- type and address of an object -> its marks
     local gives_objects = {}    -- function outside Lua -> its results are in the game
     local old_hooks = {}    -- coroutine -> the hook that it had
-
-    local function object_id(object)
-        local _, address = df.sizeof(object)
-        return ('%s %s'):format(debug.getmetatable(object).__metatable, address)
-    end
-
-    local function get_marks(object)
-        if object == df.global then return {is_live = true, in_game = true} end
-        local id = object_id(object)
-        local marks = all_marks[id] or {}
-        all_marks[id] = marks
-        if not marks.in_game and not marks.is_looked_up then
-            marks.is_looked_up = true
-            local listed = is_listed(object)
-            if listed ~= nil then marks.in_game = listed end
-        end
-        return marks
-    end
+    if not stopped_co then forget_marks() end   -- the game ran since the last expression
 
     -- Raises an error if read_problem(...) gives a problem, else returns is_live.
     local function check_memory(read_problem, ...)
@@ -720,16 +891,11 @@ local function run_checked(chunk)
 
     -- object[key] is about to be read.
     local function check_index(object, key)
-        -- a list can have names for its indexes
-        local enum = object ~= df.global and type(key) == 'string' and
-            object._kind == 'container' and object._enum
-        local marks = check_read(object, enum and enum[key] or key)
+        key = index_of(object, key)
+        local marks = check_read(object, key)
         local value = object[key]
         if is_game_object(value) then
-            local id = object_id(value)
-            local known = all_marks[id] or {}
-            all_marks[id] = {is_live = known.is_live or marks.is_live,
-                             in_game = known.in_game or marks.in_game}
+            mark_value(object, key, value, marks.is_live)
         elseif type(value) == 'function' then
             check_in_game(marks, 'calling its functions')
         end
@@ -740,7 +906,7 @@ local function run_checked(chunk)
     local function check_next(object, key)
         check_read(object)
         if object._kind ~= 'container' then return end
-        if type(key) == 'string' then key = object._enum[key] end
+        key = index_of(object, key)
         local index = key and key + 1 or 0
         if index < #object then check_index(object, index) end
     end
@@ -748,7 +914,12 @@ local function run_checked(chunk)
     -- A function outside Lua is about to get this object, and can read all of it.
     local function check_argument(object, f)
         local marks = get_marks(object)
+        marks.passed_to = f
         check_read(object)
+        -- the function may put a new object in another one, and that one can be deleted
+        if marks.source == df.global and not marks.key then
+            marks.source, marks.given_at = nil, deletion_count
+        end
         if marks.in_game then return end
         if f == df.delete or f == df.assign or marks.in_game == false or
            not has_only_plain_values(object) then
@@ -756,21 +927,59 @@ local function run_checked(chunk)
         end
     end
 
+    -- True if f, a function outside Lua's code, may have deleted objects.
+    local function may_delete(f)
+        return gives_objects[f] ~= nil and not only_looks[f] and
+            (may_hide_deletion[f] or not lua_functions[f])
+    end
+
     -- A function outside Lua returned: the game has the objects that it gives.
     local function add_results(f)
-        if not gives_objects[f] then return end
+        if may_delete(f) then deletion_count = deletion_count + 1 end
+        if not gives_objects[f] then return end    -- nil: it read or wrote a field
+        -- the first argument, if the game has it: a result can be a part of it, such as
+        -- the name that dfhack.units.getVisibleName(unit) gives
+        local source
         local i = 1
         while true do
             -- the arguments and the results
             local name, v = debug.getlocal(3, i)
             if not name then break end
-            -- An argument already has marks, and may be deleted now. A new object can
-            -- have the address of a deleted one, and so its marks.
-            if is_game_object(v) and (f == df.new and i > 1 or
-                                      not all_marks[object_id(v)]) then
-                all_marks[object_id(v)] = {is_live = true, in_game = true}
+            if is_game_object(v) then
+                local id = object_id(v)
+                local marks = all_marks[id]
+                -- the copy that df.new(object) makes can have the address of an older argument
+                if marks and marks.passed_to == f and (f ~= df.new or i == 1) then
+                    if i == 1 and get_marks(v).in_game then source = v end  -- may be deleted now
+                else
+                    marks = marks and get_marks(v)
+                    -- A new object can have the address of a deleted one, and so its marks.
+                    if not marks or f == df.new or
+                       not (marks.in_game or marks.is_gone or
+                            marks.is_deleted and marks.is_listed) then
+                        marks = {is_live = true, in_game = true, given_at = deletion_count}
+                        if f == df.new then
+                            -- it is no part of another object, and in no list yet
+                            source, marks.is_listed, marks.renewed_at = df.global, false, deletion_count
+                        end
+                        if source then set_source(marks, source) end
+                        all_marks[id] = marks
+                        get_marks(v)
+                        if source then mark_reference(source, v, marks) end
+                    end
+                end
             end
             i = i + 1
+        end
+    end
+
+    -- object[key] = value or list:insert(key, value) has just run. The value can be
+    -- deleted together with the object that keeps it now.
+    local function mark_stored_value(object, key, value)
+        if key == '#' then key = #object - 1 end    -- insert() at the end
+        local marks = get_marks(value)
+        if not marks.is_listed and not is_found_through(object, value) then
+            set_source(marks, object, key)
         end
     end
 
@@ -785,7 +994,10 @@ local function run_checked(chunk)
         end
     end
 
+    local store     -- the last write of a game object: {f, object, key, value}
+
     local function check_call(event)
+        linked_objects.is_fresh = false     -- the expression ran, so it may have added one
         if event == 'count' then
             -- "luadebugger stop" also ends an expression that never finishes
             if not is_connected() then error('the debug session ended', 0) end
@@ -795,17 +1007,24 @@ local function run_checked(chunk)
         local f = info.func
         if event == 'return' then
             add_results(f)
+            if store and store[1] == f then
+                mark_stored_value(table.unpack(store, 2))
+            end
             return
         end
         local _, object = debug.getlocal(2, 1)
         if is_game_object(object) or object == df.global then
             local _, key = debug.getlocal(2, 2)
+            local _, value = debug.getlocal(2, 3)
             local mt = debug.getmetatable(object)
-            if f == mt.__index then
-                return check_index(object, key)
-            elseif f == mt.__newindex then
+            if f == mt.__index then return check_index(object, key) end
+            store = nil     -- that write is done, or failed
+            if is_game_object(value) and
+               (f == mt.__newindex or object._kind == 'container' and f == object.insert) then
+                store = {f, object, index_of(object, key), value}
+            end
+            if f == mt.__newindex then
                 check_in_game(check_read(object, key), 'writing to it')
-                local _, value = debug.getlocal(2, 3)
                 return check_value(value, f)
             elseif object ~= df.global then
                 if f == mt.__len or f == mt.__tostring then
@@ -821,7 +1040,14 @@ local function run_checked(chunk)
                 end
             end
         end
-        if info.what ~= 'C' then return end
+        if info.what ~= 'C' then
+            -- a function outside Lua may call this one after it deleted an object
+            local caller = debug.getinfo(3, 'f')
+            if not caller or may_delete(caller.func) then
+                deletion_count = deletion_count + 1
+            end
+            return
+        end
 
         if f == df.reinterpret_cast and type(object) == 'table' then
             local _, address = debug.getlocal(2, 2)
@@ -849,8 +1075,17 @@ local function run_checked(chunk)
                 i = i + 1
             end
         end
+        -- on a list of pointers these only drop the pointer: the object itself stays
+        if is_game_object(object) and object._kind == 'container' and
+           (f == object.erase or f == object.resize) and #object > 0 then
+            local item = object:_field(0)   -- nil for a BitArray
+            only_looks[f] = item and item._kind == 'primitive'
+        end
         if f == df.delete and is_game_object(object) then
-            all_marks = {[object_id(object)] = {in_game = false, is_looked_up = true}}
+            local marks = get_marks(object)
+            deletion_count = deletion_count + 1
+            last_delete = deletion_count
+            marks.in_game, marks.is_live, marks.is_deleted = false, false, true
             forget_readable_memory()
         end
     end
@@ -863,12 +1098,15 @@ local function run_checked(chunk)
 
     -- hooks are off in this coroutine while the script is paused in one
     local co = (saved.create or coroutine.create)(function()
-        local ok, res = pcall(chunk)
-        -- the error can be a game object, and its text is checked too
+        local ok, res = pcall(function()
+            check_thread(coroutine.running())
+            return chunk()
+        end)
+        -- The error can be a game object, and its text is checked too. The function that
+        -- raised it may have deleted objects: the pcall() in tostring_safe() counts that.
         if not ok then res = tostring_safe(res) end
         return ok, res
     end)
-    check_thread(co)
     local resumed, ok, res = coroutine.resume(co)
     check_thread = nil
     for thread, hook in pairs(old_hooks) do
@@ -879,7 +1117,7 @@ local function run_checked(chunk)
     forget_readable_memory()    -- the expression may have made or deleted objects
     if not resumed then return false, ok end
     if coroutine.status(co) ~= 'dead' then return false, 'cannot yield here' end
-    return ok, res, is_game_object(res) and all_marks[object_id(res)] or nil
+    return ok, res
 end
 
 request_handlers.evaluate = function(req, args)
@@ -894,12 +1132,12 @@ request_handlers.evaluate = function(req, args)
                       'cannot parse expression: ' .. args.expression)
         return
     end
-    local ok, res, marks = run_checked(chunk)
+    local ok, res = run_checked(chunk)
     if not ok then
         send_response(req, nil, false, res)
         return
     end
-    local e = var_entry('result', res, marks)
+    local e = var_entry('result', res)
     send_response(req, {
         result = e.value, type = e.type,
         variablesReference = e.variablesReference,
@@ -927,16 +1165,21 @@ request_handlers.setVariable = function(req, args)
             local level = user_base_for(entry.co) + entry.rel
             t = frame_func_env(entry.co, level) or dfhack.BASE_G
         end
-        if type(t) == 'userdata' and not entry.in_game then
+        if type(t) == 'userdata' and not get_marks(t).in_game then
             error('it may be deleted, so writing to it can damage the game. ' ..
                   'If the game still has it, open it from df.global', 0)
         end
-        local key = find_key({t = t, is_live = entry.is_live}, args.name)
+        local key = find_key(t, args.name)
         if type(t) == 'userdata' and type(parsed) == 'string' then
             parsed = dfhack.utf2df(parsed)
         end
+        -- {} deletes the items of a list, also if the write fails halfway
+        deletion_count = deletion_count + 1
         t[key] = parsed
         parsed = t[key]    -- a small field of a game object stores 4464 for 70000
+        if is_game_object(parsed) and (is_game_object(t) or t == df.global) then
+            mark_value(t, index_of(t, key), parsed, get_marks(t).is_live)
+        end
     else
         local level = user_base_for(entry.co) + entry.rel
         local func = debug.getinfo(entry.co, level, 'f').func
@@ -961,8 +1204,7 @@ request_handlers.setVariable = function(req, args)
             debug.setupvalue(func, found, parsed)
         end
     end
-    local e = var_entry(args.name, parsed,
-                        type(entry.t) == 'userdata' and entry or nil)
+    local e = var_entry(args.name, parsed)
     send_response(req, {value = e.value, type = e.type,
                         variablesReference = e.variablesReference})
 end
@@ -1047,6 +1289,7 @@ end
 ------------------------------------------------------------------------
 local function debug_loop(reason, co)
     stopped_co = co
+    forget_marks()
     var_refs = {}
     next_var_ref = 1
     frame_refs = {}
@@ -1073,7 +1316,9 @@ local function debug_loop(reason, co)
     end
 
     stopped_co = nil
-    var_refs = {}    -- the game may free these objects once it runs again
+    -- the game may free these objects once it runs again
+    var_refs = {}
+    forget_marks()
 end
 
 ------------------------------------------------------------------------

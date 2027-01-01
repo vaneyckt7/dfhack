@@ -94,9 +94,12 @@ local dfhack = {
     utf2df = function(s) return (s:gsub('\u{e9}', '\x82')) end,
 }
 _G.dfhack = dfhack
+-- the name tells the debugger that this function deletes nothing
+dfhack.units = {getName = string.len, hasName = string.reverse}
+string.len, string.reverse = nil, nil
 
 -- each game object gets its own address, with room for the values inside it
-local addresses = {}        -- object -> address
+local addresses = setmetatable({}, {__mode = 'k'})    -- object -> address
 local next_address = 1000
 local function address_of(object)
     if not addresses[object] then
@@ -105,9 +108,11 @@ local function address_of(object)
     end
     return addresses[object]
 end
-local globals = {world = {jobs = {list = {}}}}
+local globals = {world = {jobs = {}, projectiles = {}}}
+local projectile_type = {}
 _G.df = {
-    job = {},
+    job = {}, job_list_link = {}, proj_list_link = {},
+    projectile = {is_instance = function(_, v) return v._type == projectile_type end},
     global = setmetatable({}, {
         __index = function(_, k) return globals[k] end,
         __newindex = function(_, k, v) globals[k] = v end,
@@ -116,12 +121,25 @@ _G.df = {
     new = function() return {} end,
     sizeof = function(v) return 100, address_of(v) end,
 }
-dfhack.with_temp_object = function(object, fn) return fn(object) end
+-- some tests replace df.new() with a function that returns nil here
+dfhack.with_temp_object = function(object, fn) return fn(object or {}) end
+local compared = 0      -- the number of addresses that memscan() looked at
 dfhack.internal = {memscan = function(list, count, _, address)
-    for i = 1, count do
-        if list[i] and address_of(list[i]) == address.value then return i end
+    for i = 0, count - 1 do
+        compared = compared + 1
+        if address_of(list[i]) == address.value then return i end
     end
 end}
+-- a list of the game: the first of these items has index 0
+local function new_game_list(items)
+    return setmetatable({_field = function(self, start)
+        if start >= #self then error('index out of bounds') end
+        return setmetatable({}, {__index = function(_, i) return self[start + i] end})
+    end}, {
+        __len = function() return #items end,
+        __index = function(_, i) return items[i + 1] or error('index out of bounds') end,
+    })
+end
 
 local function mkmodule(name)
     return setmetatable({}, {__index = _G})
@@ -131,7 +149,6 @@ _G.mkmodule = mkmodule
 local real_require = require
 local function require_stub(name)
     if name == 'json' then return json end
-    if name == 'utils' then return {listpairs = ipairs} end
     return real_require(name)
 end
 _G.require = require_stub
@@ -142,10 +159,14 @@ local api_function = os.difftime
 os.difftime = nil
 local api_get = table.remove    -- returns the last item of a table
 table.remove = nil
+local api_add = table.insert    -- writes its second argument into the first one
+table.insert = nil
+local make_new = table.unpack   -- make_new(giving(object)) returns the object
+table.unpack = function(...) return make_new(...) end
 local make_object = rawget      -- returns an object that it was not given itself
 _G.rawget = nil
-local safecall = xpcall         -- calls a Lua function, like dfhack.safecall
-_G.xpcall = nil
+-- in the game, dfhack.safecall() and xpcall() are two functions
+_G.safecall, dfhack.safecall, _G.xpcall = xpcall, xpcall, pcall
 df.delete = os.clock
 os.clock = nil
 local ignore = math.type        -- takes anything and gives nil
@@ -157,7 +178,10 @@ debug.getuservalue = nil
 ------------------------------------------------------------------------
 -- load the debuggee
 ------------------------------------------------------------------------
+local old_new = df.new
+df.new = make_new       -- the debugger looks up once which functions delete nothing
 mod = assert(loadfile(DIR .. '/../../plugins/lua/luadebugger.lua'))()
+df.new = old_new
 assert(type(mod) == 'table' and type(mod.poll) == 'function',
        'debuggee module did not load')
 _G.rawget = make_object     -- the debugger needs it too
@@ -515,8 +539,9 @@ io.write('--- scenario 6: names and game objects ---\n')
 -- Stand-ins for the two functions of luadebugger_memory.cpp. Reading an object, or
 -- a field of it, that has a problem is an error here and a crash in the game.
 local problems = {}         -- object -> {key = problem}, SELF for the object itself
-local field_names = {}      -- object -> its field names
+local field_names = setmetatable({}, {__mode = 'k'})  -- object -> its field names
 local unsure = {}           -- unions without a tag
+local crashes = 0           -- also counts those that a pcall() hides
 local SELF = {}
 local function problem_of(object, key, is_live)
     local of_object = problems[object] or {}
@@ -525,6 +550,7 @@ local function problem_of(object, key, is_live)
     return problem
 end
 function _G.debugger_read_problem(object, key, is_live)
+    if object == df.global then error('not an object') end      -- a crash in the game
     return problem_of(object, key, is_live), (is_live and not unsure[object]) or false
 end
 function _G.debugger_cast_problem(type_identity, address)
@@ -533,6 +559,11 @@ end
 function _G.debugger_field_names(object)
     if not field_names[object] then error('cannot list') end
     return field_names[object]
+end
+
+local function crash(what)
+    crashes = crashes + 1
+    error('CRASH: read ' .. tostring(what))
 end
 
 -- Makes a game object. meta: _kind, _type, _enum or _field; values: its fields or
@@ -545,7 +576,7 @@ local function new_object(values, meta, set_value)
     table.sort(names, function(a, b) return tostring(a) < tostring(b) end)
     if meta._kind ~= 'container' then field_names[o] = names end
     local function read_self()
-        if problem_of(o, nil, true) then error('CRASH: read the object') end
+        if problem_of(o, nil, true) then crash('the object') end
     end
     -- like DFHack: reads the items of a list itself, but fields with __index
     local function next_item(_, k)
@@ -557,9 +588,10 @@ local function new_object(values, meta, set_value)
             if name then return name, o[name] end
             return
         end
-        k = k and k + 1 or 0
-        if problem_of(o, k, true) then error('CRASH: read ' .. k) end
-        if values[k] ~= nil then return k, values[k] end
+        local enum = meta._enum or {}
+        k = k and (enum[k] or k) + 1 or 0
+        if problem_of(o, k, true) then crash(k) end
+        if values[k] ~= nil then return enum[k] or k, values[k] end
     end
     debug.setmetatable(o, {
         __metatable = meta.name or 'some_type',
@@ -575,10 +607,11 @@ local function new_object(values, meta, set_value)
         end,
         __index = function(_, k)
             if meta[k] ~= nil then return meta[k] end
-            if k == '_enum' or k == '_kind' then return nil end
+            if k == '_enum' or k == '_kind' or k == 'erase' or k == 'resize' then return nil end
+            if k == '_type' then error('no field _type') end    -- reads no memory
             if meta._enum and type(k) == 'string' then k = meta._enum[k] end
             local problem = problem_of(o, k, true)
-            if problem then error('CRASH: read ' .. tostring(k)) end
+            if problem then crash(k) end
             if values[k] == nil then error('no field ' .. tostring(k)) end
             return values[k]
         end,
@@ -588,8 +621,8 @@ local function new_object(values, meta, set_value)
 end
 
 -- the game's list for one type of object
-local kept_list = {_field = function(self) return self end}
-local kept_type = {get_vector = function() return kept_list end}
+local kept = {}
+local kept_type = {get_vector = function() return new_game_list(kept) end}
 
 -- Acts like a game object: keeps only 16 bits of a number and refuses unknown
 -- fields.
@@ -598,7 +631,7 @@ local unit = new_object(fields, {_type = kept_type}, function(_, k, v)
     if fields[k] == nil then error('no field ' .. tostring(k)) end
     fields[k] = k == 'age' and v % 65536 or v
 end)
-kept_list[1] = unit
+kept[1] = unit
 local broken = new_object({})
 field_names[broken] = nil
 
@@ -813,7 +846,8 @@ return done
     clear_inbound()
 
     -- objects in and outside the list that the game keeps for their type
-    local unit_list = {_field = function(self) return self end}
+    local units = {}
+    local unit_list = new_game_list(units)
     local unit_type = {get_vector = function() return unit_list end}
     local part_fields = {nickname = 'Urist'}
     local part = new_object(part_fields, nil, function(_, k, v) part_fields[k] = v end)
@@ -822,8 +856,18 @@ return done
                                  {_type = unit_type})
     names_env.old_job = new_object({}, {_type = df.job})
     names_env.job = new_object({}, {_type = df.job})
+    names_env.old_projectile_link = new_object({}, {_type = df.proj_list_link})
+    names_env.old_projectile = new_object({}, {_type = projectile_type})
+    names_env.projectile = new_object({}, {_type = projectile_type})
     names_env.part = part
-    df.global.world.jobs.list[1] = names_env.job
+    -- false stands for nil
+    local function new_link(item, next_link, link_type)
+        return new_object({item = item, next = next_link},
+                          {name = 'link', _type = link_type or df.job_list_link})
+    end
+    df.global.world.projectiles.all = new_link(false, new_link(names_env.projectile, false,
+        df.proj_list_link), df.proj_list_link)
+    df.global.world.jobs.list = new_link(false, new_link(names_env.job, false))
     local function look(name)
         local _, answer = run_names(12, {evaluate(name)})
         return answer.body.variablesReference > 0,
@@ -840,17 +884,34 @@ return done
     end
     local can, warned = look('alive')
     check(can and warned, 'an empty list has no living objects')
-    unit_list[1] = names_env.alive
+    units[1] = names_env.alive
     can, warned = look('alive')
     check(can and not warned, 'an object in the list has no warning')
     can, warned = look('dead')
     check(can and warned, 'an object outside the list has a warning and can be expanded')
     can, warned = look('part')
     check(can and not warned, 'a part has no list to be in')
-    can, warned = look('job')
-    check(can and not warned, 'a job in the list has no warning')
-    can, warned = look('old_job')
-    check(can and warned, 'a job outside the list has a warning')
+    for _, name in ipairs{'job', 'projectile'} do
+        can, warned = look(name)
+        check(can and not warned, 'a ' .. name .. ' in the list has no warning')
+        can, warned = look('old_' .. name)
+        check(can and warned, 'a ' .. name .. ' outside the list has a warning')
+    end
+    can, warned = look('old_projectile_link')
+    check(can and warned, 'and so has a link')
+    -- the Variables pane looks again in each pause, also if it finds all objects
+    names_env.old_job, names_env.old_projectile, names_env.old_projectile_link = nil, nil, nil
+    local function job_in_pane()
+        local _, globals_scope = run_names(12, {{'variables', {variablesReference = 3}}})
+        for _, v in ipairs(globals_scope.body.variables) do
+            if v.name == 'job' then return v.value end
+        end
+    end
+    local shown, job_list = job_in_pane(), df.global.world.jobs.list
+    df.global.world.jobs.list = new_link(false, false)
+    check(not shown:find('not in the') and job_in_pane():find('not in the'),
+          'a job that the game deleted between two pauses gets a warning')
+    df.global.world.jobs.list = job_list
     local in_alive = inside(evaluate('alive'), {'variables', {variablesReference = 4}})
     check(not in_alive.friend.value:find('not in the', 1, true),
           'an object read from a listed one is not looked up')
@@ -898,7 +959,7 @@ return done
     check(gone.body.variablesReference == 0 and gone.body.result == '<some_type> (gone)',
           'an object that cannot be read shows why')
     names_env.half = new_object({age = 1, name = 'x', body = part}, {_type = kept_type})
-    kept_list[2] = names_env.half
+    kept[2] = names_env.half
     problems[names_env.half] = {name = 'bad name'}
     local in_half = inside(evaluate('half'), {'variables', {variablesReference = 4}})
     check(in_half.name.value == '(bad name)' and in_half.age.value == '1' and
@@ -948,6 +1009,7 @@ return done
     end)
     coroutine.resume(names_env.paused_reader)
     names_env.wrapped_reader = coroutine.wrap(names_env.gone_field)
+    names_env.wrapped_words = coroutine.wrap(function() return names_env.words end)
     for _, case in ipairs{
             {'#gone', 'gone'}, {'tostring(gone)', 'gone'}, {'pairs(gone)(gone)', 'gone'},
             {'-(half.name)', 'bad name'}, {'half["na" .. "me"]', 'bad name'},
@@ -968,9 +1030,11 @@ return done
             {'api(position)', 'number expected'}, {'api(words)', 'deleted'},
             {'api(api_get(blocks))', 'number expected'},
             {'api(safecall(function() return words end, print))', 'deleted'},
+            {'api(wrapped_words())', 'deleted'},
             {'api(({pcall(api_get, blocks)})[2])', 'number expected'},
             {'(function() df.delete(alive) end)()', 'nil', true},
             {'(function() df.delete(alive) api(alive) end)()', 'deleted'},
+            {'(function() df.delete(alive) api(game.units[3]) end)()', 'deleted'},
             {'api(game.units[3])', 'number expected'},
             {'df.delete(position)', 'deleted'},
             {'dead.age', '40', true}, {'#game.units', '10', true},
@@ -991,7 +1055,6 @@ return done
               not text:find('CRASH'), expression .. ' gives ' .. wanted ..
               ' (got ' .. text .. ')')
     end
-    local old_new = df.new
     df.new = copy_object
     local _, copied = run_names(12, {evaluate(
         '(function() df.new(position) df.delete(position) end)()')})
@@ -1047,12 +1110,544 @@ return done
     problems[names_env.alive] = nil
     check(deleted.message == 'gone', 'and after df.delete')
 
+    -- api_get() takes an object out of the game's list, as dfhack.job.removeJob() does
+    names_env.units, names_env.get_part = units, copy_object
+    debug.setuservalue(names_env.alive, new_object({words = names_env.words}))
+    names_env.other = new_object({age = 1}, {_type = unit_type})
+    -- api_get(removing(...)) takes the first unit out of the list. With true it raises
+    -- an error after that, and with true or false it reads the unit before that.
+    function names_env.removing(fails)
+        return setmetatable({}, {
+            __len = function() return 1 end,
+            __index = function() return fails ~= nil and names_env.alive.name end,
+            __newindex = function()
+                local _ = fails ~= nil and names_env.alive.name
+                units[1] = names_env.other
+                if fails then api_function('failed') end    -- raises the error itself
+            end,
+        })
+    end
+    for expression, wanted in pairs{
+            ['local name = alive.name api_get(units, 1) api(alive)'] = 'deleted',
+            ['local _, problem = safecall(api_get, function() ' ..
+                 'return select(2, pcall(api, alive)) end, removing(true)) error(problem)'] = 'deleted',
+            ['api_get(units, 1) api(other)'] = 'number expected',
+            ['local name = alive.name api_get(units, 1) api(name)'] = 'deleted',
+            ['local name = alive.name api_get(units, 2) api(name)'] = 'number expected',
+            ['api(get_part(alive))'] = 'number expected',
+            ['local part = get_part(alive) api_get(units, 1) api(part)'] = 'deleted',
+            ['pcall(api_get, removing(true)) api(alive)'] = 'deleted',
+            ['safecall(api_get, type, removing(true)) api(alive)'] = 'deleted',
+            ['load(function() api_get(removing(true)) end) api(alive)'] = 'deleted',
+            ['coroutine.resume(coroutine.create(function() api_get(removing(true)) end)) ' ..
+                 'api(alive)'] = 'deleted',
+            ['setmetatable({}, {__gc = function() units[1] = other end}) local _ = alive.name ' ..
+                 'collectgarbage() api(alive)'] = 'deleted',
+            ['api_get(removing(false)) api(alive)'] = 'deleted',
+            ['local first = game.units[0] api_get(removing()) api(first)'] = 'deleted',
+            ['api_get(units, 1) return alive.age'] = 'gone'} do
+        units[1], units[2] = names_env.alive, names_env.other
+        on_forget = function()
+            if wanted == 'gone' then problems[names_env.alive] = {[SELF] = 'gone'} end
+        end
+        local _, removed = run_names(12, {evaluate('(function() ' .. expression .. ' end)()')})
+        on_forget = function() end
+        problems[names_env.alive] = nil
+        check(removed.message and removed.message:find(wanted) ~= nil,
+              expression .. ' gives ' .. wanted .. ' (got ' .. tostring(removed.message) .. ')')
+    end
+
+    -- a loop over a long list must not search the whole list for each item, also not
+    -- backwards or after df.delete()
+    local forward, backward = {}, {}
+    -- all types of items are in one list
+    local other_type = {get_vector = unit_type.get_vector}
+    for i = 1, 100 do
+        units[i] = new_object({age = i}, {_type = i % 10 == 0 and other_type or unit_type})
+        forward[i - 1], backward[100 - i] = units[i], units[i]
+    end
+    df.global.forward = new_object(forward, {_kind = 'container'})
+    df.global.backward = new_object(backward, {_kind = 'container'})
+    names_env.read_all = function(list)
+        for _, u in ipairs(list) do pcall(api_function, u) end
+        return 1
+    end
+    for _, expression in ipairs{'read_all(game.forward)', 'read_all(game.backward)',
+            '(function() df.delete(game.forward[0]) return read_all(game.forward) end)()'} do
+        compared = 0
+        local _, loop = run_names(12, {evaluate(expression)})
+        check(loop.success and compared > 100 and compared < 1000,
+              expression .. ' does not search the whole list for each item: ' .. compared)
+    end
+    for i = 100, 1, -1 do units[i] = nil end
+    units[1], df.global.forward, df.global.backward = names_env.alive, nil, nil
+
+    names_env.giving = function(object)     -- api_get(giving(object)) returns the object
+        return setmetatable({}, {__index = function() return object end,
+                                 __len = function() return 1 end})
+    end
+
+    -- jobs are in a linked list, so looking for one walks all of it
+    local walks = 0
+    local old_jobs = df.global.world.jobs
+    df.global.world.jobs = setmetatable({}, {__index = function(_, key)
+        walks = walks + 1
+        return old_jobs[key]
+    end})
+    names_env.get_name, names_env.has_name = dfhack.units.getName, dfhack.units.hasName
+    names_env.first_link = old_jobs.list.next
+    local function walks_of(expression)
+        walks = 0
+        local _, answer = run_names(12, {
+            evaluate('(function() for _ = 1, 50 do ' .. expression .. ' end end)()')})
+        check(answer.success, expression .. ' works (got ' .. tostring(answer.message) .. ')')
+        return walks
+    end
+    check(walks_of('get_name(1) has_name(1) type(job) local _ = first_link.item') == 1,
+          'a function that only looks, and type(), do not start a new search')
+    df.new = make_new
+    check(walks_of('df.new(giving(first_link))') == 0, 'a new object is not searched for')
+    df.new = old_new
+    -- links that are not in the list: each one shows that the next one is in the game
+    for _ = 1, 20 do df.global.chain = new_link(false, df.global.chain or false) end
+    local read_chain = 'local l = game.chain while l.next do l = l.next end '
+    local more_walks = walks_of(read_chain .. 'api_get(blocks) local _ = l.item') -
+                       walks_of(read_chain)
+    check(more_walks <= 100, 'one search is enough to check a chain again: ' .. more_walks)
+    df.global.chain = nil
+    df.global.world.jobs = old_jobs
+
+    -- links of the job list stay in the game when the link before them is removed
+    local third = new_link(false, false)
+    local second = new_link(false, third)
+    local head_fields = {item = false, next = second}
+    local old_list = old_jobs.list
+    old_jobs.list = new_object(head_fields, {name = 'link', _type = df.job_list_link})
+    names_env.remove_link = setmetatable({}, {
+        __len = function() return 1 end, __index = function() end,
+        __newindex = function() head_fields.next = third end})
+    names_env.added = new_link(false, second)
+    df.global.add_link = new_object({}, nil, function() head_fields.next = names_env.added end)
+    for expression, wanted in pairs{
+            ['local a = game.world.jobs.list.next local b = a.next api_get(remove_link) api(b)'] =
+                'number expected',
+            ['local a = game.world.jobs.list.next api_get(remove_link) api(a)'] = 'deleted',
+            -- a write can add a link, and then looking for it needs a new search
+            ['local _ = game.world.jobs.list.next.item game.add_link.n = 1 api(added)'] =
+                'number expected'} do
+        head_fields.next = second
+        local _, link = run_names(12, {evaluate('(function() ' .. expression .. ' end)()')})
+        check(link.message:find(wanted) ~= nil,
+              expression .. ' gives ' .. wanted .. ' (got ' .. link.message .. ')')
+    end
+    old_jobs.list, df.global.add_link = old_list, nil
+
+    -- a part can be deleted while the object that has it stays
+    local refs = {}
+    local ref_type = {is_instance = function(_, v) return refs[v] ~= nil end}
+    df.general_ref = ref_type
+    for i = 1, 3 do refs[i] = new_object({words = names_env.words}) refs[refs[i]] = i end
+    local ref_items = {[0] = refs[1], refs[2], refs[3]}
+    local ref_meta = {_kind = 'container', name = 'refs'}
+    local ref_list = new_object(ref_items, ref_meta)
+    local owner_fields = {general_refs = ref_list, words = names_env.words}
+    names_env.owner = new_object(owner_fields, {_type = unit_type}, function(_, key, value)
+        owner_fields[key] = value
+    end)
+    debug.setuservalue(names_env.owner, refs[2])
+    units[2] = names_env.owner
+    local function calling(f)       -- api_get(calling(f)) calls f
+        return setmetatable({}, {__len = function() return 1 end, __index = function() end,
+                                 __newindex = f})
+    end
+    local function add_refs()
+        table.move(refs, 1, 3, 0, ref_items)
+        problems[refs[2]] = nil
+        ref_meta.length, problems[ref_list] = 3, nil
+    end
+    names_env.add_refs = calling(add_refs)
+    names_env.break_refs = calling(function() problems[ref_list] = {[1] = 'gone'} end)
+    names_env.new_ref = calling(function() end)
+    getmetatable(names_env.new_ref).__index = function() return refs[3] end
+    ref_meta.insert = function(_, _, value) ref_items[2], ref_meta.length = value, 3 end
+    names_env.scatter = calling(function() problems[refs[2]] = {[SELF] = 'scattered'} end)
+    names_env.unset_ref = calling(function() owner_fields.ref = false end)
+    names_env.remove_ref = function(index)
+        return calling(function()
+            table.move(ref_items, index + 1, 3, index)
+            ref_meta.length = 2
+        end)
+    end
+    for expression, wanted in pairs{
+            ['local ref = owner.general_refs[1] api_get(remove_ref(1)) api(ref)'] = 'deleted',
+            ['local ref = get_part(owner) api_get(remove_ref(1)) api(ref)'] = 'deleted',
+            ['local ref = owner.general_refs[1] api_get(break_refs) api(ref)'] = 'deleted',
+            -- found again at its place, which is live
+            ['local ref = get_part(owner) api_get(remove_ref(1)) pcall(api, ref) ' ..
+                 'api_get(add_refs) api_get(scatter) api(get_part(owner))'] = 'number expected',
+            -- an object that a function gave, and that was put in another one after that
+            ['local ref = api_get(new_ref) type(1) api(ref)'] = 'number expected',
+            ['local ref = api_get(new_ref) rawequal(owner, "words", ref) api_get(blocks) api(ref)'] =
+                'number expected',
+            ['local ref = api_get(new_ref) owner.general_refs:insert("#", ref) api(ref)'] =
+                'number expected',
+            ['local ref = api_get(new_ref) owner.general_refs:insert("#", ref) ' ..
+                 'api_get(remove_ref(2)) api(ref)'] = 'deleted',
+            ['local ref = api_get(new_ref) owner.ref = ref api_get(unset_ref) api(ref)'] = 'deleted',
+            ['local ref = api_get(new_ref) local _ = owner.general_refs[2] ' ..
+                 'api_get(remove_ref(2)) api(ref)'] = 'deleted',
+            ['local ref = get_part(owner) api_get(remove_ref(1)) pcall(api, ref) ' ..
+                 'api_get(add_refs) api(get_part(owner))'] = 'number expected',
+            ['local ref = owner.general_refs[1] api_get(remove_ref(0)) api(ref)'] = 'number expected',
+            ['local ref = get_part(owner) api_get(remove_ref(0)) api(ref)'] = 'number expected'} do
+        add_refs()
+        local _, answer = run_names(12, {evaluate('(function() ' .. expression .. ' end)()')})
+        check(answer.message:find(wanted) ~= nil,
+              expression .. ' gives ' .. wanted .. ' (got ' .. answer.message .. ')')
+    end
+    df.general_ref, df.specific_ref = nil, ref_type
+    owner_fields.general_refs, owner_fields.specific_refs = nil, ref_list
+    add_refs()
+    local _, specific = run_names(12, {evaluate(
+        '(function() local ref = get_part(owner) api_get(remove_ref(1)) api(ref) end)()')})
+    check(specific.message:find('deleted') ~= nil, 'a specific_ref has a place too')
+    units[2], df.specific_ref = nil, nil
+
+    -- the Variables pane knows what an expression removed, also in the same expression
+    for _, requests in ipairs{
+            {evaluate('alive.name'), evaluate('api_get(units, 1)')},
+            {evaluate('(function() local name = alive.name api_get(units, 1) return name end)()'),
+             evaluate('1')}} do
+        units[1], units[2] = names_env.alive, names_env.other
+        part_fields.nickname = 'Urist'
+        requests[3] = set(4, 'nickname', '"x"')
+        local _, _, _, edit = run_names(12, requests)
+        check(not edit.success and edit.message:find('damage') ~= nil and
+              part_fields.nickname == 'Urist', 'a part of a removed object cannot be edited')
+    end
+    units[1], units[2] = names_env.alive, nil
+
+    -- text that looks like an index, and a new object where a deleted one was
+    local _, text_index = run_names(12, {evaluate('game.units["0"]')})
+    check(text_index.message:find('no field 0') ~= nil, 'the text "0" is not an index')
+    names_env.reused = new_object({words = names_env.words})
+    names_env.add_dead = calling(function() units[2] = names_env.dead end)
+    names_env.erase = calling(function() units[1] = nil end)
+    names_env.add = calling(function() units[1] = names_env.alive end)
+    names_env.keeper = new_object({unit = names_env.alive, words = names_env.words})
+    df.global.keeper = names_env.keeper
+    for expression, wanted in pairs{
+            ['local new = api_get(giving(reused)) df.delete(new) new = api_get(giving(reused)) api(new)'] =
+                'number expected',
+            ['local new = api_get(giving(reused)) df.delete(new) api(new)'] = 'deleted',
+            ['df.delete(alive) api(api_get(giving(alive)))'] = 'deleted',
+            ['df.delete(alive) api_get(erase) pcall(api, alive) api_get(add) pcall(api, alive) ' ..
+             'api_get(erase) api(alive)'] = 'deleted',
+            ['df.delete(alive.friend) api(alive.friend)'] = 'deleted',
+            ['df.delete(alive.friend) api_get(add_dead) api(alive.friend)'] = 'number expected',
+            -- a new unit at the address of the deleted one
+            ['df.delete(alive) api_get(erase) pcall(api, alive) api_get(add) api(alive)'] =
+                'number expected',
+            -- the keeper still points to a unit that a function deleted
+            ['api(game.keeper.unit)'] = 'number expected',
+            ['pcall(api, alive) api_get(erase) api(game.keeper.unit)'] = 'deleted',
+            ['pcall(api, alive) api_get(erase) local _ = game.keeper.unit api(alive)'] = 'deleted',
+            ['pcall(api, alive) api_get(erase) pcall(api, alive) api_get(add) api(alive)'] =
+                'number expected',
+            ['local part = api_get(blocks) df.delete(alive) api(part)'] = 'deleted'} do
+        units[1], units[2] = names_env.alive, nil
+        local _, answer = run_names(12, {evaluate('(function() ' .. expression .. ' end)()')})
+        check(answer.message:find(wanted) ~= nil,
+              expression .. ' gives ' .. wanted .. ' (got ' .. answer.message .. ')')
+    end
+    units[1], units[2], df.global.keeper = names_env.alive, nil, nil
+    problems[names_env.alive] = {[SELF] = 'scattered'}      -- only read from df.global
+    local _, added = run_names(12, {evaluate('(function() pcall(api, alive) api_get(erase) ' ..
+        'pcall(api, alive) api_get(add) return game.units[0].name ~= nil end)()')})
+    problems[names_env.alive] = nil
+    check(added.success, 'a new object can be read like any other (got ' ..
+          tostring(added.message) .. ')')
+
+    -- an edit can empty a list, which deletes its items
+    local item_fields = {nickname = 'x', words = names_env.words}
+    local item = new_object(item_fields, nil, function(_, k, v) item_fields[k] = v end)
+    local items, items_meta = {[0] = item}, {_kind = 'container', length = 1}
+    local box_fields = {items = new_object(items, items_meta)}
+    df.global.box = new_object(box_fields, nil, function(_, k, value)
+        items[0], items_meta.length = nil, 0
+        if value[1] then error('bad item') end
+    end)
+    for _, new_items in ipairs{'{}', '{"bad"}'} do      -- the second one fails halfway
+        items[0], items_meta.length = item, 1
+        local _, _, _, emptied, late_edit = run_names(12, {
+            evaluate('game.box'), evaluate('game.box.items[0]'),
+            set(4, 'items', new_items), set(5, 'nickname', '"late"')})
+        check(emptied.success == (new_items == '{}') and not late_edit.success and
+              item_fields.nickname == 'x', 'an item of an emptied list cannot be edited')
+    end
+    df.global.box = nil
+
+    do  -- objects without a list, which are only safe while they are at their place
+        local places, held = {}, {}
+        local function new_place(name)      -- its fields a, b and c hold an object, or false
+            places[name] = {a = false, b = false, c = false, words = names_env.words}
+            return new_object(places[name], {name = name}, function(_, key, value)
+                places[name][key] = value or false
+            end)
+        end
+        df.global.one, df.global.two, names_env.unknown = new_place('one'), new_place('two'),
+            new_place('unknown')
+        for _, name in ipairs{'x', 'y'} do
+            held[name] = new_place(name)
+            names_env['new_' .. name] = names_env.giving(held[name])
+        end
+        local plain = new_object({x = 1})
+        local names = {CORAL = 0, GLASS = 1, [0] = 'CORAL', 'GLASS'}
+        local mats = {}
+        df.global.mats = new_object(mats, {_kind = 'container', length = 2, _enum = names},
+                                    function(_, key, value)
+            mats[type(key) == 'string' and names[key] or key] = value
+        end)
+        names_env.empty_a = calling(function() places.one.a = false end)
+        names_env.taking_a = names_env.giving(held.x)
+        getmetatable(names_env.taking_a).__index = function()
+            places.one.a = false
+            return held.x
+        end
+        names_env.empty_c = calling(function() places.one.c = false end)
+        names_env.empty_mats = calling(function() mats[1] = names_env.dead end)
+        names_env.break_y = calling(function() problems[held.y] = {[SELF] = 'gone'} end)
+        local function set_number(_, _, value)
+            if type(value) ~= 'number' then error('number needed') end
+        end
+        df.global.broken = new_object({n = 1}, nil, set_number)
+        names_env.with_x = new_object({x = 1})
+        debug.setuservalue(names_env.with_x, held.x)
+        -- a unit that joins the game's list, and an object that stores a copy
+        local unit_fields = {a = false, words = names_env.words}
+        local new_unit = new_object(unit_fields, {_type = unit_type}, function(_, key, value)
+            unit_fields[key] = value or false
+        end)
+        df.global.new_unit = new_unit
+        names_env.add_unit = calling(function() units[2] = new_unit end)
+        df.new = make_new
+        -- lists that lose their only item, held.x, when a function writes to them
+        local fill = {}
+        for name, meta in pairs{erased = {erase = api_add}, resized = {resize = api_add},
+                                structs = {erase = api_get},
+                                bits = {erase = api_add, resize = api_add}} do
+            local items = {[1] = plain}
+            meta._kind = 'container'
+            local item = name ~= 'bits' and {_kind = name == 'structs' and 'struct' or 'primitive'}
+            meta._field = function()
+                if meta.length == 0 then error('index out of bounds') end
+                return item or nil
+            end
+            fill[#fill + 1] = function() items[0], meta.length = held.x, 1 end
+            df.global[name] = new_object(items, meta, function()
+                items[0], meta.length = nil, 0
+            end)
+        end
+        names_env.api_add, names_env.names = api_add, {}
+        names_env.gone_list = new_object({}, {_kind = 'container', erase = api_add,
+                                              _field = function() return {_kind = 'primitive'} end})
+        problems[names_env.gone_list] = {[SELF] = 'gone'}
+        names_env.with_words = new_object({words = names_env.words})
+        names_env.breaking = calling(function()
+            problems[names_env.position] = {[SELF] = 'scattered'}
+        end)
+        for expression, wanted in pairs{
+                ['local o = game.one.a df.delete(game.units[0]) api(o)'] = 'number expected',
+                -- a function gives an object that was seen before
+                ['tostring(with_words) api(api_get(giving(with_words)))'] = 'number expected',
+                ['local x = get_part(with_x) api_get(erase) pcall(api, x) ' ..
+                     'api(api_get(giving(x)))'] = 'number expected',
+                -- but it may have deleted what it got
+                ['api_add(breaking, position) api(position)'] = 'scattered',
+                -- without a place now, although it was read from one
+                ['game.one.a = position game.one.a = false api_get(blocks) api(position)'] =
+                    'deleted',
+                -- On a list of pointers, erase() and resize() keep the object. They are one
+                -- function here, so game.bits:resize(0) makes it count as deleting again.
+                ['game.bits:resize(0) local o = game.erased[0] game.erased:erase(0) ' ..
+                     'api(o)'] = 'number expected',
+                ['game.bits:resize(0) local o = game.resized[0] game.resized:resize(0) ' ..
+                     'api(o)'] = 'number expected',
+                ['game.bits:resize(0) local o = game.erased[0] game.erased:erase(0) ' ..
+                     'api_get(blocks) api(o)'] = 'deleted',
+                ['local o = game.structs[0] game.structs:erase() api(o)'] = 'deleted',
+                ['game.bits:resize(0) error("done")'] = 'done',
+                ['game.resized:resize(0) game.resized:resize(5) error("done")'] = 'done',
+                ['game.erased.erase(gone_list, 0)'] = 'gone',
+                -- a new object at the address of one that was copied before
+                ['pcall(df.new, alive) api_get(erase) api(df.new(giving(alive)))'] =
+                    'number expected',
+                -- a new object is no part of another one, until a function gets it
+                ['local x = df.new(new_x) df.delete(game.units[0]) ' ..
+                     'pcall(api, x) api_get(blocks) api(x)'] = 'number expected',
+                ['local x = df.new(new_x) pcall(api, x) df.delete(game.units[0]) api(x)'] =
+                    'deleted',
+                -- a unit in the list needs no other place, so x can move to it
+                ['local x = game.one.b local u = x.a api_get(add_unit) u.a = x game.one.b = nil ' ..
+                     'api_get(blocks) api(x)'] = 'number expected',
+                ['api_get(add_unit) local x, u = game.one.b, game.new_unit x.a = u u.a = x ' ..
+                     'game.one.b = nil api_get(blocks) api(x)'] = 'number expected',
+                -- a new object can join the game's list
+                ['local u = df.new(giving(game.new_unit)) api_get(add_unit) pcall(api, u) ' ..
+                     'df.delete(game.units[0]) api(u)'] = 'number expected',
+                -- it moved to another place
+                ['local o = game.one.a game.two.b = o game.one.a = nil api_get(blocks) api(o)'] =
+                    'number expected',
+                ['local o = game.one.a game.two.b = o game.two.b = nil api_get(blocks) api(o)'] =
+                    'deleted',
+                -- two objects that point to each other cannot show that the other one is safe
+                ['local x, y = api_get(new_x), api_get(new_y) x.a = y y.a = x ' ..
+                     'df.delete(game.units[0]) api(x)'] = 'deleted',
+                ['local x, y = api_get(new_x), api_get(new_y) x.a = y y.a = x game.two.b = x ' ..
+                     'game.two.b = nil api_get(blocks) api(y)'] = 'deleted',
+                ['local x = api_get(new_x) x.a = api_get(new_y) x.a.a = x local _ = x.a.a ' ..
+                     'df.delete(game.units[0]) api(x)'] = 'deleted',
+                ['local x = api_get(new_x) x.a = api_get(new_y) x.a.a = x local _ = x.a.a ' ..
+                     'api_get(blocks) api(x)'] = 'number expected',
+                -- a function gave it, and then it was read from its own place
+                ['local x = get_part(with_x) local _ = game.one.a api_get(empty_a) api(x)'] =
+                    'deleted',
+                ['local x = api_get(new_x) local _ = unknown.a api(x)'] = 'number expected',
+                ['local x = get_part(with_x) api_get(blocks) api(x)'] = 'number expected',
+                -- another deletion does not make a deleted one unknown again
+                ['local p = game.one.c api_get(empty_c) pcall(api, p) df.delete(game.units[0]) ' ..
+                     'api(p)'] = 'deleted',
+                -- a list with names for its indexes
+                ['local x = api_get(new_x) game.mats.GLASS = x api_get(blocks) api(x)'] =
+                    'number expected',
+                ['local x = api_get(new_x) game.mats.GLASS = x api_get(empty_mats) api(x)'] =
+                    'deleted',
+                ['for _ in pairs(game.mats) do end for _ in ipairs(game.mats) do end error("done")'] =
+                    'done',
+                -- a variable, a name and a value are not a write
+                ['local x = api_get(new_x) local y = game.one.b local k = "a" local v = x ' ..
+                     'api_get(break_y) return error("done")'] = 'done',
+                -- a write that failed stored nothing
+                ['local x = api_get(new_x) pcall(function() game.broken.n = x end) ' ..
+                     'api_get(blocks) api(x)'] = 'number expected',
+                ['local x = api_get(new_x) pcall(function() game.broken.n = x end) ' ..
+                     'game.broken.n = 1 api_get(blocks) api(x)'] = 'number expected',
+                -- what the debugger knew about an object before a function gives it
+                ['local x = game.one.a api(api_get(taking_a))'] = 'number expected',
+                ['local x = game.one.a api_get(giving(x)) api_get(empty_a) api(x)'] = 'deleted',
+                ['local o = game.one pcall(api, o) df.delete(game.units[0]) api(o)'] =
+                    'number expected',
+                -- a result can be a part of the first argument, but not of a later one
+                ['local x = api_get(new_x, 1, alive) api_get(erase) api(x)'] = 'number expected',
+                ['api_get(new_x, 1, position) df.delete(position) error("done")'] = 'deleted',
+                -- a function can also give a deleted object
+                ['pcall(api, alive) api_get(erase) pcall(api, alive) api(api_get(giving(alive)))'] =
+                    'deleted',
+                ['local u = api_get(giving(alive)) api_get(erase) api(u)'] = 'deleted',
+                ['pcall(api, alive) api_get(erase) pcall(api, alive) api(df.new(giving(alive)))'] =
+                    'number expected'} do
+            units[1], units[2] = names_env.alive, nil
+            unit_fields.a = false
+            for _, f in ipairs(fill) do f() end
+            places.one.a, places.one.b, places.one.c = held.x, held.y, plain
+            places.two.b, places.x.a, places.y.a, places.unknown.a = false, false, new_unit, held.x
+            mats[0], mats[1] = names_env.dead, names_env.dead
+            local _, answer = run_names(12, {evaluate('(function() ' .. expression .. ' end)()')})
+            problems[held.y], problems[names_env.position] = nil, nil
+            check(answer.message:find(wanted) ~= nil,
+                  expression .. ' gives ' .. wanted .. ' (got ' .. answer.message .. ')')
+        end
+
+        -- storing an object must not look at all objects before it in a long chain
+        local function count_lookups(length)
+            local links = {}
+            for i = 1, length do
+                local fields = {a = false}
+                links[i] = new_object(fields, nil, function(_, key, value) fields[key] = value end)
+            end
+            names_env.links = links
+            local old_sizeof, lookups = df.sizeof, 0
+            df.sizeof = function(...) lookups = lookups + 1 return old_sizeof(...) end
+            local _, answer = run_names(12, {evaluate('(function() local last = ' ..
+                'df.new(giving(links[1])) for i = 2, #links do last.a = df.new(giving(links[i])) ' ..
+                'last = last.a end return #links end)()')})
+            df.sizeof = old_sizeof
+            check(answer.success and answer.body.result == tostring(length),
+                  'a chain of ' .. length .. ' new objects (got ' .. tostring(answer.message) .. ')')
+            return lookups
+        end
+        local short, long = count_lookups(50), count_lookups(100)
+        check(long < 2.5 * short, ('a chain of twice the length takes %d lookups, not %d'):format(
+              long, short))
+        df.new, units[1], units[2] = old_new, names_env.alive, nil
+
+        for between, wanted in pairs{['1'] = 'number expected', ['error("no")'] = 'deleted'} do
+            for _, f in ipairs(fill) do f() end
+            local _, _, _, answer = run_names(12, {
+                evaluate('(function() names.x = game.erased[0] game.erased:erase(0) end)()'),
+                evaluate(between), evaluate('api(names.x)')})
+            check(answer.message:find(wanted) ~= nil, 'after ' .. between .. ' it gives ' .. wanted ..
+                  ' (got ' .. answer.message .. ')')
+        end
+
+        -- an edit can make a new object, such as {new=true} for an empty pointer
+        local made_fields = {made = false}
+        df.global.maker = new_object(made_fields, nil, function() made_fields.made = held.x end)
+        local _, _, made, edit_made = run_names(12, {
+            evaluate('game.maker'), set(4, 'made', '{new=true}'), set(5, 'a', '1')})
+        check(made.success and edit_made.success and places.x.a == 1,
+              'an object made by an edit can be edited')
+        for _, name in ipairs{'one', 'two', 'mats', 'maker', 'new_unit', 'broken', 'erased',
+                               'resized', 'structs', 'bits'} do
+            df.global[name] = nil
+        end
+    end
+    check(crashes == 0, 'no test read memory that a problem forbids: ' .. crashes)
+
+    -- while no script is paused, the game runs between two expressions
+    for _, name in ipairs{'alive', 'api', 'api_get', 'blocks'} do _G[name] = names_env[name] end
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    req('attach', {})
+    -- the game has no list for a block, so only the debugger knows that a function gave it
+    req('evaluate', {expression = '(function() _G.kept = api_get(blocks) return api(kept) end)()'})
+    mod.poll()
+    req('evaluate', {expression = 'api(kept)'})
+    mod.poll()
+    req('evaluate', {expression = 'df.delete(alive)'})
+    mod.poll()
+    local answers = {}
+    for _, m in ipairs(drain_outbound()) do
+        if m.command == 'evaluate' then answers[#answers + 1] = m end
+    end
+    check(answers[1].message:find('number expected') and answers[2].message:find('deleted'),
+          'forgets what was in the game while it runs')
+    for _, name in ipairs{'alive', 'api', 'api_get', 'blocks', 'kept'} do _G[name] = nil end
+    req('disconnect')
+    mod.poll()
+    drain_outbound()
+    local _, at_pause = run_names(12, {evaluate('api(alive)')})
+    check(at_pause.message:find('number expected') ~= nil,
+          'a pause forgets it too (got ' .. at_pause.message .. ')')
+
+    -- the debugger keeps no object after the pause
+    local shown = setmetatable({}, {__mode = 'k'})
+    names_env.show_new = function()
+        local object = new_object({words = names_env.words})
+        shown[object] = true
+        return object
+    end
+    run_names(12, {evaluate('api_get(giving(show_new())).words')})
+    collectgarbage()    -- closes the files that stand for the objects
+    collectgarbage()    -- and this one frees them
+    check(next(shown) == nil, 'keeps no object after the pause')
+
     -- another object at the same address: the first field of a structure
     names_env.first = new_object({items = names_env.words}, {name = 'other_type'})
     addresses[names_env.first] = address_of(names_env.alive)
-    local _, first = run_names(12, {evaluate('pcall(api, alive) and 1 or api(first)')})
+    local _, first = run_names(12, {evaluate('alive.name and api(first)')})
     check(first.message and first.message:find('deleted') ~= nil,
-          'marks belong to one type of object')
+          'marks belong to one type of object (got ' .. tostring(first.message) .. ')')
 
     -- these make an object from any address, so it may not be in the game
     names_env.made = {object = names_env.words}
