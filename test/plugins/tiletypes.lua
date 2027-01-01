@@ -163,3 +163,44 @@ function test.positionals_do_not_set_flags()
     expect.nil_(opts.help)
     expect.nil_(opts.quiet)
 end
+
+local function get_max_grass_amount(block, pos)
+    local max_amount = 0
+    for _, event in ipairs(block.block_events) do
+        if df.block_square_event_grassst:is_instance(event) then
+            max_amount = math.max(max_amount, event.amount[pos.x % 16][pos.y % 16])
+        end
+    end
+    return max_amount
+end
+
+function test.painting_material_updates_grass_amounts()
+    local plant = find_plant(false)
+    if not plant then qerror('no shrub or sapling found on the map') end
+    local pos = xyz2pos(plant.pos.x, plant.pos.y, plant.pos.z)
+    local orig_tt = dfhack.maps.getTileType(pos)
+    dfhack.with_finalize(function()
+        paint_at(pos, tiletype_spec(orig_tt))
+        reset_cursor()
+    end, function()
+        local block = dfhack.maps.getTileBlock(pos)
+        local occupancy = block.occupancy[pos.x % 16][pos.y % 16]
+        paint_at(pos, {'shape FLOOR', 'material SOIL', 'special NORMAL'})
+        occupancy.no_grow = true
+        -- gui/tiletypes paints with setTile
+        tiletypes.tiletypes_setTile(pos, {material=df.tiletype_material.GRASS_LIGHT})
+        expect.eq(100, get_max_grass_amount(block, pos))
+
+        -- paints without a material leave the grass alone
+        occupancy.no_grow = true
+        paint_at(pos, {'hidden 0'})
+        tiletypes.tiletypes_setTile(pos, {hidden=0})
+        expect.true_(occupancy.no_grow)
+
+        tiletypes.tiletypes_setTile(pos, {material=df.tiletype_material.GRASS_LIGHT})
+        expect.false_(occupancy.no_grow)
+
+        paint_at(pos, {'material SOIL'})
+        expect.eq(0, get_max_grass_amount(block, pos))
+    end)
+end
