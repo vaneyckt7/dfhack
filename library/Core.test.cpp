@@ -4,7 +4,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <memory>
 #include <thread>
 #include <vector>
 
@@ -14,11 +13,9 @@ namespace DFHack {
 
 class CoreSuspenderTest : public testing::Test {
 protected:
-    struct MainSuspend : CoreSuspenderBase {
-        MainSuspend() = default;
-    };
+    struct MainSuspend : CoreSuspenderBase {};
 
-    std::unique_ptr<Core> core = std::make_unique<Core>();
+    Core core;
     std::atomic<bool> stop{false};
     std::atomic<int> updates{0};
     std::thread game;
@@ -26,16 +23,16 @@ protected:
     void SetUp() override
     {
         // no CoreSuspender is made on the render thread, so all of them are made on other threads here
-        core->df_render_thread = std::this_thread::get_id();
-        core->State = nullptr;
-        Core::active_instance = core.get();
+        core.df_render_thread = std::this_thread::get_id();
+        core.State = nullptr;
+        Core::active_instance = &core;
 
         game = std::thread([&] {
             MainSuspend main_suspend;
             main_suspend.lock();
             while (!stop) {
                 std::this_thread::sleep_for(milliseconds(1));
-                core->runWaitingTools(main_suspend);
+                core.runWaitingTools(main_suspend);
                 ++updates;
             }
             main_suspend.unlock();
@@ -112,6 +109,25 @@ TEST_F(CoreSuspenderTest, LateToolGetsItsTurn) {
     });
     early.join();
     late.join();
+}
+
+// A conditional tool that is refused must not keep the game waiting.
+TEST_F(CoreSuspenderTest, RefusedToolDoesNotStopTheGame) {
+    std::thread([&] {
+        CoreSuspender suspend;
+        // the first one asks in time, the second one is too late
+        for (int i = 0; i < 2; ++i)
+            std::thread([] {
+                const auto start = steady_clock::now();
+                EXPECT_FALSE(ConditionalCoreSuspender{});
+                EXPECT_GE(steady_clock::now() - start, milliseconds(500));
+            }).join();
+    }).join();
+    const int updates_before = updates;
+    const auto deadline = steady_clock::now() + seconds(10);
+    while (updates < updates_before + 2 && steady_clock::now() < deadline)
+        std::this_thread::sleep_for(milliseconds(1));
+    EXPECT_GE(updates, updates_before + 2);
 }
 
 }

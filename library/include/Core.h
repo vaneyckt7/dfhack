@@ -362,7 +362,7 @@ namespace DFHack
         std::recursive_timed_mutex CoreSuspendMutex;
         std::atomic<std::thread::id> ownerThread;
         std::mutex waitMutex;               // held to read or change the next two
-        size_t toolCount;                   // threads that want or have the core
+        size_t toolCount;                   // threads that have the core or wait for the mutex
         // when the game started to wait for these threads, or zero while it does not wait
         std::chrono::steady_clock::time_point waitStart;
         // Not std::atomic::wait: in some versions of Wine that is missing and ends the program

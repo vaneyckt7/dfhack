@@ -438,8 +438,9 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
 static void stop_server(color_ostream &out) {
     server.stop();
     // `kill-lua force` stops the next Lua code of the main thread, which can be the first call
-    if (!Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll"))
-        Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll");
+    for (int i = 0; i < 3; ++i)
+        if (Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll", std::make_tuple(i > 0)))
+            break;
 }
 
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
