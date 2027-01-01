@@ -1,6 +1,7 @@
 local _ENV = mkmodule('plugins.autochop')
 
 local argparse = require('argparse')
+local utils = require('utils')
 
 local function process_args(opts, args)
     if args[1] == 'help' then
@@ -48,10 +49,32 @@ local function do_set_burrow_config(var_name, val, burrows)
     end
 end
 
-local function do_set_burrow_protect_config(types, val, burrows)
-    for _,tname in ipairs(argparse.stringList(types)) do
-        do_set_burrow_config('protect_'..tname, val, burrows)
+local PROTECT_TYPES = utils.invert{'brewable', 'edible', 'cookable'}
+
+local function do_set_protect_config(types, val, burrows)
+    types = argparse.stringList(types)
+    if #types == 0 then
+        qerror('no types specified')
     end
+    for _,tname in ipairs(types) do
+        if not PROTECT_TYPES[tname] then
+            qerror(('invalid type: "%s"; valid types are: brewable, edible, cookable'):format(tname))
+        end
+    end
+    if burrows then
+        for _,tname in ipairs(types) do
+            do_set_burrow_config('protect_'..tname, val, burrows)
+        end
+        return
+    end
+    local protection = autochop_getGlobalProtection()
+    for _,tname in ipairs(types) do
+        protection['protect_'..tname] = val
+    end
+    autochop_setGlobalProtection(protection.protect_brewable, protection.protect_edible,
+            protection.protect_cookable)
+    print('this applies only when no burrow is set to chop; '..
+            'trees in a clearcut burrow are spared only if that burrow protects them too')
 end
 
 function parse_commandline(...)
@@ -80,9 +103,9 @@ function parse_commandline(...)
     elseif command == 'noclearcut' or command == 'noclear' then
         do_set_burrow_config('clearcut', false, args[2])
     elseif command == 'protect' then
-        do_set_burrow_protect_config(args[2], true, args[3])
+        do_set_protect_config(args[2], true, args[3])
     elseif command == 'unprotect' or command == 'noprotect' then
-        do_set_burrow_protect_config(args[2], false, args[3])
+        do_set_protect_config(args[2], false, args[3])
     else
         return false
     end

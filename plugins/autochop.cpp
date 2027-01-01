@@ -64,6 +64,10 @@ enum ConfigValues {
     CONFIG_MAX_LOGS = 1,
     CONFIG_MIN_LOGS = 2,
     CONFIG_WAITING_FOR_MIN = 3,
+    // these apply when no burrow is set to chop
+    CONFIG_PROTECT_BREWABLE = 4,
+    CONFIG_PROTECT_EDIBLE = 5,
+    CONFIG_PROTECT_COOKABLE = 6,
 };
 
 enum BurrowConfigValues {
@@ -291,12 +295,8 @@ static bool is_valid_tree(const df::plant *plant) {
     return true;
 }
 
-static bool is_protected(const df::plant * plant, PersistentDataItem &c) {
+static bool is_protected(const df::plant * plant, bool protect_brewable, bool protect_edible, bool protect_cookable) {
     const df::plant_raw *plant_raw = df::plant_raw::find(plant->material);
-
-    bool protect_brewable = c.get_bool(BURROW_CONFIG_PROTECT_BREWABLE);
-    bool protect_edible = c.get_bool(BURROW_CONFIG_PROTECT_EDIBLE);
-    bool protect_cookable = c.get_bool(BURROW_CONFIG_PROTECT_COOKABLE);
 
     if (protect_brewable && plant_raw->material_defs.type[plant_material_def::drink] != -1)
         return true;
@@ -312,6 +312,12 @@ static bool is_protected(const df::plant * plant, PersistentDataItem &c) {
     }
 
     return false;
+}
+
+static bool is_protected(const df::plant * plant, PersistentDataItem &burrow_config) {
+    return is_protected(plant, burrow_config.get_bool(BURROW_CONFIG_PROTECT_BREWABLE),
+            burrow_config.get_bool(BURROW_CONFIG_PROTECT_EDIBLE),
+            burrow_config.get_bool(BURROW_CONFIG_PROTECT_COOKABLE));
 }
 
 static int32_t estimate_logs(const df::plant *plant) {
@@ -369,7 +375,8 @@ static void bucket_tree(df::plant *plant, bool designate_clearcut, bool *designa
     }
 
     if (!*designated && chop_burrows.empty())
-        *can_chop = true;
+        *can_chop = !is_protected(plant, config.get_bool(CONFIG_PROTECT_BREWABLE),
+                config.get_bool(CONFIG_PROTECT_EDIBLE), config.get_bool(CONFIG_PROTECT_COOKABLE));
 }
 
 static void bucket_watched_burrows(color_ostream & out,
@@ -653,6 +660,9 @@ static void autochop_printStatus(color_ostream &out) {
         out.print("  currently waiting for min threshold to be crossed before designating more trees\n");
     else
         out.print("  currently designating trees until max threshold is crossed\n");
+    out.print("  protected types when no burrow is set to chop: [{}]\n",
+            get_protect_str(config.get_bool(CONFIG_PROTECT_BREWABLE),
+                    config.get_bool(CONFIG_PROTECT_EDIBLE), config.get_bool(CONFIG_PROTECT_COOKABLE)));
     out.print("\n");
 
     int32_t usable_logs, inaccessible_logs;
@@ -755,6 +765,27 @@ static int autochop_getTargets(lua_State *L) {
     Lua::Push(L, config.get_int(CONFIG_MAX_LOGS));
     Lua::Push(L, config.get_int(CONFIG_MIN_LOGS));
     return 2;
+}
+
+static void autochop_setGlobalProtection(color_ostream &out, bool protect_brewable,
+        bool protect_edible, bool protect_cookable) {
+    DEBUG(control,out).print("entering autochop_setGlobalProtection\n");
+    config.set_bool(CONFIG_PROTECT_BREWABLE, protect_brewable);
+    config.set_bool(CONFIG_PROTECT_EDIBLE, protect_edible);
+    config.set_bool(CONFIG_PROTECT_COOKABLE, protect_cookable);
+}
+
+static int autochop_getGlobalProtection(lua_State *L) {
+    color_ostream *out = Lua::GetOutput(L);
+    if (!out)
+        out = &Core::getInstance().getConsole();
+    DEBUG(control,*out).print("entering autochop_getGlobalProtection\n");
+    map<string, int32_t> protection;
+    protection.emplace("protect_brewable", config.get_bool(CONFIG_PROTECT_BREWABLE));
+    protection.emplace("protect_edible", config.get_bool(CONFIG_PROTECT_EDIBLE));
+    protection.emplace("protect_cookable", config.get_bool(CONFIG_PROTECT_COOKABLE));
+    Lua::Push(L, protection);
+    return 1;
 }
 
 static int autochop_getLogCounts(lua_State *L) {
@@ -927,11 +958,13 @@ DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(autochop_undesignate),
     DFHACK_LUA_FUNCTION(autochop_setTargets),
     DFHACK_LUA_FUNCTION(autochop_setBurrowConfig),
+    DFHACK_LUA_FUNCTION(autochop_setGlobalProtection),
     DFHACK_LUA_END
 };
 
 DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(autochop_getTargets),
+    DFHACK_LUA_COMMAND(autochop_getGlobalProtection),
     DFHACK_LUA_COMMAND(autochop_getLogCounts),
     DFHACK_LUA_COMMAND(autochop_getBurrowConfig),
     DFHACK_LUA_COMMAND(autochop_getTreeCountsAndBurrowConfigs),

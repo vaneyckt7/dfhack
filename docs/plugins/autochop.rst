@@ -28,7 +28,7 @@ Usage
     autochop target <max> [<min>]
     autochop (chop|nochop) <burrow>[,<burrow>...]
     autochop (clearcut|noclearcut) <burrow>[,<burrow>...]
-    autochop (protect|unprotect) <type>[,<type>...] <burrow>[,<burrow>...]
+    autochop (protect|unprotect) <type>[,<type>...] [<burrow>[,<burrow>...]]
 
 Examples
 --------
@@ -36,6 +36,11 @@ Examples
 Ensure we always have about 200 logs in stock, harvested from accessible trees
 anywhere on the map::
 
+    enable autochop
+
+The same, but never choose trees that produce brewable or edible items::
+
+    autochop protect brewable,edible
     enable autochop
 
 Ensure we always have about 500 logs in stock, harvested from a burrow named
@@ -81,6 +86,11 @@ Commands
     appears in any of these burrows, it is designated for chopping at priority
     2.
 
-``(un)protect <type>[,<type>...] <burrow>[,<burrow>...]``
+``(un)protect <type>[,<type>...] [<burrow>[,<burrow>...]]``
     Choose whether to exclude trees from chopping that produce any of the given
     types of food. Valid types are: ``brewable``, ``edible``, and ``cookable``.
+    If no burrows are given, this sets the protection for when autochop chooses
+    trees across the whole game map, which it does when no burrow is set to
+    ``chop``. Burrows set to ``clearcut`` still clear protected trees unless
+    you also protect them in that burrow. Trees that are already designated stay
+    designated.
