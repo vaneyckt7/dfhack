@@ -265,7 +265,7 @@ function MaterialDialog:onSubmitItem(idx, item)
 end
 
 function MaterialDialog:onInput(keys)
-    if keys._MOUSE_R then
+    if keys.LEAVESCREEN or keys._MOUSE_R then
         self:onEsc()
         return true
     end
