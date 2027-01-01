@@ -70,6 +70,7 @@ Template for new versions:
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
+- `cleanowned`, `tailor`: dwarves who lose clothing that they wear now put on a replacement as soon as they are free if one is available, instead of after up to 5000 ticks
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

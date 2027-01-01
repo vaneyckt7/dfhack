@@ -76,6 +76,7 @@ command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
             return CR_WRONG_USAGE;
     }
 
+    vector<df::item *> confiscated;
     for (auto item : world->items.other.IN_PLAY) {
         bool confiscate = false;
         bool dump = false;
@@ -168,13 +169,17 @@ command_result df_cleanowned (color_ostream &out, vector <string> & parameters)
 
             if (!dry_run)
             {
-                if (!Items::setOwner(item,NULL))
-                    out.print("(unsuccessfully) ");
+                confiscated.push_back(item);
+                item->flags.bits.owned = false;
                 if (dump)
                     item->flags.bits.dump = 1;
             }
             out.print("\n");
         }
     }
+    // after everything is marked as not owned and for dumping: setOwner compares the free clothes with what all dwarves are missing,
+    // so it must already see everything that this run takes
+    for (auto item : confiscated)
+        Items::setOwner(item, NULL);
     return CR_OK;
 }

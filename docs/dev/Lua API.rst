@@ -2229,6 +2229,8 @@ Items module
 * ``dfhack.items.setOwner(item,unit)``
 
   Replaces the owner of the item. If unit is *nil*, removes ownership.
+  A unit that loses clothing it wears this way puts on a replacement as soon as it
+  is free, if one is available.
   Returns *false* in case of error.
 
 * ``dfhack.items.getContainer(item)``

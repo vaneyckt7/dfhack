@@ -678,18 +678,18 @@ public:
             supply[M_SILK], supply[M_YARN], supply[M_CLOTH], supply[M_LEATHER], supply[M_ADAMANTINE]);
     }
 
-    void confiscate_item(df::unit *u, df::item *w)
+    void confiscate_item(df::unit *u, df::item *w, vector<df::item *> &confiscated)
     {
         std::string description;
         w->getItemDescription(&description, 0);
 
         if (w->flags.bits.owned)
         {
-            bool confiscated = Items::setOwner(w, NULL);
+            confiscated.push_back(w);
+            w->flags.bits.owned = false;
 
             INFO(cycle).print(
-                "tailor: {} {} from {}.\n",
-                (confiscated ? "confiscated" : "could not confiscate"),
+                "tailor: confiscated {} from {}.\n",
                 DF2CONSOLE(description),
                 DF2CONSOLE(Units::getReadableName(u))
             );
@@ -701,6 +701,7 @@ public:
 
     void scan_replacements()
     {
+        vector<df::item *> confiscated;
         for (auto u : Units::citizensRange(world->units.active)) {
             if (Units::isBaby(u) ||
                 !Units::casteFlagSet(u->race, u->caste, df::enums::caste_raw_flags::EQUIPS))
@@ -755,7 +756,7 @@ public:
                     // still worn on it is redundant and can be confiscated
                     if (confiscate)
                         for (auto w : tattered[i])
-                            confiscate_item(u, w);
+                            confiscate_item(u, w, confiscated);
                     continue;
                 }
 
@@ -775,6 +776,9 @@ public:
                 needed[std::make_tuple(slot.item_type, slot.subtype, usize, slot.chiral)] += 1;
             }
         }
+        // after everything is marked as not owned: setOwner compares the free clothes with what all dwarves are missing
+        for (auto w : confiscated)
+            Items::setOwner(w, NULL);
     }
 
     void create_orders()

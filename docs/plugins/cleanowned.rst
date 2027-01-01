@@ -8,7 +8,10 @@ cleanowned
 This tool gets dwarves to give up ownership of scattered items and items with
 heavy wear and then marks those items for dumping. Now you can finally get your
 dwarves to give up their rotten food and tattered loincloths and go get new
-ones!
+ones! Dwarves who lose clothing that they wear put on a replacement as soon as they
+are free, if one is available. Otherwise they keep wearing the old item and look
+again at their next regular clothing check, and so do dwarves who are restricted
+to a burrow.
 
 Usage
 -----

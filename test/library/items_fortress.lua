@@ -1,6 +1,8 @@
 config.mode = 'fortress'
 config.target = 'core'
 
+local utils = require('utils')
+
 -- NOTE: fixtures are discovered at runtime rather than pinned to specific
 -- item ids, since item ids vary across generated saves (including the CI
 -- dreamfort).
@@ -172,4 +174,133 @@ end
 function test.item_find_bogus()
     expect.nil_(df.item.find(-1))
     expect.nil_(df.item.find(99999999))
+end
+
+local function find_worn_owned_pants(skip_unit)
+    for _, unit in ipairs(dfhack.units.getCitizens(true)) do
+        for _, inv in ipairs(unit.inventory) do
+            local item = inv.item
+            if unit ~= skip_unit and item:getType() == df.item_type.PANTS and item:isClothing() and
+                dfhack.items.getOwner(item) == unit
+            then
+                return unit, item, inv.body_part_id
+            end
+        end
+    end
+end
+
+-- a unit that loses clothing it wears must check its clothing again at once, but only if there is a replacement to claim
+function test.setOwner_ends_clothing_cooldown()
+    local unit, item, body_part = find_worn_owned_pants()
+    local other_unit, other_item, other_body_part = find_worn_owned_pants(unit)
+    expect.ne(other_item, nil, 'no two units with worn, owned pants found')
+    if not other_item then return end
+    local units = {unit, other_unit}
+
+    -- the game removes the trait when it runs out, so add one of our own in front
+    local cooldowns = {}
+    for i, u in ipairs(units) do
+        u.status.misc_traits:insert(0, {new=true, id=df.misc_trait_type.ClaimClothingCooldown, value=5000})
+        cooldowns[i] = u.status.misc_traits[0]
+    end
+    -- other free pants would also be replacements
+    local forbidden = {}
+    for _, pants in ipairs(df.global.world.items.other.PANTS) do
+        if not pants.flags.forbid then
+            pants.flags.forbid = true
+            table.insert(forbidden, pants)
+        end
+    end
+    local wear, other_profession = item:getWear(), other_unit.profession
+    local other_squad_id, other_squad_position = other_unit.military.squad_id, other_unit.military.squad_position
+    local squad, position = df.squad:new(), df.squad_position:new()
+    squad.id = 2^31 - 1 -- the list is sorted by id
+    squad.positions:insert('#', position)
+    df.global.world.squads.all:insert('#', squad)
+    local new_items = {}
+    dfhack.with_finalize(function()
+        item:setWear(wear)
+        dfhack.items.setOwner(item, unit)
+        dfhack.items.moveToInventory(other_item, other_unit, df.inv_item_role_type.Worn, other_body_part)
+        dfhack.items.setOwner(other_item, other_unit)
+        other_unit.profession = other_profession
+        other_unit.military.squad_id, other_unit.military.squad_position = other_squad_id, other_squad_position
+        df.global.world.squads.all:erase(#df.global.world.squads.all - 1)
+        position:delete()
+        squad:delete()
+        for _, new_item in ipairs(new_items) do
+            dfhack.items.remove(new_item)
+        end
+        for _, pants in ipairs(forbidden) do
+            pants.flags.forbid = false
+        end
+        for i, u in ipairs(units) do
+            cooldowns[i]:delete()
+            u.status.misc_traits:erase(0)
+        end
+    end, function()
+        for i = 1, 2 do
+            new_items[i] = dfhack.items.createItem(unit, item:getType(), item:getSubtype(), item:getMaterial(), item:getMaterialIndex())[1]
+        end
+        local free_item, spare = table.unpack(new_items)
+        free_item.flags.forbid = false
+        local goblin = utils.linear_index(df.global.world.raws.creatures.all, 'GOBLIN', 'creature_id')
+        free_item:setMakerRace(goblin) -- goblins are the same size as dwarves
+
+        item:setWear(0)
+        expect.true_(dfhack.items.setOwner(item, unit))
+        expect.eq(5000, cooldowns[1].value, 'the owner did not change')
+        expect.true_(dfhack.items.setOwner(item, nil))
+        expect.nil_(dfhack.items.getOwner(item))
+        expect.eq(5000, cooldowns[1].value, 'a unit does not swap an intact garment')
+        dfhack.items.setOwner(item, unit)
+
+        spare:setWear(2)
+        expect.true_(dfhack.items.moveToInventory(spare, unit, df.inv_item_role_type.Hauled))
+        dfhack.items.setOwner(spare, unit)
+        expect.true_(dfhack.items.setOwner(spare, nil))
+        expect.eq(5000, cooldowns[1].value, 'a unit does not replace a garment that it only carries')
+
+        item:setWear(2)
+        expect.true_(dfhack.items.moveToInventory(spare, unit, df.inv_item_role_type.Worn, body_part))
+        expect.true_(dfhack.items.setOwner(item, nil))
+        expect.eq(5000, cooldowns[1].value, 'the unit wears a second garment of this kind that it put on later')
+        dfhack.items.setOwner(item, unit)
+
+        local pos = xyz2pos(dfhack.units.getPosition(unit))
+        expect.true_(dfhack.items.moveToGround(spare, pos))
+        dfhack.items.setOwner(other_item, nil)
+        expect.true_(dfhack.items.moveToGround(other_item, pos))
+        cooldowns[2].value = 0
+        expect.true_(dfhack.items.setOwner(item, nil))
+        expect.eq(5000, cooldowns[1].value, 'the other unit has no pants left and is about to claim the only free ones')
+
+        dfhack.items.setOwner(item, unit)
+        dfhack.items.setOwner(free_item, unit)
+        expect.true_(dfhack.items.setOwner(item, nil))
+        expect.eq(0, cooldowns[1].value, 'the unit changes into its own spare')
+        dfhack.items.setOwner(free_item, nil)
+
+        cooldowns[1].value = 5000
+        cooldowns[2].value = 5000
+        dfhack.items.setOwner(item, unit)
+        expect.true_(dfhack.items.setOwner(item, nil))
+        expect.eq(0, cooldowns[1].value)
+
+        cooldowns[1].value = 5000
+        cooldowns[2].value = 0
+        other_unit.profession = df.profession.BABY
+        dfhack.items.setOwner(item, unit)
+        expect.true_(dfhack.items.setOwner(item, nil))
+        expect.eq(0, cooldowns[1].value, 'babies do not claim clothing')
+
+        cooldowns[1].value = 5000
+        other_unit.profession = other_profession
+        other_unit.military.squad_id, other_unit.military.squad_position = squad.id, 0
+        position.equipment.assigned_items:insert('#', spare.id)
+        expect.true_(dfhack.items.moveToInventory(spare, other_unit, df.inv_item_role_type.Worn, other_body_part))
+        dfhack.items.setOwner(item, unit)
+        expect.true_(dfhack.items.setOwner(item, nil))
+        expect.eq(0, cooldowns[1].value, 'a soldier in uniform pants does not claim other ones')
+    end)
 end

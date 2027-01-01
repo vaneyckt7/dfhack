@@ -34,11 +34,13 @@ distribution.
 #include "modules/Buildings.h"
 #include "modules/Items.h"
 #include "modules/Job.h"
+#include "modules/Maps.h"
 #include "modules/Materials.h"
 #include "modules/Translation.h"
 #include "modules/Units.h"
 #include "modules/World.h"
 
+#include "df/alert_statest.h"
 #include "df/artifact_record.h"
 #include "df/building.h"
 #include "df/building_actual.h"
@@ -98,8 +100,11 @@ distribution.
 #include "df/tool_uses.h"
 #include "df/trapcomp_flags.h"
 #include "df/plotinfost.h"
+#include "df/squad.h"
+#include "df/squad_position.h"
 #include "df/unit.h"
 #include "df/unit_inventory_item.h"
+#include "df/unit_misc_trait.h"
 #include "df/vehicle.h"
 #include "df/vermin.h"
 #include "df/world.h"
@@ -485,6 +490,96 @@ df::unit *Items::getOwner(df::item *item) {
     return ref ? ref->getUnit() : NULL;
 }
 
+static int getClothingLayer(df::item *item) {
+    auto &defs = world->raws.itemdefs;
+    int subtype = item->getSubtype();
+    switch (item->getType()) {
+        case item_type::ARMOR:  return defs.armor[subtype]->props.layer;
+        case item_type::GLOVES: return defs.gloves[subtype]->props.layer;
+        case item_type::HELM:   return defs.helms[subtype]->props.layer;
+        case item_type::PANTS:  return defs.pants[subtype]->props.layer;
+        case item_type::SHOES:  return defs.shoes[subtype]->props.layer;
+        default: return -1;
+    }
+}
+
+// a shoe does not replace a sock
+static bool isSameClothingKind(df::item *a, df::item *b) {
+    return a->isClothing() && b->isClothing() && a->getType() == b->getType() &&
+        a->getGloveHandedness() == b->getGloveHandedness() && getClothingLayer(a) == getClothingLayer(b);
+}
+
+static df::squad_position *getSquadPosition(df::unit *unit) {
+    auto squad = df::squad::find(unit->military.squad_id);
+    return squad ? vector_get(squad->positions, unit->military.squad_position) : NULL;
+}
+
+// Would the unit replace this garment that it wears, with a spare of its own or a free one? The conditions were measured in the game.
+static bool canReplaceClothing(df::unit *unit, df::item *item) {
+    auto &inventory = unit->inventory;
+    int idx = linear_index(inventory, &df::unit_inventory_item::item, item);
+    if (idx < 0 || inventory[idx]->mode != df::inv_item_role_type::Worn) // units also carry their old clothing to storage
+        return false;
+    // of two robes on one body part, the game only replaces the one that was put on last
+    for (size_t i = idx + 1; i < inventory.size(); i++)
+        if (inventory[i]->mode == df::inv_item_role_type::Worn && inventory[i]->body_part_id == inventory[idx]->body_part_id &&
+                isSameClothingKind(inventory[i]->item, item))
+            return false;
+
+    df::item_flags unavailable;
+    #define F(x) unavailable.bits.x = true
+    F(forbid); F(dump); F(melt); F(in_job); F(trader); F(in_building); F(on_fire); F(garbage_collect); F(removed);
+    #undef F
+
+    // a unit only claims clothing inside the burrows it is restricted to, so leave its timer alone
+    auto &alerts = df::global::plotinfo->alerts;
+    auto alert = vector_get(alerts.list, alerts.civ_alert_idx);
+    if (!unit->burrows.empty() || (alert && !alert->burrows.empty()))
+        return false;
+
+    // units that are about to check claim a pair of shoes and one of every other kind of clothing, unless they wear their own
+    int needed = 1;
+    for (auto other : Units::citizensRange(world->units.active)) {
+        auto cooldown = Units::getMiscTrait(other, misc_trait_type::ClaimClothingCooldown);
+        // the game removes the trait when it runs out, and babies never have it
+        if (Units::isBaby(other) || (cooldown && cooldown->value != 0))
+            continue;
+        int missing = item->getType() == item_type::SHOES ? 2 : 1;
+        bool wears_kind = false, in_uniform = false;
+        auto position = getSquadPosition(other);
+        for (auto inv : other->inventory) {
+            if (inv->mode != df::inv_item_role_type::Worn)
+                continue;
+            bool is_uniform = position && vector_contains(position->equipment.assigned_items, inv->item->id);
+            in_uniform |= is_uniform;
+            if (!isSameClothingKind(inv->item, item))
+                continue;
+            if (is_uniform || inv->item->flags.bits.owned) // nobody owns a uniform piece, but it is worn instead of other clothing
+                missing--;
+            wears_kind |= !is_uniform;
+        }
+        if (missing > 0 && (wears_kind || !in_uniform || !position->equipment.flags.bits.replace_clothing))
+            needed += missing;
+    }
+
+    auto pos = Units::getPosition(unit);
+    int32_t size = df::creature_raw::find(unit->race)->adultsize;
+
+    for (auto other : world->items.other.ANY_GOES_IN_CABINET) {
+        if (other->flags.whole & unavailable.whole)
+            continue;
+        auto maker_race = df::creature_raw::find(other->getMakerRace());
+        if (maker_race && maker_race->adultsize == size && // goblin clothing fits a dwarf
+            isSameClothingKind(other, item) &&
+            other->getWear() < item->getWear() &&
+            !Items::getHolderUnit(other) &&
+            Maps::canWalkBetween(pos, Items::getPosition(other)) &&
+            (other->flags.bits.owned ? Items::getOwner(other) == unit : --needed == 0))
+            return true;
+    }
+    return false;
+}
+
 bool Items::setOwner(df::item *item, df::unit *unit) {
     CHECK_NULL_POINTER(item);
 
@@ -498,6 +593,12 @@ bool Items::setOwner(df::item *item, df::unit *unit) {
             if (cur == unit)
                 return true;
             erase_from_vector(cur->owned_items, item->id);
+
+            // units only check their clothing every 5000 ticks or so; make the old owner check now, so it puts on a replacement
+            // without a replacement that check would be wasted, and the next one 5000 ticks away
+            auto cooldown = Units::getMiscTrait(cur, misc_trait_type::ClaimClothingCooldown);
+            if (cooldown && cooldown->value != 0 && canReplaceClothing(cur, item))
+                cooldown->value = 0;
         }
 
         vector_erase_at(item->general_refs, i);
