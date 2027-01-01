@@ -85,7 +85,7 @@ bool readFullBuffer(CSimpleSocket *socket, void *buf, int size);
 bool sendRemoteMessage(CSimpleSocket *socket, int16_t id,
                         const ::google::protobuf::MessageLite *msg, bool size_ready);
 
-std::mutex ServerMain::access_{};
+std::shared_mutex ServerMain::access_{};
 bool ServerMain::blocked_{};
 
 namespace {
@@ -102,8 +102,10 @@ namespace DFHack {
 
     static thread_local bool holds_access = false;
 
+    // Shared, so that requests do not wait for each other: one can run for long (a script), or wait for the
+    // core while another client has it suspended. Only block() waits for all of them.
     struct BlockGuard {
-        std::lock_guard<std::mutex> lock;
+        std::shared_lock<std::shared_mutex> lock;
         BlockGuard() :
             lock{ServerMain::access_}
         {
@@ -278,7 +280,7 @@ bool ServerConnection::waitForRequest()
     const auto fd = socket->GetSocketDescriptor();
     while (true) {
         {
-            std::lock_guard<std::mutex> lock{ServerMain::access_};
+            std::shared_lock<std::shared_mutex> lock{ServerMain::access_};
             if (ServerMain::blocked_)
                 return false;
         }
@@ -556,6 +558,6 @@ void ServerMainImpl::threadFn(std::promise<bool> promise, int port)
 
 void ServerMain::block()
 {
-    std::lock_guard<std::mutex> lock{access_};
+    std::lock_guard<std::shared_mutex> lock{access_};
     blocked_ = true;
 }
