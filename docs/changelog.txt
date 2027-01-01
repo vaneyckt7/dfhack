@@ -105,6 +105,7 @@ Template for new versions:
 - ``Military::addToSquad``: now fails, as documented, when the squad position is already occupied, and no longer crashes when the squad has no such position
 - ``Units::teleport``: a unit no longer lies down because of riders or dead units on the target tile, and a rider teleported off its mount now does when somebody stands there
 - `orders`: ``orders import`` no longer leaves conditions on orders that could not be imported (e.g. because their workshop is missing); it removes those conditions and prints the affected orders
+- `buildingplan`: work orders queued from the planner overlay with an item filter that doesn't limit the material (e.g. only the quality) now ask for the default material of the item (e.g. wood for beds) instead of a mix of unrelated materials
 
 ## Misc Improvements
 - `autochop`: ``protect`` and ``unprotect`` without a burrow now set which trees to spare when chopping across the whole map, and unknown types are rejected
