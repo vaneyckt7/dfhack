@@ -2,6 +2,8 @@ config.mode = 'fortress'
 config.target = 'buildingplan'
 
 local buildingplan = require('plugins.buildingplan')
+local json = require('json')
+local planneroverlay = require('plugins.buildingplan.planneroverlay')
 
 local function find_floor_pos()
     for _, unit in ipairs(df.global.world.units.active) do
@@ -66,5 +68,39 @@ function test.do_now_flag_survives_registration()
             -- suspend/cycle handling must not clear it
             buildingplan.doCycle()
             expect.true_(buildingplan.getDoNow(bld))
+        end)
+end
+
+function test.queue_order_material()
+    local uibs, bed = df.global.buildreq, df.building_type.Bed
+    local old_type, old_subtype, old_custom = uibs.building_type, uibs.building_subtype, uibs.custom_type
+    local overlay = {subviews={item1={available=0, quantity=2}}}
+    local run_command, announce = mock.func(), mock.func()
+    local function get_order()
+        planneroverlay.PlannerOverlay.queue_order(overlay, 1)
+        local args = run_command.call_args[#run_command.call_args]
+        expect.eq('workorder', args[1])
+        return json.decode(args[2])
+    end
+    dfhack.with_finalize(
+        function()
+            buildingplan.clearFilter(bed, -1, -1, 0)
+            uibs.building_type, uibs.building_subtype, uibs.custom_type = old_type, old_subtype, old_custom
+        end,
+        function()
+            uibs.building_type, uibs.building_subtype, uibs.custom_type = bed, -1, -1
+            buildingplan.clearFilter(bed, -1, -1, 0)
+            mock.patch({
+                {dfhack, 'run_command_silent', run_command},
+                {dfhack.gui, 'showAnnouncement', announce},
+            }, function()
+                local wood_order = {job='ConstructBed', amount_total=2, material_category={'wood'}}
+                expect.table_eq(wood_order, get_order(), 'no filter')
+                buildingplan.setQualityFilter(bed, -1, -1, 0, 0, df.item_quality.FinelyCrafted, df.item_quality.Masterful)
+                expect.true_(buildingplan.hasFilter(bed, -1, -1, 0))
+                expect.table_eq(wood_order, get_order(), 'quality filter only')
+                buildingplan.setMaterialMaskFilter(bed, -1, -1, 0, {'silk'})
+                expect.table_eq({'silk'}, get_order().material_category, 'material filter')
+            end)
         end)
 end

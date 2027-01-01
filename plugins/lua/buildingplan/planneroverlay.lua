@@ -1165,7 +1165,8 @@ function PlannerOverlay:queue_order(idx)
     if buildingplan.hasFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, idx - 1) then
         local cats = buildingplan.getMaterialMaskFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, idx - 1)
         for cat, enabled in pairs(cats) do
-            if enabled and cat ~= 'unset' then
+            -- when no material category is set, every category is reported as enabled
+            if enabled and not cats.unset then
                 table.insert(cats_list, cat)
             end
         end

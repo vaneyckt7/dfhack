@@ -68,6 +68,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `buildingplan`: work orders queued from the planner overlay with an item filter that doesn't limit the material (e.g. only the quality) now ask for the default material of the item (e.g. wood for beds) instead of a mix of unrelated materials
 
 ## Misc Improvements
 
