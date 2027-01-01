@@ -35,3 +35,11 @@ function test.unknown_labor_errors()
                                              'haulers')
     expect.str_find('Could not find labor', output)
 end
+
+function test.enable_after_choosing_mode_while_disabled()
+    dfhack.run_command_silent('autolabor', 'disable')
+    dfhack.run_command_silent('autolabor', 'mode', 'legacy')
+    dfhack.run_command_silent('autolabor', 'enable')
+    local output = dfhack.run_command_silent('autolabor', 'MINE', 'reset')
+    expect.str_find('MINE.-minimum', output)
+end
