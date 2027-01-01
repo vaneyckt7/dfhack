@@ -449,10 +449,12 @@ static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
         case df::tile_dig_designation::Channel:
         {
             DFCoord pos_below(pos.x, pos.y, pos.z-1);
+            df::tiletype tt_below = map.tiletypeAt(pos_below);
+            // miners channel tiles above semi-molten rock and magma flow too, and leave the tile below as it is
             if (can_dig_channel(tt) && map.ensureBlockAt(pos_below)
-                    && is_diggable(map, pos_below, map.tiletypeAt(pos_below))) {
+                    && (tileMaterial(tt_below) == df::tiletype_material::MAGMA || is_diggable(map, pos_below, tt_below))) {
                 TRACE(channels).print("dig_tile: channeling at ({}) [can_dig_channel: true]\n", pos_below);
-                target_type = df::tiletype::OpenSpace;
+                target_type = tt_below == df::tiletype::SemiMoltenRock ? df::tiletype::MagmaFlow : df::tiletype::OpenSpace;
                 DFCoord pos_above(pos.x, pos.y, pos.z+1);
                 if (map.ensureBlockAt(pos_above)) {
                     remove_ramp_top(map, pos_above);
@@ -524,8 +526,13 @@ static bool dig_tile(color_ostream &out, MapExtras::MapCache &map,
         return false;
 
     dug_tiles.emplace_back(map, pos);
+    // in DF, tiles that become magma flow never leave a boulder or gem
+    if (target_type == df::tiletype::MagmaFlow)
+        dug_tiles.back().imat = -1;
     TRACE(general).print("dig_tile: digging the designation tile at ({})\n",pos);
     dig_type(map, pos, target_type);
+    if (designation == df::tile_dig_designation::Channel)
+        map.propagateVerticalFlags(pos);
 
     clean_ramps(map, pos);
     return true;
@@ -892,6 +899,7 @@ static bool needs_unhide(const DFCoord &pos) {
 
 static bool needs_flood_unhide(const DFCoord &pos) {
     return needs_unhide(pos)
+        || (LowPassable(*Maps::getTileType(pos)) && needs_unhide(DFCoord(pos.x, pos.y, pos.z-1)))
         || needs_unhide(DFCoord(pos.x-1, pos.y-1, pos.z))
         || needs_unhide(DFCoord(pos.x, pos.y-1, pos.z))
         || needs_unhide(DFCoord(pos.x+1, pos.y-1, pos.z))
