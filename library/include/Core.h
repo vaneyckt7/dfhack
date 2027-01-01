@@ -32,10 +32,8 @@ distribution.
 #include "modules/Filesystem.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -360,11 +358,9 @@ namespace DFHack
          * \{
          */
         std::recursive_timed_mutex CoreSuspendMutex;
-        std::condition_variable_any CoreWakeup;
         std::atomic<std::thread::id> ownerThread;
-        // Tools that want the core, in two groups. Each update closes one group and waits for it.
-        std::array<std::atomic<size_t>, 2> toolCount;
-        std::atomic<size_t> openGroup;      // tools that ask now go in this group
+        std::atomic<size_t> toolCount;      // threads that want or have the core
+        std::atomic<size_t> waitPhase;      // odd while the game waits for these threads
         std::atomic<bool> shutdown;
         //! \}
 
@@ -450,24 +446,21 @@ namespace DFHack
      * - Startup setups Core::SuspendMutex to unlocked states
      * - Core::Init locks Core::SuspendMutex until the thread exits or that thread
      *   calls Core::Shutdown or Core::~Core.
-     * - Other thread request core suspend by atomic incrementation of Core::toolCount,
-     *   in the group that is open at that moment,
+     * - Other thread request core suspend by atomic incrementation of Core::toolCount
      *   and then locking Core::CoreSuspendMutex. After locking CoreSuspendMutex
      *   success callers exchange their std::thread::id to Core::ownerThread.
      * - Core::Update() makes sure that queued tools are run when it calls
-     *   Core::CoreWakup::wait. The wait keeps Core::CoreSuspendMutex unlocked
-     *   and waits until Core::toolCount of the group that was open is reduced back
-     *   to zero. Tools that ask later are in the other group, so a steady stream of
-     *   them cannot keep the game waiting.
+     *   std::atomic::wait. The wait keeps Core::CoreSuspendMutex unlocked
+     *   and waits until Core::toolCount is reduced back to zero.
+     *   Core::waitPhase is odd during this wait. Threads that ask now stay out until
+     *   it changes, so a steady stream of them cannot keep the game waiting.
      * - CoreSuspender::~CoreSuspender() first stores the previous Core::ownerThread
      *   back. In case of recursive call Core::ownerThread equals tid. If tis is
      *   zero then we are releasing the recursive_mutex which means suspend
      *   context is over. It is time to reset lua.
      *   The last step is to decrement Core::toolCount and wakeup main thread if
-     *   no more tools of that group are queued trying to acquire the
-     *   Core::CoreSuspenderMutex. The decrement happens before the mutex is unlocked:
-     *   the main thread checks the count with the mutex locked, so it cannot miss the
-     *   wakeup between its check and its sleep.
+     *   no more tools are queued trying to acquire the
+     *   Core::CoreSuspenderMutex.
      *
      * The public API for CoreSuspender only supports construction and destruction;
      * all other locking operations are reserved
@@ -475,7 +468,6 @@ namespace DFHack
 
     class CoreSuspender : protected CoreSuspenderBase {
         using parent_t = CoreSuspenderBase;
-        size_t group{};     // the index in Core::toolCount
     public:
         CoreSuspender() : CoreSuspender{Core::getInstance()} {}
 
@@ -499,38 +491,53 @@ namespace DFHack
 
         void lock()
         {
+            const size_t phase = core.waitPhase;
+            if (is_too_late(phase))
+                core.waitPhase.wait(phase);
             inc_tool_count();
             parent_t::lock();
         }
 
         bool try_lock()
         {
+            using namespace std::chrono;
+            // A short sleep: with Wine's msvcp140.dll a wait with a time limit always lasts until the limit
+            const size_t phase = core.waitPhase;
+            const auto deadline = steady_clock::now() + milliseconds(100);
+            while (is_too_late(phase) && core.waitPhase == phase) {
+                if (steady_clock::now() >= deadline)
+                    return false;
+                std::this_thread::sleep_for(milliseconds(1));
+            }
             inc_tool_count();
             if (parent_t::try_lock())
                 return true;
-            if (dec_tool_count())
-                core.CoreWakeup.notify_one();
+            dec_tool_count();
             return false;
         }
 
         void unlock()
         {
-            const bool is_last = dec_tool_count();
             parent_t::unlock();
-            if (is_last)
-                core.CoreWakeup.notify_one();
+            dec_tool_count();
+        }
+
+        // true if the game waits for the threads that asked before this one
+        bool is_too_late(size_t phase)
+        {
+            return phase % 2 == 1 && !core.isSuspended();
         }
 
         void inc_tool_count()
         {
-            group = core.openGroup;
-            ++core.toolCount[group];
+            ++core.toolCount;
         }
 
-        // true if no other tool of the group wants the core: the main thread can continue
-        bool dec_tool_count()
+        void dec_tool_count()
         {
-            return --core.toolCount[group] == 0;
+            // The main thread can continue when no other thread wants the core
+            if (--core.toolCount == 0)
+                core.toolCount.notify_one();
         }
     };
 
