@@ -392,6 +392,16 @@ static int32_t debugger_port() {
     return server.get_port();
 }
 
+// debugger_copy_hook(from, to): gives the thread `to` the hook of the thread
+// `from`. Lua's own debug.sethook cannot do this for a hook written in C++.
+static int debugger_copy_hook(lua_State *state) {
+    luaL_checktype(state, 1, LUA_TTHREAD);
+    luaL_checktype(state, 2, LUA_TTHREAD);
+    auto from = lua_tothread(state, 1);
+    lua_sethook(lua_tothread(state, 2), lua_gethook(from), lua_gethookmask(from), lua_gethookcount(from));
+    return 0;
+}
+
 DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(debugger_recv),
     DFHACK_LUA_FUNCTION(debugger_send),
@@ -405,6 +415,7 @@ DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(debugger_read_problem),
     DFHACK_LUA_COMMAND(debugger_cast_problem),
     DFHACK_LUA_COMMAND(debugger_field_names),
+    DFHACK_LUA_COMMAND(debugger_copy_hook),
     DFHACK_LUA_END
 };
 

@@ -26,9 +26,19 @@ local utils = require('utils')
 local recv_raw = debugger_recv
 local send_raw = debugger_send
 local is_connected = debugger_connected
+local copy_hook = debugger_copy_hook
 
 local DBG_SOURCE = debug.getinfo(1, 'S').source
 local main_thread = coroutine.running()
+
+-- This thread never runs. Like every new thread it has DFHack's own hook, which
+-- lets kill-lua stop a script.
+local unused_thread = coroutine.create(function() end)
+
+local function restore_hook(co)
+    -- copy_hook fails if the plugin was unloaded during a session
+    if not pcall(copy_hook, unused_thread, co) then debug.sethook(co) end
+end
 
 -- tunables
 local POLL_INTERVAL = 128     -- line-hook events between inbound mailbox drains
@@ -872,9 +882,11 @@ local function run_checked(chunk)
     local resumed, ok, res = coroutine.resume(co)
     check_thread = nil
     for thread, hook in pairs(old_hooks) do
-        -- DFHack's own hook is not a Lua function, so Lua cannot put it back
-        if type(hook[1]) ~= 'function' then hook = {} end
-        debug.sethook(thread, table.unpack(hook, 1, 3))
+        if type(hook[1]) == 'function' then
+            debug.sethook(thread, table.unpack(hook, 1, 3))
+        else
+            restore_hook(thread)
+        end
     end
     forget_readable_memory()    -- the expression may have made or deleted objects
     if not resumed then return false, ok end
@@ -1040,6 +1052,8 @@ local function drain_messages()
         if not active then activate() end
         handle_message(data)
     end
+    -- poll() does not run while a script loops forever, so end the session here
+    if not is_connected() then deactivate() end
 end
 
 ------------------------------------------------------------------------
@@ -1130,7 +1144,7 @@ end
 
 local function hook_fn(event, line)
     if not active then
-        debug.sethook()     -- left over from an ended session: remove itself
+        restore_hook((coroutine.running()))     -- left over from an ended session
         return
     end
     if in_hook then return end
@@ -1249,10 +1263,7 @@ end
 function deactivate()
     if not active then return end
     active = false
-    debug.sethook()                       -- clear hook on current (main) thread
-    for co in pairs(thread_ids) do
-        pcall(debug.sethook, co)          -- clear hooks on coroutines
-    end
+    for co in pairs(thread_ids) do restore_hook(co) end
     unpatch_entry_points()
     pause_requested = false
     stepping = nil

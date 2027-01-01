@@ -56,6 +56,7 @@ local function dequeue_cmd(m)
     return ok and r.command or '?'
 end
 function debugger_recv(timeout_ms)
+    if unloaded then error('plugin has been unloaded') end
     if timeout_ms and timeout_ms < 0 then
         local m = remove(inbound, 1)
         if VERBOSE and m then
@@ -80,6 +81,12 @@ function debugger_send(msg)
 end
 function debugger_connected() return conn.connected end
 function debugger_port() return 43030 end
+-- DFHack's own hook is not a Lua function, so this one stands in for it
+local function dfhack_hook() end
+function debugger_copy_hook(_, to)
+    if unloaded then error('plugin has been unloaded') end
+    debug.sethook(to, dfhack_hook, '', 16384)
+end
 local on_forget = function() end
 function forget_readable_memory() on_forget() end
 
@@ -429,7 +436,7 @@ co_ok = coroutine.resume(co)
 
 do
     check(co_ok == true and not conn.connected, 'server stopped during the pause')
-    check(debug.gethook() == nil, 'no hook left on the main thread')
+    check(debug.gethook() == dfhack_hook, 'the main thread has the hook of DFHack again')
     check(print ~= kept_print and coroutine.create ~= kept_create,
           'original functions restored')
 
@@ -441,7 +448,7 @@ do
         _ = 2
         hook = debug.gethook()
     end))
-    check(ok and hook == nil, 'kept coroutine.create leaves no hook')
+    check(ok and hook == dfhack_hook, 'kept coroutine.create gives the hook of DFHack back')
 end
 
 clear_inbound()
@@ -452,7 +459,7 @@ req('initialize', {adapterID = 'harness'})
 req('evaluate', {expression = 'stop_server()'})
 local plain_print = print
 mod.poll()
-check(debug.gethook() == nil and print == plain_print,
+check(debug.gethook() == dfhack_hook and print == plain_print,
       'stop outside a pause ends the session')
 
 clear_inbound()
@@ -1014,8 +1021,8 @@ return done
     end
     local _, status = run_names(12, {evaluate('coroutine.status(old)')})
     debug.gethook = get_hook
-    check(status.body and status.body.result == '"suspended"' and not get_hook(names_env.old),
-          'a coroutine with a hook of DFHack can be used')
+    check(status.body and status.body.result == '"suspended"' and get_hook(names_env.old) == dfhack_hook,
+          'a coroutine keeps the hook of DFHack')
 
     local evaluated_in, line_hook
     names_env.new_coroutine = function()
@@ -1153,7 +1160,27 @@ return done
     unloaded = true
     check(pcall(_G.print, 'printed after an unload'),
           'print still works when the plugin was unloaded during a session')
+    local function run_lines()     -- enough for the debugger to look at its client
+        for _ = 1, 200 do
+            local _ = 1
+        end
+    end
+    run_lines()
+    check(debug.gethook() == nil, 'no hook is left after an unload')
     unloaded = false
+    clear_inbound()
+
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    mod.poll()
+    conn.connected = false
+    local main_thread, hook, main_hook = coroutine.running(), nil, nil
+    coroutine.resume(coroutine.create(function()
+        run_lines()
+        hook, main_hook = debug.gethook(), debug.gethook(main_thread)
+    end))
+    check(hook == dfhack_hook and main_hook == dfhack_hook,
+          'the session ends when the client leaves while a script keeps running')
     clear_inbound()
 
     -- while the game runs, it may free an object before its fields are read
