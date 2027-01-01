@@ -467,6 +467,7 @@ namespace DFHack
 
     command_result Commands::sc_script(color_ostream& con, Core& core, const std::string& first, const std::vector<std::string>& parts)
     {
+        CoreSuspender suspend;
         if (parts.empty() || parts[0] == "help" || parts[0] == "?")
         {
             con << "Usage: sc-script add|remove|list|help SC_EVENT [path-to-script] [...]" << std::endl;

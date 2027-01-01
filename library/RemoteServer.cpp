@@ -107,8 +107,13 @@ namespace DFHack {
     struct BlockGuard {
         std::shared_lock<std::shared_mutex> lock;
         BlockGuard() :
-            lock{ServerMain::access_}
+            lock{ServerMain::access_, std::defer_lock}
         {
+            // Not lock(): on Windows that waits behind block(), which waits for the running requests. One of
+            // those can wait for the core that this client has suspended.
+            while (!lock.try_lock())
+                if (ServerMain::blocked_)
+                    throw BlockedException{};
             if (ServerMain::blocked_)
                 throw BlockedException{};
             holds_access = true;
@@ -279,11 +284,8 @@ bool ServerConnection::waitForRequest()
 {
     const auto fd = socket->GetSocketDescriptor();
     while (true) {
-        {
-            std::shared_lock<std::shared_mutex> lock{ServerMain::access_};
-            if (ServerMain::blocked_)
-                return false;
-        }
+        if (ServerMain::blocked_)
+            return false;
 #ifdef WIN32
         fd_set readable;
         FD_ZERO(&readable);

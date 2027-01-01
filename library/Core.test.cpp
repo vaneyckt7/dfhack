@@ -153,4 +153,21 @@ TEST_F(CoreSuspenderTest, ClientsDoNotWaitForEachOther) {
     waiting.join();
 }
 
+// When the game quits, block() waits for the request of the second client, which waits until the first one gives the
+// core back. Keep this test last: nothing unblocks the server.
+TEST_F(CoreSuspenderTest, QuittingEndsAllClients) {
+    constexpr int port = 5138;
+    ASSERT_TRUE(ServerMain::listen(port).get());
+    RemoteClient first, second;
+    ASSERT_TRUE(first.connect(port));
+    ASSERT_TRUE(second.connect(port));
+
+    ASSERT_EQ(first.suspend_game(), 1);
+    std::thread waiting([&] { second.suspend_game(); });
+    std::this_thread::sleep_for(milliseconds(200));    // its request waits for the core now
+    ServerMain::block();
+    waiting.join();
+    std::thread([] { CoreSuspender suspend; }).join();    // both clients have given the core back
+}
+
 }

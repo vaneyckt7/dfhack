@@ -72,7 +72,7 @@ Template for new versions:
 - Core: the game no longer stops when two or more clients keep sending commands (e.g. ``dfhack-run`` in loops): each update now waits only for the commands that were sent before it ended or a few milliseconds later
 
 ## Misc Improvements
-- Core: RPC requests (e.g. ``dfhack-run``) no longer wait for each other, so ``dfhack-run kill-lua`` can now stop a script that was started with ``dfhack-run``; a client that has the game suspended no longer hangs for good when another client sends a request
+- Core: RPC requests (e.g. ``dfhack-run``) no longer wait for each other, so ``dfhack-run kill-lua`` can now stop a script that was started with ``dfhack-run``; a client that has the game suspended no longer hangs for good when another client sends a request; ``unload`` and ``reload`` of a plugin that another client is using are refused instead of waiting
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

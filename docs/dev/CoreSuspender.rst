@@ -205,9 +205,10 @@ In practice, most entry points already arrange this for you:
 - Unloading a plugin waits for calls into it to return. A caller that already
   holds the core (the simulation thread, e.g. a command typed into
   ``gui/launcher``, or a plugin command that runs ``reload``) or that is
-  serving an RPC request (e.g. ``dfhack-run``) cannot wait for calls that need
-  the core or the RPC server, so there the unload fails if a call into the
-  plugin has not returned or a remote client is bound to it.
+  serving an RPC request (e.g. ``dfhack-run``) could wait forever: for calls that
+  need the core, or for its own client, which stays bound to the plugin until the
+  request ends. So there the unload fails if a call into the plugin has not
+  returned or a remote client is bound to it.
 
 So the lock is *your* responsibility mainly when you create your own thread,
 register an ``unlocked`` command or ``SF_DONT_SUSPEND`` RPC method, or write
