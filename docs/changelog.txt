@@ -75,6 +75,7 @@ Template for new versions:
 - `reveal`: ``unreveal`` in adventure mode now also hides the distant units and terrain that ``reveal`` made visible, and keeps the places the adventurer had already explored; ``revflood`` now works in adventure mode, to hide a map that was saved while revealed (issue #4554)
 
 ## Misc Improvements
+- `autochop`: ``protect`` and ``unprotect`` without a burrow now set which trees to spare when chopping across the whole map, and unknown types are rejected
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

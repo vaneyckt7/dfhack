@@ -92,6 +92,74 @@ function test.protect_sets_each_listed_type()
     end)
 end
 
+local function with_global_protection(fn)
+    local old = autochop.autochop_getGlobalProtection()
+    return dfhack.with_finalize(
+        function()
+            autochop.autochop_setGlobalProtection(old.protect_brewable, old.protect_edible, old.protect_cookable)
+        end,
+        fn)
+end
+
+function test.protect_without_burrow_sets_global_protection()
+    with_global_protection(function()
+        autochop.autochop_setGlobalProtection(false, false, true)
+        expect.true_(autochop.parse_commandline('protect', 'brewable,edible'))
+        expect.table_eq({protect_brewable=1, protect_edible=1, protect_cookable=1},
+            autochop.autochop_getGlobalProtection())
+        expect.true_(autochop.parse_commandline('unprotect', 'edible'))
+        expect.table_eq({protect_brewable=1, protect_edible=0, protect_cookable=1},
+            autochop.autochop_getGlobalProtection())
+    end)
+end
+
+local function produces(plant, tname)
+    local raw = df.plant_raw.find(plant.material)
+    if tname == 'brewable' then return raw.material_defs.type.drink ~= -1 end
+    for _,mat in ipairs(raw.material) do
+        if mat.flags[tname == 'edible' and 'EDIBLE_RAW' or 'EDIBLE_COOKED'] then return true end
+    end
+    return false
+end
+
+function test.global_protection_spares_only_trees_of_that_type()
+    local data = autochop.getTreeCountsAndBurrowConfigs()
+    for _,c in ipairs(data.burrow_configs) do
+        if c.chop or c.clearcut and data.tree_counts[c.id] then return end -- then the fort's burrows decide what is chopped
+    end
+    local function get_marked_trees(protected_type)
+        autochop.autochop_undesignate()
+        autochop.autochop_setGlobalProtection(protected_type == 'brewable', protected_type == 'edible',
+            protected_type == 'cookable')
+        autochop.autochop_setTargets(1000000, 1000000)
+        local marked = {}
+        for _,plant in ipairs(df.global.world.plants.all) do
+            if plant.tree_info and dfhack.designations.isPlantMarked(plant) then table.insert(marked, plant) end
+        end
+        return marked
+    end
+    with_targets(function() with_global_protection(function()
+        local unprotected = get_marked_trees()
+        if autochop.getTreeCountsAndBurrowConfigs().summary.accessible_trees > 0 then
+            expect.lt(0, #unprotected)
+        end
+        for _,tname in ipairs{'brewable', 'edible', 'cookable'} do
+            local expected = 0
+            for _,plant in ipairs(unprotected) do
+                if not produces(plant, tname) then expected = expected + 1 end
+            end
+            expect.eq(expected, #get_marked_trees(tname), tname)
+        end
+    end) end)
+end
+
+function test.protect_rejects_missing_or_unknown_types()
+    expect.error_match('no types specified',
+        function() autochop.parse_commandline('protect') end)
+    expect.error_match('invalid type: "tasty"',
+        function() autochop.parse_commandline('protect', 'brewable,tasty') end)
+end
+
 function test.clearing_one_burrow_leaves_the_others_alone()
     with_burrow(function(b1) with_burrow(function(b2) with_burrow(function(b3)
         expect.true_(autochop.parse_commandline('chop', ('%d,%d,%d'):format(b1.id, b2.id, b3.id)))
