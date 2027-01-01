@@ -12,7 +12,7 @@ Usage
 
     enable fastdwarf
     fastdwarf [status]
-    fastdwarf <fast mode> [<tele mode>]
+    fastdwarf <fast mode> [<tele mode> [<speed>]]
 
 Examples
 --------
@@ -25,6 +25,9 @@ Examples
     In addition to working at maximum speed, dwarves also teleport to their
     destinations. It is possible that units end up in places they shouldn't be,
     and you may need to `teleport` stranded units back to safety.
+``fastdwarf 1 0 4``
+    Make all your citizens move and work about 3 to 4 times as fast as normal,
+    without teleporting.
 
 Options
 -------
@@ -32,9 +35,18 @@ Options
 Fast modes:
 
 :0: Citizens move and work at normal rates.
-:1: Citizens move and work at maximum speed.
+:1: Citizens move and work at maximum speed, or at the given speed (see below).
 :2: ALL units move (and work) at maximum speed, including creatures, visitors,
     long-term residents, and hostiles.
+
+Speed (only for fast mode 1):
+
+The amount to take off each citizen's action timers every tick, in addition to
+the 1 that the game itself takes off. For example, a step that normally takes 9
+ticks takes 5 ticks with a speed of 1, and 3 ticks with a speed of 4. No step
+takes less than 2 ticks. If no speed is given, citizens move and work at maximum
+speed. While `timestream` is speeding up the calendar, a given speed makes less
+difference.
 
 Tele modes:
 

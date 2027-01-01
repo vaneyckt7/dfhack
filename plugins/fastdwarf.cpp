@@ -8,6 +8,7 @@
 
 #include "df/unit.h"
 #include "df/unit_relationship_type.h"
+#include "df/world.h"
 
 using std::string;
 using std::vector;
@@ -32,7 +33,10 @@ static PersistentDataItem config;
 enum ConfigValues {
     CONFIG_FAST = 0,
     CONFIG_TELE = 1,
+    CONFIG_SPEED = 2, // not set (-1) in older saves
 };
+
+static int32_t last_frame = 0; // world->frame_counter at last cycle
 
 static command_result do_command(color_ostream &out, vector<string> & parameters);
 
@@ -47,11 +51,12 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     return CR_OK;
 }
 
-static void set_state(color_ostream &out, int fast, int tele) {
-    DEBUG(control,out).print("setting state: fast={}, tele={}\n", fast, tele);
+static void set_state(color_ostream &out, int fast, int tele, int speed = 0) {
+    DEBUG(control,out).print("setting state: fast={}, tele={}, speed={}\n", fast, tele, speed);
     is_enabled = fast || tele;
     config.set_int(CONFIG_FAST, fast);
     config.set_int(CONFIG_TELE, tele);
+    config.set_int(CONFIG_SPEED, speed);
 
     if (debug_turbospeed)
         *debug_turbospeed = fast == 2;
@@ -60,7 +65,8 @@ static void set_state(color_ostream &out, int fast, int tele) {
 }
 
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
-    if (!Core::getInstance().isMapLoaded() || !World::IsSiteLoaded()) {
+    // an adventurer can walk out of the site with the plugin still enabled, and must be able to turn it off there
+    if (!Core::getInstance().isMapLoaded() || (!World::IsSiteLoaded() && !is_enabled)) {
         out.printerr("Cannot enable {} without a loaded fort.\n", plugin_name);
         return CR_FAILURE;
     }
@@ -93,21 +99,22 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
         config = World::AddPersistentSiteData(CONFIG_KEY);
         set_state(out, false, false);
     } else {
-        is_enabled = config.get_int(CONFIG_FAST) || config.get_int(CONFIG_TELE);
-        DEBUG(control,out).print("loading persisted state: fast={}, tele={}\n",
-            config.get_int(CONFIG_FAST),
-            config.get_int(CONFIG_TELE));
+        DEBUG(control,out).print("loading persisted state\n");
+        set_state(out, config.get_int(CONFIG_FAST), config.get_int(CONFIG_TELE), config.get_int(CONFIG_SPEED));
     }
 
     return CR_OK;
 }
 
 DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_change_event event) {
-    if (event == DFHack::SC_WORLD_UNLOADED) {
+    if (event == DFHack::SC_MAP_UNLOADED) {
         if (is_enabled) {
-            DEBUG(control,out).print("world unloaded; disabling {}\n",
+            DEBUG(control,out).print("map unloaded; disabling {}\n",
                                     plugin_name);
             is_enabled = false;
+            // no site data is loaded for a map outside any site (wilderness, arena), so nothing else would clear the flag there
+            if (debug_turbospeed)
+                *debug_turbospeed = false;
         }
     }
     return CR_OK;
@@ -155,6 +162,11 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
     // fast mode 2 is handled by DF itself
     bool is_fast = config.get_int(CONFIG_FAST) == 1;
     bool is_tele = config.get_int(CONFIG_TELE) == 1;
+    int speed = config.get_int(CONFIG_SPEED);
+
+    // this function also runs while the game is paused, but timers must only be reduced once per tick
+    bool is_new_tick = world->frame_counter != last_frame;
+    last_frame = world->frame_counter;
 
     Units::forCitizens([&](auto unit) {
         if (is_tele)
@@ -162,7 +174,10 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
 
         if (is_fast) {
             DEBUG(cycle,out).print("fastifying unit {}\n", unit->id);
-            Units::setGroupActionTimers(out, unit, 1, df::unit_action_type_group::All);
+            if (speed <= 0)
+                Units::setGroupActionTimers(out, unit, 1, df::unit_action_type_group::All);
+            else if (is_new_tick)
+                Units::subtractGroupActionTimers(out, unit, speed, df::unit_action_type_group::All);
         }
     });
 
@@ -175,25 +190,28 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
 
 static command_result do_command(color_ostream &out, vector <string> & parameters)
 {
-    if (!Core::getInstance().isMapLoaded() || !World::IsSiteLoaded()) {
+    if (!Core::getInstance().isMapLoaded() || (!World::IsSiteLoaded() && !is_enabled)) {
         out.printerr("Cannot run {} without a loaded fort.\n", plugin_name);
         return CR_FAILURE;
     }
 
     const size_t num_params = parameters.size();
 
-    if (num_params > 2 || (num_params > 1 && parameters[0] == "help"))
+    if (num_params > 3 || (num_params > 1 && parameters[0] == "help"))
         return CR_WRONG_USAGE;
 
     if (num_params == 0 || parameters[0] == "status") {
         out.print("Current state: fast = {}, teleport = {}.\n",
             config.get_int(CONFIG_FAST),
             config.get_int(CONFIG_TELE));
+        if (int speed = config.get_int(CONFIG_SPEED); speed > 0)
+            out.print("Action timers are reduced by an extra {} per tick.\n", speed);
         return CR_OK;
     }
 
     int fast = string_to_int(parameters[0]);
     int tele = num_params >= 2 ? string_to_int(parameters[1]) : 0;
+    int speed = num_params >= 3 ? string_to_int(parameters[2]) : 0;
 
     if (fast < 0 || fast > 2) {
         out.printerr("Invalid value for fast: '{}'", parameters[0]);
@@ -203,8 +221,16 @@ static command_result do_command(color_ostream &out, vector <string> & parameter
         out.printerr("Invalid value for tele: '{}'", parameters[1]);
         return CR_WRONG_USAGE;
     }
+    if (num_params >= 3 && speed < 1) {
+        out.printerr("Invalid value for speed: '{}'\n", parameters[2]);
+        return CR_WRONG_USAGE;
+    }
+    if (speed > 0 && fast != 1) {
+        out.printerr("Speed can only be set for fast mode 1.\n");
+        return CR_WRONG_USAGE;
+    }
 
-    set_state(out, fast, tele);
+    set_state(out, fast, tele, speed);
 
     return CR_OK;
 }
