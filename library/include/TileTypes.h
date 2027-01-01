@@ -233,6 +233,18 @@ namespace DFHack
     }
     inline bool isCoreMaterial(df::tiletype tt) { return isCoreMaterial(tileMaterial(tt)); }
 
+    // Smoothed or constructed wall; tree trunks and mushroom caps have SMOOTH tiles too, but their direction has another meaning
+    inline bool isSmoothWall(df::tiletype tt)
+    {
+        return tileShape(tt) == tiletype_shape::WALL && tileSpecial(tt) == tiletype_special::SMOOTH && isCoreMaterial(tt);
+    }
+
+    // Smooth walls connect to both
+    inline bool isSmoothWallOrFortification(df::tiletype tt)
+    {
+        return isSmoothWall(tt) || tileShape(tt) == tiletype_shape::FORTIFICATION;
+    }
+
     // tile is missing a floor
     inline
     bool LowPassable(df::tiletype tiletype)

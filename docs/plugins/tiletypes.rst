@@ -27,6 +27,11 @@ The tool works with a brush, a filter, and a paint specification. The brush
 determines the shape of the area to affect, the filter selects which tiles to
 affect, and the paint specification determines how to affect those tiles.
 
+When you paint or remove smooth walls, constructed walls, or fortifications,
+the smooth and constructed walls there and next to them are connected to
+adjacent smooth walls, fortifications, doors, floodgates, and windows. A wall
+with fewer than two connections becomes a pillar.
+
 Both paint and filter can have many different properties, like general shape
 (WALL, FLOOR, etc.), general material (SOIL, STONE, MINERAL, etc.), specific
 materials (MICROCLINE, MARBLE, etc.), state of 'designated', 'hidden', and

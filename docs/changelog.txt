@@ -116,11 +116,18 @@ Template for new versions:
 - `logistics`: stockpiles with both autotrade and autoforbid enabled now keep their items forbidden until a caravan comes, then unforbid them and mark them for trade (issue #5846)
 - `forceequip`: can now equip the selected unit, without the keyboard cursor (issue #5236)
 - `fastdwarf`: new optional ``<speed>`` parameter that sets how much to take off action timers each tick, for citizens that are faster than normal but not at maximum speed
+- `dig-now`: digging or smoothing next to a giant mushroom no longer changes the shape of its cap walls
+- `dig-now`: smoothed walls now connect to fortifications and windows next to them, and to doors and floodgates only once these are built, like in DF
+- `tiletypes`: painting a constructed wall over a brook, or a smooth wall over a track, no longer does nothing when the old tile has a direction that no wall has (e.g. ``BrookN``)
+
+## Misc Improvements
+- `tiletypes`: painted smooth and constructed walls now connect to the smooth walls, fortifications, doors, floodgates, and windows next to them (issue #5374)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
 
 ## API
+- Added ``MapExtras::MapCache::connectSmoothWalls`` and ``isSmoothWall``, moved out of `dig-now`, to connect a smooth wall and its neighbors
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
 - ``Units::assignTrainer``: new optional ``training_job`` argument to train animals, including domesticated ones, for war or hunting
 - ``Maps::getBlockTileGrasses``: new function that returns the grasses that can grow on a tile

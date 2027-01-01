@@ -902,8 +902,11 @@ static void updateGrassAmounts(const df::coord &pos)
     index_tile(grass->amount, pos) = 100;
 }
 
-static bool paintTileProcessing(MapExtras::Block* block, const df::coord2d& blockPos, const TileType& target) {
-    df::tiletype source = block->tiletypeAt(blockPos);
+// connectWalls: set to true if the smooth walls at and around the tile have to be connected again
+static bool paintTileProcessing(MapExtras::Block* block, const df::coord2d& blockPos, const TileType& target,
+                                bool* connectWalls = nullptr) {
+    const df::tiletype before = block->tiletypeAt(blockPos);
+    df::tiletype source = before;
     df::tile_designation des = block->DesignationAt(blockPos);
 
     // Stone painting operates on the base layer
@@ -952,6 +955,9 @@ static bool paintTileProcessing(MapExtras::Block* block, const df::coord2d& bloc
         direction.whole = 0;
 
     df::tiletype type = DFHack::findTileType(shape, material, variant, special, direction);
+    // the source's direction may not exist for walls; smooth walls are connected to their neighbors later anyway
+    if (type == tiletype::Void && shape == tiletype_shape::WALL && direction)
+        type = DFHack::findTileType(shape, material, variant, special, DFHack::TileDirection());
     // hack for empty space
     if (shape == tiletype_shape::EMPTY && material == tiletype_material::AIR && variant == tiletype_variant::VAR_1 && special == tiletype_special::NORMAL && direction.whole == 0)
         type = tiletype::OpenSpace;
@@ -964,6 +970,11 @@ static bool paintTileProcessing(MapExtras::Block* block, const df::coord2d& bloc
         }
         else
             block->setTiletypeAt(blockPos, type);
+
+        // stone painted under a constructed wall or ice only changes the ground there, not the wall
+        if (connectWalls && (target.stone_material < 0 || block->tiletypeAt(blockPos) == block->baseTiletypeAt(blockPos))
+            && (target.shape != tiletype_shape::NONE || target.material != tiletype_material::NONE || target.special != tiletype_special::NONE))
+            *connectWalls = isSmoothWallOrFortification(before) || isSmoothWallOrFortification(block->tiletypeAt(blockPos));
     }
 
     if (target.hidden > -1)
@@ -1115,6 +1126,7 @@ static PaintResult paintArea(MapExtras::MapCache& map, const df::coord& pos1, co
     int totalAffectedCount = 0;
     int totalFilteredCount = 0;
     coord_vec skipList = coord_vec();
+    coord_vec connectList;
 
     // Loop through the affected blocks
     for (int16_t z = minPos.z; z <= maxPos.z; z++) {
@@ -1149,8 +1161,11 @@ static PaintResult paintArea(MapExtras::MapCache& map, const df::coord& pos1, co
                             continue;
                         }
 
-                        if (paintTileProcessing(block, blockOffset, target)) {
+                        bool connectWalls = false;
+                        if (paintTileProcessing(block, blockOffset, target, &connectWalls)) {
                             totalAffectedCount++;
+                            if (connectWalls)
+                                connectList.push_back(df::coord(blockX + xOffset, blockY + yOffset, z));
                         }
                         else {
                             skipList.push_back(df::coord(blockX + xOffset, blockY + yOffset, z));
@@ -1161,6 +1176,9 @@ static PaintResult paintArea(MapExtras::MapCache& map, const df::coord& pos1, co
             }
         }
     }
+
+    for (auto &pos : connectList)
+        map.connectSmoothWalls(pos);
 
     return PaintResult{
         .paintCount = totalAffectedCount + totalFilteredCount,
@@ -1220,7 +1238,11 @@ static PaintResult paintTile(MapExtras::MapCache &map, const df::coord &pos,
     if (!match.matches(source, des, occ, basemat))
         return PaintResult();
 
-    if (paintTileProcessing(blk, df::coord2d(pos.x&15, pos.y&15), target)) {
+    bool connectWalls = false;
+    if (paintTileProcessing(blk, df::coord2d(pos.x&15, pos.y&15), target, &connectWalls)) {
+        if (connectWalls)
+            map.connectSmoothWalls(pos);
+
         return PaintResult{
             .paintCount = 1,
             .postWrite = [target, pos](MapExtras::MapCache& map) {
