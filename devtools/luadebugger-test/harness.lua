@@ -1099,6 +1099,28 @@ return done
     local _, late = run_names(12, {evaluate('late.age + 0')})
     on_forget = function() end
     check(late.body and late.body.result == '3', 'the readable memory is listed again')
+    -- an edit can make one too: {new=true} in a pointer field
+    do
+        local is_listed
+        local read_problem = debugger_read_problem
+        function _G.debugger_read_problem(...)
+            is_listed = true
+            return read_problem(...)
+        end
+        on_forget = function() is_listed, problems[names_env.late] = false, nil end
+        local pointer = {friend = 0}
+        names_env.with_pointer = new_object(pointer, {_type = kept_type}, function(_, k)
+            pointer[k] = names_env.late
+            problems[names_env.late] = is_listed and {[SELF] = 'not listed'} or nil
+        end)
+        kept[#kept + 1] = names_env.with_pointer
+        local _, _, edited = run_names(12, {
+            evaluate('with_pointer'), set(4, 'friend', '{new=true}')})
+        _G.debugger_read_problem = read_problem
+        on_forget = function() end
+        check(edited.body and edited.body.variablesReference > 0,
+              'an object that an edit made can be opened')
+    end
     local forgets = 0
     on_forget = function() forgets = forgets + 1 end
     run_names(12, {evaluate('1 + 1')})

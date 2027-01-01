@@ -1175,6 +1175,7 @@ request_handlers.setVariable = function(req, args)
         end
         -- {} deletes the items of a list, also if the write fails halfway
         deletion_count = deletion_count + 1
+        forget_readable_memory()    -- {new=true} makes an object
         t[key] = parsed
         parsed = t[key]    -- a small field of a game object stores 4464 for 70000
         if is_game_object(parsed) and (is_game_object(t) or t == df.global) then
