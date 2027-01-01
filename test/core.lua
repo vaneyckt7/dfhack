@@ -38,16 +38,20 @@ function test.getHackPath_chdir()
     end)
 end
 
--- validates that the size in df.globals.xml is correct
+-- validates that the size in df.dfhack.xml is correct
 function test.global_table_size()
+    local memscan = require('memscan')
     local elem_size = df.global_table_entry:sizeof()
-    local actual_arr_size = 0
-    while df._displace(df.global.global_table[0], actual_arr_size, elem_size).address do
-        actual_arr_size = actual_arr_size + 1
+    local names = {}
+    local entry = df.global.global_table[0]
+    while entry.address do
+        table.insert(names, memscan.read_c_string(entry.name))
+        entry = df._displace(entry, 1, elem_size)
     end
     local declared_arr_size = df.global.global_table:sizeof() // elem_size
-    expect.eq(declared_arr_size, actual_arr_size,
-        ('global_table size mismatch: expected: %d, actual: %d'):format(declared_arr_size, actual_arr_size))
+    expect.eq(declared_arr_size, #names,
+        ('global_table size mismatch: expected: %d, actual: %d, symbols:\n%s\n'):format(
+            declared_arr_size, #names, table.concat(names, '\n')))
 end
 
 function test.script_file_bom()
