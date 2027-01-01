@@ -148,6 +148,11 @@ bool is_exclusive_labor(df::unit_labor l)
     }
 }
 
+bool squad_blocks_labor(df::unit *u, df::unit_labor l)
+{
+    return u->military.squad_id != -1 && is_exclusive_labor(l);
+}
+
 BuildingScan scan_buildings()
 {
     BuildingScan scan;

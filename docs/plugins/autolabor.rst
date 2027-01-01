@@ -23,8 +23,14 @@ labors proportionally in order to get them all done quickly. Labors with
 equipment -- mining, hunting, and woodcutting -- which are abandoned if labors
 change mid-job, are handled slightly differently to minimize churn.
 
-Dwarves on active military duty or dwarves assigned to burrows are left
-untouched by autolabor.
+Dwarves assigned to burrows are left untouched by autolabor. Dwarves on active
+military duty are not given any labors.
+
+Squad members never get mining, woodcutting, or hunting, even when they are off
+duty, because the tools for these labors conflict with their uniform. Keep some
+dwarves out of your squads to do this work, or switch to `labormanager`, where
+squad members that you add to the Miners, Woodcutters, or Hunters work details
+yourself stay there.
 
 .. warning::
 

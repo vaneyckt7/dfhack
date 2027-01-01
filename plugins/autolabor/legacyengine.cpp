@@ -61,6 +61,7 @@ namespace DFHack {
 using autolabor::plugin_config;
 using autolabor::config_flag;
 using autolabor::labor_to_skill;
+using autolabor::squad_blocks_labor;
 
 static std::vector<int> state_count(NUM_STATE);
 
@@ -413,6 +414,8 @@ static void assign_labor(unit_labor::unit_labor labor,
 
             if (labor_infos[labor].is_exclusive && dwarf_info[dwarf].has_exclusive_labor)
                 continue;
+            if (squad_blocks_labor(dwarfs[dwarf], labor))
+                continue;
 
             int value = dwarf_info[dwarf].mastery_penalty;
 
@@ -526,7 +529,8 @@ static void assign_labor(unit_labor::unit_labor labor,
 
         // If there are enough idle dwarves to choose from, enter an aggressive assignment
         // mode. "Enough" idle dwarves is defined as 2 or 10% of the total number of dwarves,
-        // whichever is higher.
+        // whichever is higher. Idle dwarves that can't take this labor don't count: only assigning an
+        // idle dwarf ends the aggressive mode.
         //
         // In aggressive mode, we will always pick at least one idle dwarf for each skill,
         // in order to try to get the idle dwarves to start doing something. We also pick
@@ -539,7 +543,9 @@ static void assign_labor(unit_labor::unit_labor labor,
         // assigned to hauling by the hauler code. If there are no hauling jobs to do,
         // they will sit around idle and when enough build up they will trigger aggressive
         // mode again.
-        bool aggressive_mode = state_count[IDLE] >= 2 && state_count[IDLE] >= n_dwarfs * idler_pct / 100;
+        int idle_candidates = std::count_if(candidates.begin(), candidates.end(),
+            [&](int dwarf) { return dwarf_info[dwarf].state == IDLE; });
+        bool aggressive_mode = idle_candidates >= 2 && idle_candidates >= n_dwarfs * idler_pct / 100;
 
         /*
          * Assign dwarfs to this labor. We assign at least the minimum number of dwarfs, in
@@ -673,6 +679,14 @@ void LegacyEngine::update(color_ostream &out)
             if (labor == unit_labor::NONE)
                 continue;
 
+            if (dwarfs[dwarf]->status.labors[labor] && squad_blocks_labor(dwarfs[dwarf], labor) &&
+                labor_infos[labor].mode() != DISABLE)
+            {
+                // have the dwarf put the tool away and wear its uniform
+                dwarfs[dwarf]->status.labors[labor] = false;
+                dwarfs[dwarf]->uniform.pickup_flags.bits.update = 1;
+            }
+
             if (labor_infos[labor].is_exclusive && dwarfs[dwarf]->status.labors[labor])
                 dwarf_info[dwarf].mastery_penalty -= 100;
         }
@@ -750,9 +764,6 @@ void LegacyEngine::update(color_ostream &out)
 
     int num_haulers = state_count[IDLE] + (state_count[BUSY] + state_count[EXCLUSIVE]) * hauler_pct / 100;
 
-    if (num_haulers < 1)
-        num_haulers = 1;
-
     std::vector<int> hauler_ids;
     for (int dwarf = 0; dwarf < n_dwarfs; dwarf++)
     {
@@ -781,10 +792,8 @@ void LegacyEngine::update(color_ostream &out)
     // Idle dwarves come first, then we sort from least-skilled to most-skilled.
     std::sort(hauler_ids.begin(), hauler_ids.end(), sorter);
 
-    // don't set any haulers if everyone is off drinking or something
-    if (hauler_ids.size() == 0) {
-        num_haulers = 0;
-    }
+    if (num_haulers < 1)
+        num_haulers = 1;
 
     FOR_ENUM_ITEMS(unit_labor, labor)
     {
@@ -794,11 +803,15 @@ void LegacyEngine::update(color_ostream &out)
         if (labor_infos[labor].mode() != HAULERS)
             continue;
 
-        for (int i = 0; i < num_haulers; i++)
+        int haulers_needed = num_haulers;
+        for (int dwarf : hauler_ids)
         {
-            int dwarf = hauler_ids[i];
+            bool is_hauler = haulers_needed > 0 && !squad_blocks_labor(dwarfs[dwarf], labor);
+            dwarfs[dwarf]->status.labors[labor] = is_hauler;
+            if (!is_hauler)
+                continue;
 
-            dwarfs[dwarf]->status.labors[labor] = true;
+            haulers_needed--;
             dwarf_info[dwarf].assigned_jobs++;
 
             if (dwarf_info[dwarf].state == IDLE || dwarf_info[dwarf].state == BUSY || dwarf_info[dwarf].state == EXCLUSIVE)
@@ -806,13 +819,6 @@ void LegacyEngine::update(color_ostream &out)
 
             TRACE(legacy_cycle, out).print("Dwarf {} \"{}\" assigned {}: hauler\n",
                 dwarf, dwarfs[dwarf]->name.first_name, ENUM_KEY_STR(unit_labor, labor));
-        }
-
-        for (size_t i = num_haulers; i < hauler_ids.size(); i++)
-        {
-            int dwarf = hauler_ids[i];
-
-            dwarfs[dwarf]->status.labors[labor] = false;
         }
     }
 }

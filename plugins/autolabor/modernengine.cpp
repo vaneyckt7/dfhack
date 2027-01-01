@@ -1177,7 +1177,10 @@ void ModernEngine::update(color_ostream &out)
         TRACE(assign).print("viable skills ({}): {}\n", viable_skills.size(), vs);
     }
 
-    auto skill_allowed = [&](df::job_skill s) {
+    auto skill_allowed = [&](df::job_skill s, df::unit *u) {
+        df::unit_labor labor = ENUM_ATTR(job_skill, labor, s);
+        if (labor == unit_labor::NONE || !managed_labor_cache[labor] || squad_blocks_labor(u, labor))
+            return false;
         if (s == labor_to_skill[unit_labor::FISH])
             return config_flag(CF_ALLOW_FISHING) && bscan.has_fishery;
         if (s == labor_to_skill[unit_labor::HUNT])
@@ -1193,13 +1196,14 @@ void ModernEngine::update(color_ostream &out)
     for (auto &kv : unit_track)
     {
         df::job_skill pin = kv.second.detail_skill;
-        if (pin == job_skill::NONE || !skill_allowed(pin))
+        if (pin == job_skill::NONE)
             continue;
         auto it = unit_idx.find(kv.first);
         if (it == unit_idx.end())
             continue;
         UnitInfo &info = units[it->second];
-        if (!info.excluded && skill_demand_remains(pin, info.u))
+        if (!info.excluded && skill_allowed(pin, info.u) &&
+            skill_demand_remains(pin, info.u))
             pinned.insert(kv.first);
     }
 
@@ -1313,7 +1317,7 @@ void ModernEngine::update(color_ostream &out)
         // while work for that skill remains, so claimed jobs aren't
         // aborted by a rescore. the demand test covers the PickupEquipment
         // window so tool users don't drop and re-equip mid-fetch
-        if (prev != job_skill::NONE && skill_allowed(prev))
+        if (prev != job_skill::NONE && skill_allowed(prev, info.u))
         {
             bool demand = skill_demand_remains(prev, info.u);
             if (demand)
@@ -1345,7 +1349,7 @@ void ModernEngine::update(color_ostream &out)
         int best_score = -1;
         auto consider = [&](df::job_skill want, int bonus) {
             if (want == job_skill::NONE || !viable_skills.count(want) ||
-                !skill_allowed(want))
+                !skill_allowed(want, info.u))
                 return;
             int r = rating_in_skill(info.u, want);
             int score = r * 100 + bonus + usage_bonus(want) +
@@ -1498,7 +1502,8 @@ void ModernEngine::update(color_ostream &out)
             if (tool != TOOL_NONE &&
                 (int)skill_members[skill].size() >= tool_count[tool])
                 continue;
-            if (!Units::isValidLabor(info.u, labor))
+            if (!Units::isValidLabor(info.u, labor) ||
+                squad_blocks_labor(info.u, labor))
                 continue;
             want = skill;
             worst_streak = unclaimed_streak[labor];
@@ -1535,7 +1540,8 @@ void ModernEngine::update(color_ostream &out)
         {
             int eligible = 0;
             for (auto &u : units)
-                if (!u.excluded && Units::isValidLabor(u.u, l))
+                if (!u.excluded && Units::isValidLabor(u.u, l) &&
+                    !squad_blocks_labor(u.u, l))
                     eligible++;
             TRACE(assign).print(
                 "starving labor {}: no units drafted into {} "
@@ -1599,7 +1605,8 @@ void ModernEngine::update(color_ostream &out)
             for (int i = 0; i < n; i++)
             {
                 if (units[i].excluded || is_member(units[i].u->id) ||
-                    !Units::isValidLabor(units[i].u, labor))
+                    !Units::isValidLabor(units[i].u, labor) ||
+                    squad_blocks_labor(units[i].u, labor))
                     continue;
                 if (must_permit && !need.permitted.count(units[i].u->id))
                     continue;
@@ -1675,6 +1682,31 @@ void ModernEngine::update(color_ostream &out)
         if (l != unit_labor::NONE && is_care_labor(l) && managed_labor_cache[l])
             wdm->cover(wd_care, l, true);
     reconcile(wdm, wd_care, specialized_ids);
+
+    // release squad members here: the loop below skips a tool skill that nobody was picked for
+    for (auto l : {unit_labor::MINE, unit_labor::CUTWOOD, unit_labor::HUNT})
+    {
+        auto *wd = wdm->find_builtin(skill_icon(labor_to_skill[l]));
+        if (!wd)
+            continue;
+        for (auto u : world->units.active)
+        {
+            if (!wdm->is_borrowed(wd, u->id))
+                continue;
+            if (std::binary_search(wd->assigned_units.begin(),
+                wd->assigned_units.end(), u->id))
+            {
+                if (!managed_labor_cache[l] || !squad_blocks_labor(u, l))
+                    continue;
+                TRACE(tool_detail).print(
+                    "tool detail {}: -unit {} ({}), in a squad\n",
+                    wd->name, u->id, Units::getReadableName(u));
+                wdm->set_membership(wd, u->id, false);
+            }
+            // also when the player took the unit out: if the player adds it again, it stays
+            wdm->unborrow(wd, u->id);
+        }
+    }
 
     // per-skill details
     std::set<std::string> live_skill_details;
