@@ -42,6 +42,13 @@ static void cleanup() {
     EventManager::unregister(EventManager::EventType::JOB_COMPLETED, handler);
 }
 
+static void update_listener() {
+    // EventManager does not check for duplicates
+    cleanup();
+    if (is_enabled)
+        EventManager::registerListener(EventManager::EventType::JOB_COMPLETED, handler);
+}
+
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
     if (!Core::getInstance().isMapLoaded() || !World::isFortressMode()) {
         out.printerr("Cannot enable {} without a loaded fort.\n", plugin_name);
@@ -53,10 +60,7 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         DEBUG(log,out).print("{} from the API; persisting\n",
                                 is_enabled ? "enabled" : "disabled");
         config.set_bool(CONFIG_IS_ENABLED, is_enabled);
-        if (enable)
-            EventManager::registerListener(EventManager::EventType::JOB_COMPLETED, handler);
-        else
-            cleanup();
+        update_listener();
     } else {
         DEBUG(log,out).print("{} from the API, but already {} ; no action\n",
                                 is_enabled ? "enabled" : "disabled",
@@ -83,6 +87,7 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
     is_enabled = config.get_bool(CONFIG_IS_ENABLED);
     DEBUG(log,out).print("loading persisted enabled state: {}\n",
                             is_enabled ? "true" : "false");
+    update_listener();
 
     return CR_OK;
 }
@@ -93,15 +98,17 @@ static void poke_idlers() {
 }
 
 DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_change_event e) {
+    if (!is_enabled)
+        return CR_OK;
+
     if (e == SC_PAUSED) {
         DEBUG(log,out).print("game paused; poking idlers\n");
         poke_idlers();
     } else if (e == DFHack::SC_WORLD_UNLOADED) {
-        if (is_enabled) {
-            DEBUG(log,out).print("world unloaded; disabling {}\n",
-                                    plugin_name);
-            is_enabled = false;
-        }
+        DEBUG(log,out).print("world unloaded; disabling {}\n",
+                                plugin_name);
+        is_enabled = false;
+        update_listener();
     }
 
     return CR_OK;
