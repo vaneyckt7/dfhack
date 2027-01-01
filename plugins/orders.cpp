@@ -1,6 +1,7 @@
 #include "Console.h"
 #include "DataDefs.h"
 #include "Export.h"
+#include "MiscUtils.h"
 #include "PluginManager.h"
 
 #include "modules/Filesystem.h"
@@ -11,7 +12,9 @@
 #include "json/json.h"
 
 #include "df/building.h"
+#include "df/entity_raw.h"
 #include "df/gamest.h"
+#include "df/historical_entity.h"
 #include "df/historical_figure.h"
 #include "df/inorganic_raw.h"
 #include "df/itemdef_ammost.h"
@@ -32,6 +35,7 @@
 #include "df/manager_order.h"
 #include "df/manager_order_condition_item.h"
 #include "df/manager_order_condition_order.h"
+#include "df/plotinfost.h"
 #include "df/reaction.h"
 #include "df/reaction_reagent.h"
 #include "df/world.h"
@@ -43,6 +47,7 @@ using df::global::game;
 
 DFHACK_PLUGIN("orders");
 
+REQUIRE_GLOBAL(plotinfo);
 REQUIRE_GLOBAL(world);
 
 static const std::filesystem::path get_orders_dir()
@@ -387,8 +392,6 @@ static command_result orders_export_command(color_ostream & out, const std::stri
         order["name"] = Job::getManagerOrderName(it);
         order["amount_left"] = it->amount_left;
         order["amount_total"] = it->amount_total;
-        order["is_validated"] = bool(it->status.bits.validated);
-        order["is_active"] = bool(it->status.bits.active);
 
         order["frequency"] = enum_item_key(it->frequency);
 
@@ -522,16 +525,100 @@ static command_result orders_export_command(color_ostream & out, const std::stri
     return file.good() ? CR_OK : CR_FAILURE;
 }
 
+static bool civ_knows_reaction(df::historical_entity *civ, int reaction_idx)
+{
+    // generated reactions (e.g. for instruments) belong to one civ and are not in the raws of any
+    return world->raws.reactions.reactions[reaction_idx]->source_enid == civ->id ||
+        linear_index(civ->entity_raw->workshops.permitted_reaction_id, reaction_idx) >= 0;
+}
+
+static bool civ_knows_item(df::historical_entity *civ, df::item_type type, int16_t subtype)
+{
+    auto & known = civ->resources;
+    auto has = [subtype](const std::vector<int16_t> & subtypes) { return linear_index(subtypes, subtype) >= 0; };
+    switch (type)
+    {
+    case item_type::AMMO:
+        return has(known.ammo_type);
+    case item_type::ARMOR:
+        return has(known.armor_type);
+    case item_type::GLOVES:
+        return has(known.gloves_type);
+    case item_type::HELM:
+        return has(known.helm_type);
+    case item_type::PANTS:
+        return has(known.pants_type);
+    case item_type::SHIELD:
+        return has(known.shield_type);
+    case item_type::SHOES:
+        return has(known.shoes_type);
+    case item_type::SIEGEAMMO:
+        return has(known.siegeammo_type);
+    case item_type::TOOL:
+        return has(known.tool_type);
+    case item_type::TOY:
+        return has(known.toy_type);
+    case item_type::TRAPCOMP:
+        return has(known.trapcomp_type);
+    case item_type::WEAPON:
+        return has(known.weapon_type) || has(known.digger_type) || has(known.training_weapon_type);
+    default:
+        return true;
+    }
+}
+
 static command_result orders_import(color_ostream &out, Json::Value &orders)
 {
+    auto civ = df::historical_entity::find(plotinfo->civ_id);
     std::map<int32_t, int32_t> id_mapping;
-    for (auto it : orders)
+    Json::Value kept(Json::arrayValue);
+    for (auto & it : orders)
     {
+        if (it["job"].asString() == "CustomReaction")
+        {
+            // instrument reactions are generated per world, and other worlds reuse their codes for other instruments.
+            // only the name tells those apart; valueToQuotedString changes non-ASCII letters the same way as the export did
+            df::manager_order named;
+            named.job_type = job_type::CustomReaction;
+            named.reaction_name = it["reaction"].asString();
+            auto & reactions = world->raws.reactions.reactions;
+            int idx = linear_index(reactions, &df::reaction::code, named.reaction_name);
+            if (idx < 0 || (reactions[idx]->source_enid != -1 && it.isMember("name") &&
+                Json::valueToQuotedString(it["name"].asString().c_str()) !=
+                Json::valueToQuotedString(Job::getManagerOrderName(&named).c_str())))
+            {
+                out << COLOR_YELLOW << "Missing reaction for imported manager order: " << named.reaction_name << std::endl;
+
+                continue;
+            }
+            if (civ && !civ_knows_reaction(civ, idx))
+            {
+                out << COLOR_YELLOW << "Skipped manager order for a reaction your civilization doesn't know: " << named.reaction_name << std::endl;
+
+                continue;
+            }
+        }
+        else if (it.isMember("item_subtype"))
+        {
+            // jobs that improve an item have no item attribute: they work on any item
+            df::job_type job = job_type::NONE;
+            find_enum_item(&job, it["job"].asString());
+            df::item_type type = ENUM_ATTR(job_type, item, job);
+            df::itemdef *def = type == item_type::NONE ? nullptr : get_itemdef(out, type, it["item_subtype"].asString());
+            if (civ && def && !civ_knows_item(civ, type, def->subtype))
+            {
+                out << COLOR_YELLOW << "Skipped manager order for an item your civilization doesn't know how to make: " << def->id << std::endl;
+
+                continue;
+            }
+        }
+
         id_mapping[it["id"].asInt()] = world->manager_orders.manager_order_next_id;
         world->manager_orders.manager_order_next_id++;
+        kept.append(it);
     }
 
-    for (auto & it : orders)
+    for (auto & it : kept)
     {
         df::manager_order *order = new df::manager_order();
 
@@ -660,8 +747,7 @@ static command_result orders_import(color_ostream &out, Json::Value &orders)
 
         order->amount_left = it["amount_left"].asInt();
         order->amount_total = it["amount_total"].asInt();
-        order->status.bits.validated = it["is_validated"].asBool();
-        order->status.bits.active = it["is_active"].asBool();
+        // is_validated and is_active from older files are ignored: the manager has to check the order against this fort first
 
         if (!find_enum_item(&order->frequency, it["frequency"].asString()))
         {
