@@ -161,3 +161,62 @@ function test.selecting_unit_centers_map()
     end
     expect.true_(matched)
 end
+
+function test.candidate_search_sorts_by_skill()
+    local admin = df.global.game.main_interface.info.administrators
+    local w = overlay.get_state().db['sort.candidates'].widget
+    local units, souls, cands = {}, {}, {df.appointment_candidatest:new()}  -- the "Leave Vacant" row has no unit
+    for id,level in ipairs{0, 3, 5, 3} do
+        local unit, soul, cand = df.unit:new(), df.unit_soul:new(), df.appointment_candidatest:new()
+        unit.id = id
+        unit.status.current_soul = soul
+        soul.skills:insert('#', {new=true, id=df.job_skill.APPRAISAL, rating=level})
+        soul.skills:insert('#', {new=true, id=df.job_skill.PERSUASION, rating=5-level})
+        cand.un = unit
+        table.insert(units, unit)
+        table.insert(souls, soul)
+        table.insert(cands, cand)
+    end
+
+    local function expect_ids(expected)
+        local ids = {}
+        for _,cand in ipairs(admin.candidate) do
+            table.insert(ids, cand.un and cand.un.id or -1)
+        end
+        expect.table_eq(expected, ids)
+    end
+
+    dfhack.with_finalize(function()
+        admin.choosing_candidate = false
+        admin.candidate:resize(0)
+        w:reset()  -- don't let the overlay free the candidates a second time
+        for _,cand in ipairs(cands) do cand:delete() end
+        for i,unit in ipairs(units) do
+            unit.status.current_soul = nil
+            for _,skill in ipairs(souls[i].skills) do skill:delete() end
+            souls[i].skills:resize(0)
+            souls[i]:delete()
+            unit:delete()
+        end
+    end, function()
+        admin.choosing_candidate = true
+        admin.candidate:assign(cands)
+        mock.patch(dfhack.units, 'getReadableName', function(unit) return 'Urist '..unit.id end, function()
+            w:do_search('', true)
+            w:do_search(' ')
+            expect_ids{-1, 1, 2, 3, 4}
+            w:do_search('u')
+            expect_ids{-1, 1, 2, 3, 4}
+            w:do_search('a')
+            expect_ids{-1, 3, 2, 4}
+            admin.scroll_position_candidate = 3
+            w:do_search('appraisal')
+            expect_ids{-1, 3, 2, 4}
+            expect.eq(0, admin.scroll_position_candidate)
+            w:do_search('persuasion')
+            expect_ids{-1, 1, 2, 4}
+            w:do_search('')
+            expect_ids{-1, 1, 2, 3, 4}
+        end)
+    end)
+end
