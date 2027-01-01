@@ -173,3 +173,31 @@ function test.item_find_bogus()
     expect.nil_(df.item.find(-1))
     expect.nil_(df.item.find(99999999))
 end
+
+function test.createItem_temperature()
+    local unit = dfhack.units.getCitizens(true)[1]
+    local pos = xyz2pos(dfhack.units.getPosition(unit))
+    local block = dfhack.maps.getTileBlock(pos)
+    local x, y = pos.x % 16, pos.y % 16
+    local temp1, temp2 = block.temperature_1[x][y], block.temperature_2[x][y]
+    local mat = dfhack.matinfo.find('WATER')
+    local created = {}
+    dfhack.with_finalize(function()
+        block.temperature_1[x][y], block.temperature_2[x][y] = temp1, temp2
+        for _, item in ipairs(created) do
+            item.flags.removed = true -- remove() refuses an item that is not placed anywhere without this
+            expect.true_(dfhack.items.remove(item))
+        end
+    end, function()
+        -- water melts at 10000
+        block.temperature_1[x][y], block.temperature_2[x][y] = 9950, 9950
+        for _, no_floor in ipairs{false, true} do
+            local item = dfhack.items.createItem(unit, df.item_type.BOULDER, -1, mat.type, mat.index, no_floor)[1]
+            table.insert(created, item)
+            expect.eq(9950, item:getTemperature())
+            expect.eq(10000, item.melting_point)
+            -- the caller may still set the creature of a body part, so DF must compute the points again
+            expect.false_(item.flags.temps_computed)
+        end
+    end)
+end

@@ -68,6 +68,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `createitem`, ``dfhack.items.createItem``: new items start at the temperature of their tile and have their temperature points filled in, so ice no longer melts on a freezing tile (issue #2364)
 
 ## Misc Improvements
 

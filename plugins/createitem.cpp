@@ -87,6 +87,10 @@ bool makeItem(df::unit *unit, df::item_type type, int16_t subtype, int16_t mat_t
         }
         // else createItem() already put it on the floor at the unit's feet, so we're good
 
+        // createItem() used the temperature at the unit's feet
+        if (!on_floor)
+            out_items[i]->setTemperatureFromMap(true, true);
+
         // Special logic for creating proper gloves in pairs
         if (is_gloves)
         {   // If the gloves have non-zero handedness, then disable special pair-making logic

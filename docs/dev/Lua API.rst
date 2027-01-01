@@ -2328,7 +2328,7 @@ Items module
 * ``dfhack.items.createItem(unit, item_type, item_subtype, mat_type, mat_index, no_floor)``
 
   Creates an item, similar to the `createitem` plugin. Returns a list of created
-  ``df.item`` objects.
+  ``df.item`` objects. The items start at the temperature of the unit's tile.
 
 * ``dfhack.items.checkMandates(item)``
 
