@@ -85,6 +85,7 @@ arrays. For example:
 
 local CONFIG_FILE = 'test_config.json'
 local STATUS_FILE = 'test_status.json'
+local RUNNING_TEST_FILE = 'test_running.json'
 local DF_STATE_FILE = 'test_df_state.json'
 local TestStatus = {
     PENDING = 'pending',
@@ -385,6 +386,11 @@ local function build_test_env(path)
             --   end
             --   config.wrapper = test_wrapper
             wrapper = nil,
+            -- override if a test in the file can take longer than the default
+            -- of 60 seconds. ci/run-tests.py kills DF when a test runs out of
+            -- time, marks the test as failed, and goes on with the next test.
+            -- there is no time limit when the "test" command is run by hand.
+            timeout = nil,
         },
         expect = {},
         mock = mock,
@@ -646,10 +652,12 @@ local function run_tests(tests, status, counts, config)
         -- pre-emptively mark the test as failed in case we induce a crash
         status[test.full_name] = TestStatus.FAILED
         save_test_status(status)
+        json.encode_file({name=test.name, timeout=test.config.timeout or 60}, RUNNING_TEST_FILE)
         if run_test(test, status, counts) then
             status[test.full_name] = TestStatus.PASSED
             save_test_status(status)
         end
+        json.encode_file({}, RUNNING_TEST_FILE)
         ::skip::
     end
     local elapsed_ms = dfhack.getTickCount() - start_ms
