@@ -216,6 +216,9 @@ function blink_visible(delay)
     return math.floor(dfhack.getTickCount()/delay) % 2 == 0
 end
 
+-- whether HotkeyLabels, CycleHotkeyLabels, and Lists leave out the hotkeys of things that can also be clicked
+HIDE_HOTKEYS = false
+
 function getKeyDisplay(code)
     if type(code) == 'string' then
         code = df.interface_key[code]

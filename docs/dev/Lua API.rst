@@ -4982,6 +4982,21 @@ Misc
   Returns *true* or *false*, with the value switching to the opposite every ``delay``
   msec. This is intended for rendering blinking interface objects.
 
+* ``HIDE_HOTKEYS`` (default: ``false``)
+
+  If ``true``, the ``HotkeyLabel``, ``CycleHotkeyLabel``, ``ToggleHotkeyLabel``,
+  and ``List`` widgets don't show the hotkeys of labels and list items that can
+  also be clicked. The hotkeys still work. A hotkey is still shown where it is
+  needed: if there is no text next to it to click on, if the label also has a
+  ``key_back`` or a negative ``option_gap``, if its ``key_sep`` is anything other
+  than ``''``, ``':'``, ``' '``, or ``': '``, or if the label has
+  ``can_hide_key`` set to ``false``. To hide hotkeys, run this command (add it to
+  your `dfhack.init` file to run it every time you start the game). If a game is
+  already running, then also reopen any open DFHack windows and resize the game
+  window once, so that windows and overlays are laid out again::
+
+    :lua require('gui').HIDE_HOTKEYS = true
+
 * ``getKeyDisplay(keycode)``
 
   Wraps ``dfhack.screen.getKeyDisplay`` in order to allow using strings for
@@ -6208,6 +6223,11 @@ possible fields:
   '()', the token is formatted as ``text..' ('..binding..sep:sub(2)``. Otherwise
   it is simply ``binding..sep..text``.
 
+* ``token.can_hide_key``
+
+  Set to ``true`` if clicking on the token does the same as pressing ``token.key``.
+  The key is then not shown if ``gui.HIDE_HOTKEYS`` is ``true``.
+
 * ``token.enabled``, ``token.disabled``
 
   Same as the attributes of the label itself, but applies only to the token.
@@ -6482,6 +6502,9 @@ It has the following attributes:
     hotkey.
 :on_activate: If specified, it is the callback that will be called whenever
     the hotkey is pressed or the label is clicked.
+:can_hide_key: Set to ``false`` to show the hotkey even if ``gui.HIDE_HOTKEYS``
+    is ``true``, e.g., if a click can't do what the key does, or if other labels
+    are lined up with the key. Defaults to ``true``.
 
 The HotkeyLabel widget implements the following methods:
 
@@ -6521,6 +6544,7 @@ It has the following attributes:
 :initial_option: The value or numeric index of the initial option.
 :on_change: The callback to call when the selected option changes. It is called
     as ``on_change(new_option_value, old_option_value)``.
+:can_hide_key: Same as for the ``HotkeyLabel``. Defaults to ``true``.
 
 The index of the currently selected option in the ``options`` list is kept in
 the ``option_idx`` instance variable.

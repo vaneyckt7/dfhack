@@ -142,7 +142,9 @@ function EditField:init()
     }
 
     self:addviews{self.label, self.text_area}
+end
 
+function EditField:preUpdateLayout()
     self.text_area.frame.l = self.label:getTextWidth()
 end
 
