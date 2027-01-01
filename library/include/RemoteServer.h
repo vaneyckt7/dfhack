@@ -28,6 +28,7 @@ distribution.
 #include "Core.h"
 
 #include <future>
+#include <shared_mutex>
 
 class CPassiveSocket;
 class CActiveSocket;
@@ -248,16 +249,16 @@ namespace  DFHack
     };
 
     class ServerMain {
-        static std::mutex access_;
-        static bool blocked_;
+        static std::shared_mutex access_;
+        static std::atomic<bool> blocked_;
         friend struct BlockGuard;
         friend class ServerConnection;
 
     public:
 
-        static std::future<bool> listen(int port);
+        static DFHACK_EXPORT std::future<bool> listen(int port);
         static void block();
-        // true while this thread serves an RPC request: it holds the lock every request takes
+        // true while this thread serves an RPC request
         static bool servingRequest();
     };
 }

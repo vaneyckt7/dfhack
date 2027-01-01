@@ -1,4 +1,6 @@
 #include "Core.h"
+#include "RemoteClient.h"
+#include "RemoteServer.h"
 
 #include <gtest/gtest.h>
 
@@ -128,6 +130,27 @@ TEST_F(CoreSuspenderTest, RefusedToolDoesNotStopTheGame) {
     while (updates < updates_before + 2 && steady_clock::now() < deadline)
         std::this_thread::sleep_for(milliseconds(1));
     EXPECT_GE(updates, updates_before + 2);
+}
+
+// A client that has the game suspended can resume it, also while the request of another client waits for the core.
+TEST_F(CoreSuspenderTest, ClientsDoNotWaitForEachOther) {
+    constexpr int port = 5137;
+    ASSERT_TRUE(ServerMain::listen(port).get());
+    RemoteClient first, second;
+    ASSERT_TRUE(first.connect(port));
+    ASSERT_TRUE(second.connect(port));
+
+    ASSERT_EQ(first.suspend_game(), 1);
+    std::atomic<bool> second_has_core{false};
+    std::thread waiting([&] {
+        EXPECT_EQ(second.suspend_game(), 1);
+        second_has_core = true;
+        EXPECT_EQ(second.resume_game(), 0);
+    });
+    std::this_thread::sleep_for(milliseconds(200));    // its request waits for the core now
+    EXPECT_FALSE(second_has_core);
+    EXPECT_EQ(first.resume_game(), 0);
+    waiting.join();
 }
 
 }
