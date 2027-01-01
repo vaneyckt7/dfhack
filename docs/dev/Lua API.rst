@@ -5722,6 +5722,9 @@ Has attributes:
   ``require`` the gui module and prefix the identifier with ``gui.``, e.g.,
   ``gui.FRAME_THIN``.
 
+  The frame, and any ``Divider`` widgets, are drawn darker while the ``ZScreen``
+  that the panel is in does not have keyboard focus.
+
 * ``no_force_pause_badge`` (default: ``false``)
 
   If true, then don't display the PAUSE FORCED badge on the frame even if the

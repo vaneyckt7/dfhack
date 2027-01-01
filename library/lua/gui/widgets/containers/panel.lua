@@ -495,10 +495,8 @@ end
 function Panel:onRenderFrame(dc, rect)
     Panel.super.onRenderFrame(self, dc, rect)
     if not self.frame_style then return end
-    local inactive = self.parent_view and self.parent_view.hasFocus
-            and not self.parent_view:hasFocus()
     local pause_forced = not self.no_force_pause_badge and safe_index(self.parent_view, 'force_pause')
-    gui.paint_frame(dc, rect, self.frame_style, self.frame_title, inactive,
+    gui.paint_frame(dc, rect, self.frame_style, self.frame_title, gui.is_unfocused(self),
             pause_forced, self.resizable)
     if self.kbd_get_pos then
         local pos = self.kbd_get_pos()

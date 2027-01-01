@@ -1306,20 +1306,39 @@ BOLD_FRAME = FRAME_BOLD
 INTERIOR_FRAME = FRAME_INTERIOR
 INTERIOR_MEDIUM_FRAME = FRAME_INTERIOR_MEDIUM
 
+-- whether the view is in a screen that can have keyboard focus, but does not have it now
+---@param view gui.View
+---@return boolean
+function is_unfocused(view)
+    while view.parent_view do view = view.parent_view end
+    return view.hasFocus ~= nil and not view:hasFocus()
+end
+
+-- returns the pen itself, or a dark grey copy of it for a frame that is inactive
+---@param pen? dfhack.color|dfhack.pen
+---@param inactive? boolean
+---@return dfhack.color|dfhack.pen|nil
+function get_border_pen(pen, inactive)
+    if not pen or not inactive then return pen end
+    pen = dfhack.pen.make(pen, COLOR_DARKGREY)
+    pen.tile_fg = COLOR_DARKGREY
+    return pen
+end
+
 function paint_frame(dc, rect, style, title, inactive, pause_forced, resizable)
     if type(style) == 'function' then
         style = style(resizable)
     end
     local pen = style.frame_pen
     local x1,y1,x2,y2 = dc.x1+rect.x1, dc.y1+rect.y1, dc.x1+rect.x2, dc.y1+rect.y2
-    dscreen.paintTile(style.lt_frame_pen or pen, x1, y1)
-    dscreen.paintTile(style.rt_frame_pen or pen, x2, y1)
-    dscreen.paintTile(style.lb_frame_pen or pen, x1, y2)
-    dscreen.paintTile(style.rb_frame_pen or pen, x2, y2)
-    dscreen.fillRect(style.t_frame_pen or style.h_frame_pen or pen,x1+1,y1,x2-1,y1)
-    dscreen.fillRect(style.b_frame_pen or style.h_frame_pen or pen,x1+1,y2,x2-1,y2)
-    dscreen.fillRect(style.l_frame_pen or style.v_frame_pen or pen,x1,y1+1,x1,y2-1)
-    dscreen.fillRect(style.r_frame_pen or style.v_frame_pen or pen,x2,y1+1,x2,y2-1)
+    dscreen.paintTile(get_border_pen(style.lt_frame_pen or pen, inactive), x1, y1)
+    dscreen.paintTile(get_border_pen(style.rt_frame_pen or pen, inactive), x2, y1)
+    dscreen.paintTile(get_border_pen(style.lb_frame_pen or pen, inactive), x1, y2)
+    dscreen.paintTile(get_border_pen(style.rb_frame_pen or pen, inactive), x2, y2)
+    dscreen.fillRect(get_border_pen(style.t_frame_pen or style.h_frame_pen or pen, inactive),x1+1,y1,x2-1,y1)
+    dscreen.fillRect(get_border_pen(style.b_frame_pen or style.h_frame_pen or pen, inactive),x1+1,y2,x2-1,y2)
+    dscreen.fillRect(get_border_pen(style.l_frame_pen or style.v_frame_pen or pen, inactive),x1,y1+1,x1,y2-1)
+    dscreen.fillRect(get_border_pen(style.r_frame_pen or style.v_frame_pen or pen, inactive),x2,y1+1,x2,y2-1)
     if style.signature_pen ~= false then
         dscreen.paintString(style.signature_pen or style.title_pen or pen,x2-7,y2,"DFHack")
     end
