@@ -214,14 +214,12 @@ bool finish_viewports(bool only_map_screen_renders = false) {
 // stay a bit larger. Call with mtx held.
 void cut_extra_tiles() {
     const df::coord2d dim = dim_without_extra_tiles();
-    const auto cut = [&](df::graphic_viewportst *vp) {
+    for (auto *vp : gps->viewport) {
         vp->dim_x = dim.x;
         vp->dim_y = dim.y;
         vp->clipx[1] = dim.x - 1;
         vp->clipy[1] = dim.y - 1;
-    };
-    cut(gps->main_viewport);
-    std::for_each(std::begin(gps->lower_viewport), std::end(gps->lower_viewport), cut);
+    }
     has_extra_tiles = false;
     // Each tile now has another place in the arrays: DF does not draw until it has filled them.
     enabler->must_do_render_things_before_display = true;
@@ -397,9 +395,9 @@ bool take_over_key(const df_scroll_key &k, int32_t df_moved) {
 // Whether DF draws the map screen now, and DFHack its overlays on it.
 bool drawing_map_screen = false;
 
-// Whether the main thread is not drawing, and cannot start to before this call from the simulation thread returns. To draw
-// a frame it first sends a render command and waits until the simulation thread has done that; only after the draw it
-// takes the frame off outstanding_gframes.
+// Whether the main thread is not drawing, and cannot start to while the simulation thread is in this call or stopped by
+// DFHack. To draw a frame it first sends a render command and waits until the simulation thread has done that; only after
+// the draw it takes the frame off outstanding_gframes.
 bool main_thread_waits() {
     if (drawing_map_screen) // that command is being done, and an overlay passes a key on to DF
         return true;
@@ -693,9 +691,7 @@ struct renderer_hook : df::renderer_2d_base {
         std::lock_guard<std::mutex> lock(mtx); // held while DF draws
         restore_df_origin(this); // only if update_all did not run since the last map draw
         const bool is_main = vp == gps->main_viewport;
-        const auto &lower = gps->lower_viewport;
-        const bool shows_map = is_main || std::find(std::begin(lower), std::end(lower), vp) != std::end(lower);
-        if (!active() || !shows_map || (shift.x == 0 && shift.y == 0))
+        if (!active() || (shift.x == 0 && shift.y == 0))
             return INTERPOSE_NEXT(update_full_viewport)(vp);
 
         shift_origin(this);
