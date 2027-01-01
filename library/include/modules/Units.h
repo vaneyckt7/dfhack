@@ -37,6 +37,7 @@ distribution.
 #include "df/caste_raw_flags.h"
 #include "df/goal_type.h"
 #include "df/job_skill.h"
+#include "df/job_type.h"
 #include "df/mental_attribute_type.h"
 #include "df/misc_trait_type.h"
 #include "df/need_type.h"
@@ -236,8 +237,8 @@ DFHACK_EXPORT void setNickname(df::unit *unit, std::string nick);
 DFHACK_EXPORT df::language_name *getVisibleName(df::historical_figure *hf);
 DFHACK_EXPORT df::language_name *getVisibleName(df::unit *unit);
 
-// trainer_id -1 for any available.
-DFHACK_EXPORT bool assignTrainer(df::unit *unit, int32_t trainer_id = -1);
+// trainer_id -1 for any available. training_job is TrainWarAnimal, TrainHuntingAnimal, or NONE for taming only.
+DFHACK_EXPORT bool assignTrainer(df::unit *unit, int32_t trainer_id = -1, df::job_type training_job = df::job_type::NONE);
 DFHACK_EXPORT bool unassignTrainer(df::unit *unit);
 
 /// Makes the selected unit a member of the current fortress and site.

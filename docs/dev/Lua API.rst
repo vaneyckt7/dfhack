@@ -1853,12 +1853,20 @@ Units module
   Returns the ``language_name`` object visible in game, accounting for
   false identities.
 
-* ``dfhack.units.assignTrainer(unit[,trainer_id])``
+* ``dfhack.units.assignTrainer(unit[,trainer_id[,training_job]])``
 * ``dfhack.units.unassignTrainer(unit)``
 
   Assigns (or unassigns) a trainer for the specified trainable unit. The
   trainer ID can be omitted if "any trainer" is desired. Returns a boolean
   indicating whether the operation was successful.
+
+  By default, the unit is only tamed, so domesticated units are rejected. To train
+  a unit for war or hunting, pass ``df.job_type.TrainWarAnimal`` or
+  ``df.job_type.TrainHuntingAnimal`` as the training job. As in DF's creature list,
+  the unit can be domesticated, but it must be an adult animal of a trainable caste,
+  not be owned as a pet, not belong to a caravan, and not be trained for war or
+  hunting already. Invaders, undead, and crazed or berserk animals are rejected too.
+  A unit that already has a trainer must be unassigned first.
 
 * ``dfhack.units.makeown(unit)``
 

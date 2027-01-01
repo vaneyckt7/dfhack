@@ -2445,7 +2445,8 @@ static int units_assignTrainer(lua_State *L) {
     int trainer_id = lua_tointegerx(L, 2, &isNum);
     if (!isNum || trainer_id < 0)
         trainer_id = -1;
-    Lua::Push(L, Units::assignTrainer(unit, trainer_id));
+    auto training_job = df::job_type(luaL_optint(L, 3, df::job_type::NONE));
+    Lua::Push(L, Units::assignTrainer(unit, trainer_id, training_job));
     return 1;
 }
 

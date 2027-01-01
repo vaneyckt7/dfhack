@@ -1153,9 +1153,34 @@ df::language_name *Units::getVisibleName(df::unit *unit) {
     return &unit->name;
 }
 
-bool Units::assignTrainer(df::unit *unit, int32_t trainer_id) {
+// whether DF's creature list offers this training for the unit
+static bool can_train(df::unit *unit, df::job_type training_job) {
+    switch (training_job) {
+        case job_type::NONE:
+            return Units::isTamable(unit) && !Units::isDomesticated(unit);
+        case job_type::TrainWarAnimal:
+            if (!Units::isTrainableWar(unit))
+                return false;
+            break;
+        case job_type::TrainHuntingAnimal:
+            if (!Units::isTrainableHunting(unit))
+                return false;
+            break;
+        default:
+            return false;
+    }
+    // DF's creature list leaves these out. A caravan's pack animals are merchants, the animals it sells only have the forest flag.
+    if (!Units::isActive(unit) || Units::isInvader(unit) || Units::isMerchant(unit) || Units::isForest(unit) ||
+        Units::isDiplomat(unit) || !Units::isSane(unit))
+        return false;
+    // not isTamable: DF also trains animals without the PET and PET_EXOTIC tags
+    return Units::isAnimal(unit) && Units::isAdult(unit) &&
+        !Units::isWar(unit) && !Units::isHunter(unit) && !Units::isPet(unit);
+}
+
+bool Units::assignTrainer(df::unit *unit, int32_t trainer_id, df::job_type training_job) {
     CHECK_NULL_POINTER(unit);
-    if (!isTamable(unit) || isDomesticated(unit) || isMarkedForTraining(unit))
+    if (!can_train(unit, training_job) || isMarkedForTraining(unit))
         return false;
     else if (trainer_id != -1 && !df::unit::find(trainer_id))
         return false;
@@ -1165,6 +1190,8 @@ bool Units::assignTrainer(df::unit *unit, int32_t trainer_id) {
     assignment->trainer_id = trainer_id;
     assignment->flags.whole = 0;
     assignment->flags.bits.any_trainer = trainer_id == -1;
+    assignment->flags.bits.train_war = training_job == job_type::TrainWarAnimal;
+    assignment->flags.bits.train_hunt = training_job == job_type::TrainHuntingAnimal;
 
     insert_into_vector(plotinfo->training.training_assignments,
         &df::training_assignment::animal_id, assignment);
