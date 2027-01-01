@@ -14,7 +14,8 @@
 -- "paused" semantics and needs no cooperation from DF's event loop.
 --
 -- poll() is invoked once per frame by plugin_onupdate whenever the plugin has
--- inbound traffic or a client state change, so connection setup and commands
+-- inbound traffic or a client state change, or `kill-lua force` replaced the
+-- main thread's hook, so connection setup and commands
 -- that don't require a stopped thread are serviced even when no Lua code is
 -- running.
 
@@ -36,8 +37,8 @@ local main_thread = coroutine.running()
 local unused_thread = coroutine.create(function() end)
 
 local function restore_hook(co)
-    -- copy_hook fails if the plugin was unloaded during a session
-    if not pcall(copy_hook, unused_thread, co) then debug.sethook(co) end
+    debug.sethook(co)
+    pcall(copy_hook, unused_thread, co)    -- fails if the plugin was unloaded during a session
 end
 
 -- tunables
@@ -1045,15 +1046,33 @@ local function handle_message(data)
     return resume
 end
 
+local hook_fn
+
+local function install_thread_hook(co)
+    co = co or main_thread
+    debug.sethook(co, hook_fn, 'l')
+    register_thread(co)
+    if check_thread then check_thread(co) end    -- a typed expression started it
+end
+
 local function drain_messages()
-    for _ = 1, 32 do
+    if not is_connected() then
+        deactivate()
+        return
+    end
+    for _ = 1, 64 do
         local data = recv_raw(0)
         if data == '' then break end
         if not active then activate() end
         handle_message(data)
     end
-    -- poll() does not run while a script loops forever, so end the session here
-    if not is_connected() then deactivate() end
+    -- `kill-lua force` puts DFHack's hook on the main thread only
+    local hook, _, count = debug.gethook(main_thread)
+    if active and hook ~= hook_fn then
+        install_thread_hook(main_thread)
+        -- count is 1 until a script was killed: let it kill the running one
+        if count == 1 then restore_hook((coroutine.running())) end
+    end
 end
 
 ------------------------------------------------------------------------
@@ -1142,7 +1161,7 @@ local function hook_impl(event, line, info)
     end
 end
 
-local function hook_fn(event, line)
+function hook_fn(event, line)
     if not active then
         restore_hook((coroutine.running()))     -- left over from an ended session
         return
@@ -1167,13 +1186,6 @@ end
 ------------------------------------------------------------------------
 -- session lifecycle
 ------------------------------------------------------------------------
-local function install_thread_hook(co)
-    co = co or main_thread
-    debug.sethook(co, hook_fn, 'l')
-    register_thread(co)
-    if check_thread then check_thread(co) end    -- a typed expression started it
-end
-
 local function wrap_body(fn)
     return function(...)
         if active then
@@ -1273,26 +1285,14 @@ function deactivate()
     next_thread_id = 0
 end
 
--- Called once per frame from the plugin's onupdate whenever the transport has
--- inbound traffic or a client state change. in_hook suppresses the line hook
+-- Called by the plugin's onupdate, see the top of this file. in_hook suppresses the line hook
 -- for the duration: functions the debuggee itself calls (json decode/encode,
 -- client callbacks) are ordinary Lua code and would otherwise trigger hook
 -- events that recursively drain the mailbox and reorder message handling.
 function poll()
     if in_hook then return end
     in_hook = true
-    local ok, err = pcall(function()
-        if not is_connected() then
-            deactivate()
-            return
-        end
-        for _ = 1, 64 do
-            local data = recv_raw(0)
-            if data == '' then break end
-            if not active then activate() end
-            handle_message(data)
-        end
-    end)
+    local ok, err = pcall(drain_messages)
     in_hook = false
     if not ok then
         pcall(send_event, 'output', {

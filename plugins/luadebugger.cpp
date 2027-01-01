@@ -394,11 +394,12 @@ static int32_t debugger_port() {
 
 // debugger_copy_hook(from, to): gives the thread `to` the hook of the thread
 // `from`. Lua's own debug.sethook cannot do this for a hook written in C++.
+// The count is the one DFHack uses: `from` has 1 if it was made during a `kill-lua force`.
 static int debugger_copy_hook(lua_State *state) {
     luaL_checktype(state, 1, LUA_TTHREAD);
     luaL_checktype(state, 2, LUA_TTHREAD);
     auto from = lua_tothread(state, 1);
-    lua_sethook(lua_tothread(state, 2), lua_gethook(from), lua_gethookmask(from), lua_gethookcount(from));
+    lua_sethook(lua_tothread(state, 2), lua_gethook(from), LUA_MASKCOUNT, 16384);
     return 0;
 }
 
@@ -456,7 +457,9 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
 }
 
 DFhackCExport command_result plugin_onupdate(color_ostream &out) {
-    if (server.take_poll_flag()) {
+    // during a session the main thread has a line hook, unless `kill-lua force` replaced it
+    if (server.take_poll_flag() ||
+        (server.has_client() && lua_gethookmask(Core::getInstance().getLuaState()) != LUA_MASKLINE)) {
         Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll");
     }
     return CR_OK;

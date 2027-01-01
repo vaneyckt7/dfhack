@@ -79,12 +79,18 @@ function debugger_send(msg)
     outbound[#outbound + 1] = msg
     return true
 end
-function debugger_connected() return conn.connected end
+function debugger_connected()
+    if unloaded then error('plugin has been unloaded') end
+    return conn.connected
+end
 function debugger_port() return 43030 end
 -- DFHack's own hook is not a Lua function, so this one stands in for it
 local function dfhack_hook() end
+local lua_hook_at_load = false  -- true: the module was loaded while luacov ran
 function debugger_copy_hook(_, to)
     if unloaded then error('plugin has been unloaded') end
+    -- Lua keeps the function of its own hooks elsewhere, so that is not copied
+    if lua_hook_at_load then return end
     debug.sethook(to, dfhack_hook, '', 16384)
 end
 local on_forget = function() end
@@ -1181,6 +1187,38 @@ return done
     end))
     check(hook == dfhack_hook and main_hook == dfhack_hook,
           'the session ends when the client leaves while a script keeps running')
+    clear_inbound()
+
+    conn.connected = true
+    mod.poll()
+    check(debug.gethook() == dfhack_hook, 'the hook stays until the client sends something')
+    req('initialize', {adapterID = 'harness'})
+    mod.poll()
+    local line_hook, main = debug.gethook(), coroutine.running()
+    local function hooks_after_force(count)
+        debug.sethook(main, dfhack_hook, '', count)
+        local script_hook
+        coroutine.resume(coroutine.create(function()
+            run_lines()
+            script_hook = debug.gethook()
+        end))
+        return script_hook, debug.gethook(main)
+    end
+    local script_hook, main_hook = hooks_after_force(1)
+    check(script_hook == dfhack_hook and main_hook == line_hook,
+          'kill-lua force reaches a script in its own thread')
+    script_hook, main_hook = hooks_after_force(16384)
+    check(script_hook == line_hook and main_hook == line_hook,
+          'a kill that is done takes no hook away')
+    debug.sethook(dfhack_hook, '', 16384)
+    mod.poll()
+    check(debug.gethook() == line_hook, 'breakpoints work again after kill-lua force')
+
+    lua_hook_at_load = true
+    conn.connected = false
+    mod.poll()
+    check(debug.gethook() == nil, 'no hook is left if a Lua hook ran when the module was loaded')
+    lua_hook_at_load = false
     clear_inbound()
 
     -- while the game runs, it may free an object before its fields are read
