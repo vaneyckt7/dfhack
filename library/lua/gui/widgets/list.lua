@@ -69,6 +69,7 @@ List.ATTRS{
 function List:init(info)
     self.page_top = 1
     self.page_size = 1
+    self.selected = 1
     self.scrollbar = Scrollbar{
         frame={r=0},
         on_scroll=self:callback('on_scrollbar')}
@@ -79,7 +80,6 @@ function List:init(info)
         self:setChoices(info.choices, info.selected)
     else
         self.choices = {}
-        self.selected = 1
     end
 
     self.last_select_click_ms = 0 -- used to track double-clicking on an item
@@ -99,19 +99,31 @@ function List:setChoices(choices, selected)
         self.choices[i] = l
     end
 
-    self:setSelected(selected)
+    -- scroll back if the list is now too short for the current page_top
+    self:on_scrollbar(self.page_top)
 
-    -- Check if page_top needs to be adjusted
-    if #self.choices - self.page_size < 0 then
-        self.page_top = 1
-    elseif self.page_top > #self.choices - self.page_size + 1 then
-        self.page_top = #self.choices - self.page_size + 1
+    if selected or self.selected > #self.choices then
+        self:setSelected(selected or #self.choices)
+    elseif self.on_select then
+        -- setSelected would scroll to the selected choice
+        self.on_select(self:getSelected())
     end
 end
 
+local function is_selected_in_view(list)
+    return list.choices[list.selected] and list.selected >= list.page_top and
+            list.selected < list.page_top + list.page_size
+end
+
 function List:setSelected(selected)
-    self.selected = selected or self.selected or 1
-    self:moveCursor(0, true)
+    self.selected = selected or self.selected
+    -- scrolling for a choice that is in view already would make a double click hit two different rows
+    if not is_selected_in_view(self) then
+        self:moveCursor(0)
+    end
+    if self.on_select then
+        self.on_select(self:getSelected())
+    end
     return self.selected
 end
 
@@ -148,20 +160,16 @@ end
 
 function List:postComputeFrame(body)
     local row_count = body.height // self.row_height
+    local old_page_size = self.page_size
+    local selected_in_view = is_selected_in_view(self)
     self.page_size = math.max(1, row_count)
 
-    local num_choices = #self.choices
-    if num_choices == 0 then
-        self.page_top = 1
-        update_list_scrollbar(self)
-        return
+    -- scroll back if there is now room for more rows
+    self:on_scrollbar(self.page_top)
+    -- keep the selected choice in view if it was; this includes the first layout, since page_size starts at 1
+    if selected_in_view and self.page_size ~= old_page_size then
+        self:moveCursor(0)
     end
-
-    if self.page_top > num_choices - self.page_size + 1 then
-        self.page_top = math.max(1, num_choices - self.page_size + 1)
-    end
-
-    update_list_scrollbar(self)
 end
 
 function List:postUpdateLayout()
@@ -197,7 +205,8 @@ function List:moveCursor(delta, force_cb)
         end
     end
 
-    local buffer = 1 + math.min(4, math.floor(self.page_size/10))
+    -- rows to keep in view above and below the selected choice; a page of 1 or 2 rows has none
+    local buffer = math.min(1 + math.min(4, self.page_size // 10), (self.page_size - 1) // 2)
 
     self.selected = 1 + off % cnt
     if (self.selected - buffer) < self.page_top then
@@ -295,8 +304,9 @@ end
 function List:getIdxUnderMouse()
     if self.scrollbar:getMousePos() then return end
     local _,mouse_y = self:getMousePos()
+    -- below the last drawn row there can be space that is too low for another row
     if mouse_y and #self.choices > 0 and
-            mouse_y < (#self.choices-self.page_top+1) * self.row_height then
+            mouse_y < math.min(self.page_size, #self.choices-self.page_top+1) * self.row_height then
         return self.page_top + math.floor(mouse_y/self.row_height)
     end
 end

@@ -221,6 +221,7 @@ end
 
 function FilteredList:onFilterChange(text)
     self:setFilter(text)
+    self.list:moveCursor(0) -- scroll to the selected choice
 end
 
 return FilteredList

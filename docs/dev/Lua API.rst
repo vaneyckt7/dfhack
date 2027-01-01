@@ -6688,10 +6688,16 @@ The list supports the following methods:
 * ``list:setChoices(choices[, selected])``
 
   Replaces the list of choices, possibly also setting the currently selected index.
+  If ``selected`` is not given, the selected index and the scroll position stay the
+  same, as far as the new list is long enough. If the selected index does not exist
+  anymore, the last choice is selected. If ``selected`` is given, the list scrolls to
+  the selected choice if it is not in view. Pass it when the new choices have nothing
+  to do with the old ones.
 
 * ``list:setSelected(selected)``
 
-  Sets the currently selected index. Returns the index after validation.
+  Sets the currently selected index, and scrolls to it if it is not in view.
+  Returns the index after validation.
 
 * ``list:getChoices()``
 
@@ -6748,7 +6754,8 @@ The widget implements:
 
 * ``list:setChoices(choices[, selected])``
 
-  Resets the filter, and passes through to the inner list.
+  Resets the filter, and passes through to the inner list. If a filter was set,
+  the list scrolls to the selected choice.
 
 * ``list:getChoices()``
 
@@ -6765,7 +6772,8 @@ The widget implements:
 * ``list:setFilter(filter[,pos])``
 
   Sets the new filter string, filters the list, and selects the item at
-  index ``pos`` in the *unfiltered* list if possible.
+  index ``pos`` in the *unfiltered* list if possible. If the filter string changes,
+  the list scrolls to the selected item.
 
 * ``list:canSubmit()``
 
