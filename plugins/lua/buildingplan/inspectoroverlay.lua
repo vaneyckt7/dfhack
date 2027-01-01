@@ -6,55 +6,30 @@ local widgets = require('gui.widgets')
 
 reset_inspector_flag = false
 
-local function get_building_filters()
-    local bld = dfhack.gui.getSelectedBuilding()
-    return dfhack.buildings.getFiltersByType({},
-            bld:getType(), bld:getSubtype(), bld:getCustomType())
-end
+local FILTER_INDENT = 2
+local MIN_FRAME_HEIGHT = 15
 
---------------------------------
--- InspectorLine
---
-
-InspectorLine = defclass(InspectorLine, widgets.Panel)
-InspectorLine.ATTRS{
-    idx=DEFAULT_NIL,
-}
-
-function InspectorLine:init()
-    self.frame.h = 2
-    self.visible = function() return #get_building_filters() >= self.idx end
-    self:addviews{
-        widgets.Label{
-            frame={t=0, l=0},
-            text={{text=self:callback('get_desc_string')}},
-        },
-        widgets.Label{
-            frame={t=1, l=2},
-            text={{text=self:callback('get_status_line')}},
-        },
-    }
-end
-
-function InspectorLine:get_desc_string()
-    if self.desc then return self.desc end
-    self.desc = require('plugins.buildingplan').getDescString(dfhack.gui.getSelectedBuilding(), self.idx-1)
-    return self.desc
-end
-
-function InspectorLine:get_status_line()
-    if self.status then return self.status end
-    local queue_pos = require('plugins.buildingplan').getQueuePosition(dfhack.gui.getSelectedBuilding(), self.idx-1)
-    if queue_pos <= 0 then
-        return 'Item attached'
+-- returns the label text that describes each item that the building needs
+local function get_items_text(bld, width)
+    local buildingplan = require('plugins.buildingplan')
+    local text = {}
+    local filters = dfhack.buildings.getFiltersByType({}, bld:getType(), bld:getSubtype(), bld:getCustomType())
+    for idx = 0, #filters - 1 do
+        local queue_pos = buildingplan.getQueuePosition(bld, idx)
+        table.insert(text, buildingplan.getDescString(bld, idx))
+        table.insert(text, NEWLINE)
+        table.insert(text, {gap=FILTER_INDENT,
+            text=queue_pos <= 0 and 'Item attached' or ('Position in line: %d'):format(queue_pos)})
+        table.insert(text, NEWLINE)
+        local filter_desc = buildingplan.getFilterDescString(bld, idx)
+        if #filter_desc > 0 then
+            for _, line in ipairs(filter_desc:wrap(width - FILTER_INDENT, {return_as_table=true})) do
+                table.insert(text, {gap=FILTER_INDENT, text=line, pen=COLOR_LIGHTCYAN})
+                table.insert(text, NEWLINE)
+            end
+        end
     end
-    self.status = ('Position in line: %d'):format(queue_pos)
-    return self.status
-end
-
-function InspectorLine:reset()
-    self.desc = nil
-    self.status = nil
+    return text
 end
 
 --------------------------------
@@ -67,7 +42,7 @@ InspectorOverlay.ATTRS{
     default_pos={x=-41,y=14},
     default_enabled=true,
     viewscreens='dwarfmode/ViewSheets/BUILDING',
-    frame={w=30, h=15},
+    frame={w=30, h=MIN_FRAME_HEIGHT},
     frame_style=gui.FRAME_MEDIUM,
     frame_background=gui.CLEAR_PEN,
 }
@@ -78,18 +53,20 @@ function InspectorOverlay:init()
             frame={t=0, l=0},
             text='Waiting for items:',
         },
-        InspectorLine{view_id='item1', frame={t=2, l=0}, idx=1},
-        InspectorLine{view_id='item2', frame={t=4, l=0}, idx=2},
-        InspectorLine{view_id='item3', frame={t=6, l=0}, idx=3},
-        InspectorLine{view_id='item4', frame={t=8, l=0}, idx=4},
+        widgets.Label{
+            view_id='items',
+            frame={t=2, l=0, b=2},
+            auto_height=false,
+            scroll_keys={}, -- the cursor keys move the map
+        },
         widgets.HotkeyLabel{
-            frame={t=11, l=0},
+            frame={b=1, l=0},
             label='adjust filters',
             key='CUSTOM_CTRL_F',
             visible=false, -- until implemented
         },
         widgets.HotkeyLabel{
-            frame={t=12, l=0},
+            frame={b=0, l=0},
             label='make top priority',
             key='CUSTOM_CTRL_T',
             on_activate=self:callback('make_top_priority'),
@@ -97,17 +74,34 @@ function InspectorOverlay:init()
     }
 end
 
-function InspectorOverlay:reset()
-    self.subviews.item1:reset()
-    self.subviews.item2:reset()
-    self.subviews.item3:reset()
-    self.subviews.item4:reset()
+function InspectorOverlay:preUpdateLayout(parent_rect)
+    -- room for the frame, the title, the buttons, and the blank lines between them
+    local wanted_height = self.subviews.items:getTextHeight() + 7
+    -- a panel that doesn't fit below (or above) its position would be moved for good; longer text scrolls instead
+    -- two rows stay free: gui/overlay ties a moved panel to the screen edge when at most one row is left
+    local free_height = parent_rect.height - (self.frame.t or self.frame.b) - 2
+    self.frame.h = math.max(MIN_FRAME_HEIGHT, math.min(wanted_height, free_height))
+end
+
+function InspectorOverlay:postUpdateLayout()
+    self.subviews.items:scroll(0) -- don't stay scrolled past the end when the panel became taller
+end
+
+function InspectorOverlay:refresh(bld)
+    local items = self.subviews.items
+    -- setText() goes back to the first line; stay at the same line when the same building is refreshed
+    local scrolled_lines = self.bld_id == bld.id and items.start_line_num - 1 or 0
+    -- leave 3 columns for the scrollbar, like WrappedLabel
+    items:setText(get_items_text(bld, self.frame_body.width - 3))
+    self:updateLayout()
+    items:scroll(scrolled_lines)
+    self.bld_id = bld.id
     reset_inspector_flag = false
 end
 
 function InspectorOverlay:make_top_priority()
     require('plugins.buildingplan').makeTopPriority(dfhack.gui.getSelectedBuilding())
-    self:reset()
+    reset_inspector_flag = true
 end
 
 local RESUME_BUTTON_FRAME = {t=15, h=3, r=73, w=25}
@@ -130,18 +124,17 @@ function InspectorOverlay:onInput(keys)
     end
     if keys._MOUSE_L and mouse_is_over_resume_button(self.frame_parent_rect) then
         return true
-    elseif keys._MOUSE_L or keys._MOUSE_R or keys.LEAVESCREEN then
-        self:reset()
     end
     return InspectorOverlay.super.onInput(self, keys)
 end
 
 function InspectorOverlay:render(dc)
-    if not require('plugins.buildingplan').isPlannedBuilding(dfhack.gui.getSelectedBuilding(true)) then
+    local bld = dfhack.gui.getSelectedBuilding(true)
+    if not require('plugins.buildingplan').isPlannedBuilding(bld) then
         return
     end
-    if reset_inspector_flag then
-        self:reset()
+    if reset_inspector_flag or self.bld_id ~= bld.id then
+        self:refresh(bld)
     end
     InspectorOverlay.super.render(self, dc)
 end
