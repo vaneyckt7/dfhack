@@ -20,6 +20,10 @@ enabling or disabling autofarm.
 The farm plot information sheet also lists the biomes that the farm covers.
 Biomes that no crop can grow in, such as mountains, are marked in red with
 ``No crops``. This is shown whether or not autofarm is enabled.
+If you choose crops yourself, click ``plant this crop in all seasons`` on the
+farm plot information sheet (or press :kbd:`Ctrl`:kbd:`e`) to copy the crop of
+the season you are looking at to every other season that it can grow in. Seasons
+that it cannot grow in keep their current crop.
 
 Usage
 -----

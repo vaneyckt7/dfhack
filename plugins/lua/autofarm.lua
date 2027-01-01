@@ -16,12 +16,45 @@ local function farm_is_managed(farm)
         not autofarm_isFarmExcluded(farm.id)
 end
 
+-- while a farm is being built or removed, its info sheet shows the status of that job instead of the crops
+local function farm_shows_crops(farm)
+    return farm and farm:getBuildStage() == farm:getMaxBuildStage() and not dfhack.buildings.markedForRemoval(farm)
+end
+
+-- returns a list of the other seasons that the crop of the given season can grow in but is not yet planted in.
+-- the list is empty if the given season is fallow.
+local function get_seasons_to_plant(farm, season)
+    local seasons = {}
+    local plant_id = farm.plant_id[season]
+    local raw = df.plant_raw.find(plant_id)
+    if raw then
+        for other_season, other_plant_id in ipairs(farm.plant_id) do
+            if other_plant_id ~= plant_id and raw.flags[df.season[other_season]:upper()] then
+                table.insert(seasons, other_season)
+            end
+        end
+    end
+    return seasons
+end
+
+function plant_in_all_seasons(farm, season)
+    for _, other_season in ipairs(get_seasons_to_plant(farm, season)) do
+        farm.plant_id[other_season] = farm.plant_id[season]
+    end
+end
+
+-- on the farm plot info sheet, the selected sub tab is the season being shown
+local function get_shown_season()
+    return df.global.game.main_interface.view_sheets.active_sub_tab
+end
+
 --------------------------------
 -- FarmControlsOverlay
 --
 -- toggle strip shown on the farm plot info sheet: enables/disables autofarm
--- globally, marks the inspected farm as managed or manually controlled, and
--- provides a link to the autofarm configuration GUI
+-- globally, marks the inspected farm as managed or manually controlled,
+-- provides a link to the autofarm configuration GUI, and plants the crop of
+-- the shown season in the other seasons
 
 FarmControlsOverlay = defclass(FarmControlsOverlay, overlay.OverlayWidget)
 FarmControlsOverlay.ATTRS{
@@ -30,8 +63,9 @@ FarmControlsOverlay.ATTRS{
     version=3,
     default_enabled=true,
     viewscreens='dwarfmode/ViewSheets/BUILDING/FarmPlot',
-    frame={w=50, h=2},
+    frame={w=50, h=3},
     frame_background=gui.CLEAR_PEN,
+    visible=function() return farm_shows_crops(get_farm()) end,
 }
 
 function FarmControlsOverlay:init()
@@ -59,10 +93,24 @@ function FarmControlsOverlay:init()
             end,
         },
         widgets.TextButton{
-            frame={t=0, r=0, w=18, h=1},
+            frame={t=0, r=0, w=19, h=1},
             label='configure',
             key='CUSTOM_CTRL_C',
             on_activate=function() dfhack.run_script('gui/autofarm') end,
+        },
+        widgets.HotkeyLabel{
+            frame={t=2, l=0},
+            label='plant this crop in all seasons',
+            key='CUSTOM_CTRL_E',
+            enabled=function()
+                local farm = get_farm()
+                if not farm or (isEnabled() and farm_is_managed(farm)) then return false end
+                return #get_seasons_to_plant(farm, get_shown_season()) > 0
+            end,
+            on_activate=function()
+                local farm = get_farm()
+                if farm then plant_in_all_seasons(farm, get_shown_season()) end
+            end,
         },
     }
 end
@@ -98,8 +146,7 @@ FarmCoverOverlay.ATTRS{
     frame_background=gui.CLEAR_PEN,
     visible=function()
         local farm = get_farm()
-        return isEnabled() and farm_is_managed(farm) and
-            farm:getBuildStage() == farm:getMaxBuildStage()
+        return isEnabled() and farm_is_managed(farm) and farm_shows_crops(farm)
     end,
 }
 

@@ -59,6 +59,7 @@ Template for new versions:
 ## New Features
 - DFHack tool windows and overlays: hotkeys can now be hidden from labels and list items that you can also click, with ``:lua require('gui').HIDE_HOTKEYS = true`` (issue #3945)
 - `autofarm`: the farm plot information sheet now shows the biomes that the farm covers and warns if no crops can grow there (issue #4723)
+- `autofarm`: new ``plant this crop in all seasons`` button on the farm plot information sheet copies the crop of the shown season to the other seasons it can grow in (issue #4362)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
@@ -89,6 +90,7 @@ Template for new versions:
 - `fastdwarf`: fast mode 2 is now applied when a fort saved with it is loaded, and no longer stays on for the next fort, adventure, or arena
 - `buildingplan`: a planned building that gets its items from DF after you resume it no longer keeps counting as planned, which left it marked ``INVALID`` after it was built (issue #5204)
 - `buildingplan`: fixed a crash when a planned building has lost its construction job, e.g. after ``forbid all`` while a dwarf carries its item
+- `autofarm`: the controls on the farm plot information sheet no longer cover the status of a farm that is being built or removed, and the ``configure`` button is no longer cut off
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - `reveal`: ``unreveal`` in adventure mode now also hides the distant units and terrain that ``reveal`` made visible, and keeps the places the adventurer had already explored; ``revflood`` now works in adventure mode, to hide a map that was saved while revealed (issue #4554)
 - `suspendmanager`: now suspends stairs planned on a tree branch, twig, or floor that can only be reached from the stairs directly below; dwarves took these jobs and then stood still with the material forever (issue #4666)
