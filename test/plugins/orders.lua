@@ -261,6 +261,61 @@ function test.import_invalid_reaction_conditions()
     expect.eq(0, #get_last_order().item_conditions)
 end
 
+function test.import_removes_conditions_on_missing_orders()
+    local waiting_order = [[
+            {
+                "amount_left" : 1,
+                "amount_total" : 1,
+                "frequency" : "OneTime",
+                "id" : 0,
+                "job" : "ConstructTable",
+                "material" : "INORGANIC:IRON",
+                "order_conditions" :
+                [
+                    { "condition" : "Completed", "order" : 1 },
+                    { "condition" : "Activated", "order" : 2 }
+                ]
+            },
+            {
+                "amount_left" : 1,
+                "amount_total" : 1,
+                "frequency" : "OneTime",
+                "id" : 2,
+                "job" : "ConstructDoor",
+                "material" : "INORGANIC:IRON"
+            }]]
+    local function check_conditions(comment)
+        local orders = df.global.world.manager_orders.all
+        local waiting, target = orders[#orders-2], orders[#orders-1]
+        expect.eq(1, #waiting.order_conditions, comment)
+        expect.eq(target.id, waiting.order_conditions[0].order_id, comment)
+    end
+
+    check_import_success('[' .. waiting_order .. [[,
+            {
+                "amount_left" : 1,
+                "amount_total" : 1,
+                "frequency" : "OneTime",
+                "id" : 1,
+                "job" : "ConstructTable",
+                "material" : "INORGANIC:IRON",
+                "workshop_id" : 999999999
+            }
+        ]
+    ]], 'skipped order', 2)
+    check_conditions('skipped order')
+
+    -- an order that was there before the import keeps its conditions
+    local earlier = df.global.world.manager_orders.all[0]
+    earlier.order_conditions[0].order_id = 999
+
+    -- the orders before an invalid order stay in the list
+    local _, result = run_orders_import('[' .. waiting_order .. ', { "id" : 1, "job" : "xxx" }]')
+    expect.eq(CR_FAILURE, result)
+    check_conditions('invalid order')
+    expect.eq(1, #earlier.order_conditions)
+end
+
 function test.list()
     local output, status = dfhack.run_command_silent('orders', 'list')
     expect.eq(CR_OK, status)
