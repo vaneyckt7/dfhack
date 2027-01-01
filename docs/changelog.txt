@@ -122,6 +122,7 @@ Template for new versions:
 - ``widgets.List``, ``widgets.FilteredList``: ``setChoices`` now keeps the scroll position when no ``selected`` index is passed and no filter is set, instead of scrolling to the selected choice. If the selected index does not exist anymore, the last choice is selected (issue #2896)
 - ``widgets.List``: ``setSelected`` no longer scrolls if the choice is in view already, so clicking or double clicking a choice near the top or bottom edge works
 - ``dfhack.units.assignTrainer``: new optional ``training_job`` argument to train animals, including domesticated ones, for war or hunting
+- ``repeat-util``: functions that repeat in ``frames`` are now canceled when the world is unloaded, so they no longer run twice as often if they are scheduled again after a reload, and a name is no longer listed as scheduled after its timer was refused or its function raised an error
 
 ## Removed
 
