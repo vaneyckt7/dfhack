@@ -335,6 +335,7 @@ static void propagate_if_material_match(color_ostream& out, MapExtras::MapCache 
 
     if (des->bits.hidden && ((warm && is_warm(pos)) || (damp && is_damp(pos)))) {
         des->bits.dig = df::tile_dig_designation::Default;
+        des->bits.smooth = 0; // may have been set from a different vein beside this one
         occ->bits.dig_auto = true;
     }
 
@@ -346,6 +347,25 @@ static void propagate_if_material_match(color_ostream& out, MapExtras::MapCache 
         if (auto damp_mask = World::getPersistentTilemask(damp_config, block, true))
             damp_mask->setassignment(pos, true);
     }
+}
+
+static void smooth_aquifer_wall(const df::coord & pos) {
+    auto block = Maps::getTileBlock(pos);
+    if (!block)
+        return;
+
+    auto des = Maps::getTileDesignation(pos);
+    if (des->bits.dig || !is_aquifer(pos, des) || !isStoneMaterial(*Maps::getTileType(pos)))
+        return;
+
+    // the wall may already have a job to dig it out, or a smoothing job from another vein tile beside it
+    for (auto job : world->jobs.list) {
+        if (job->pos == pos)
+            return;
+    }
+
+    des->bits.smooth = 1;
+    block->flags.bits.designated = true;
 }
 
 static void do_autodig(color_ostream& out, bool warm, bool damp, const df::coord & pos) {
@@ -365,6 +385,14 @@ static void do_autodig(color_ostream& out, bool warm, bool damp, const df::coord
     propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord(-1,  1, 0));
     propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord( 0,  1, 0));
     propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord( 1,  1, 0));
+
+    if (damp) {
+        // aquifers do not leak diagonally. vein walls that will be dug are already designated above
+        smooth_aquifer_wall(pos + df::coord( 0, -1, 0));
+        smooth_aquifer_wall(pos + df::coord(-1,  0, 0));
+        smooth_aquifer_wall(pos + df::coord( 1,  0, 0));
+        smooth_aquifer_wall(pos + df::coord( 0,  1, 0));
+    }
 }
 
 static void process_taken_dig_job(color_ostream& out, const df::coord & pos) {
