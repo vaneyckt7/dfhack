@@ -16,6 +16,11 @@ local function farm_is_managed(farm)
         not autofarm_isFarmExcluded(farm.id)
 end
 
+-- while a farm is being built or removed, its info sheet shows the status of that job instead of the crops
+local function farm_shows_crops(farm)
+    return farm and farm:getBuildStage() == farm:getMaxBuildStage() and not dfhack.buildings.markedForRemoval(farm)
+end
+
 -- returns a list of the other seasons that the crop of the given season can grow in but is not yet planted in.
 -- the list is empty if the given season is fallow.
 local function get_seasons_to_plant(farm, season)
@@ -60,6 +65,7 @@ FarmControlsOverlay.ATTRS{
     viewscreens='dwarfmode/ViewSheets/BUILDING/FarmPlot',
     frame={w=50, h=3},
     frame_background=gui.CLEAR_PEN,
+    visible=function() return farm_shows_crops(get_farm()) end,
 }
 
 function FarmControlsOverlay:init()
@@ -87,7 +93,7 @@ function FarmControlsOverlay:init()
             end,
         },
         widgets.TextButton{
-            frame={t=0, r=0, w=18, h=1},
+            frame={t=0, r=0, w=19, h=1},
             label='configure',
             key='CUSTOM_CTRL_C',
             on_activate=function() dfhack.run_script('gui/autofarm') end,
@@ -140,8 +146,7 @@ FarmCoverOverlay.ATTRS{
     frame_background=gui.CLEAR_PEN,
     visible=function()
         local farm = get_farm()
-        return isEnabled() and farm_is_managed(farm) and
-            farm:getBuildStage() == farm:getMaxBuildStage()
+        return isEnabled() and farm_is_managed(farm) and farm_shows_crops(farm)
     end,
 }
 

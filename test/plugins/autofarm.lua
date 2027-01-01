@@ -129,3 +129,26 @@ function test.plant_in_all_seasons()
         expect_crops{-1, plump_helmet, -1, -1}
     end)
 end
+
+function test.overlays_shown_only_with_crops()
+    local plugin = require('plugins.autofarm')
+    -- the cover is only shown while autofarm is enabled
+    dfhack.run_command_silent('autofarm', 'enable')
+    for _, overlay in ipairs{plugin.FarmControlsOverlay{}, plugin.FarmCoverOverlay{}} do
+        local farm = df.building_farmplotst:new()
+        dfhack.with_finalize(function() farm:delete() end, function()
+            mock.patch(dfhack.gui, 'getSelectedBuilding', mock.func(farm), function()
+                farm:setBuildStage(0)
+                expect.false_(overlay.visible())
+                farm:setBuildStage(farm:getMaxBuildStage())
+                expect.true_(overlay.visible())
+                mock.patch(dfhack.buildings, 'markedForRemoval', mock.func(true), function()
+                    expect.false_(overlay.visible())
+                end)
+            end)
+        end)
+        mock.patch(dfhack.gui, 'getSelectedBuilding', mock.func(nil), function()
+            expect.false_(overlay.visible())
+        end)
+    end
+end
