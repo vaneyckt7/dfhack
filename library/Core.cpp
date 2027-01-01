@@ -1672,15 +1672,17 @@ int Core::Update()
 // Threads that ask more than a few milliseconds after the start of this wait run after the next update
 void Core::runWaitingTools(CoreSuspenderBase& main_suspend)
 {
+    std::unique_lock guard{waitMutex};
     if (toolCount == 0)
         return;
     waitStart = std::chrono::steady_clock::now();
     main_suspend.unlock();
-    while (const size_t count = toolCount)
-        toolCount.wait(count);
+    waitChanged.wait(guard, [&] { return toolCount == 0; });
+    guard.unlock();
     main_suspend.lock();
+    guard.lock();
     waitStart = std::chrono::steady_clock::time_point{};
-    waitStart.notify_all();
+    waitChanged.notify_all();
 }
 
 extern bool buildings_do_onupdate;

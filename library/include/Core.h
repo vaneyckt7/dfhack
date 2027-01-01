@@ -34,6 +34,7 @@ distribution.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -360,9 +361,13 @@ namespace DFHack
          */
         std::recursive_timed_mutex CoreSuspendMutex;
         std::atomic<std::thread::id> ownerThread;
-        std::atomic<size_t> toolCount;      // threads that want or have the core
+        std::mutex waitMutex;               // held to read or change the next two
+        size_t toolCount;                   // threads that want or have the core
         // when the game started to wait for these threads, or zero while it does not wait
-        std::atomic<std::chrono::steady_clock::time_point> waitStart;
+        std::chrono::steady_clock::time_point waitStart;
+        // toolCount became zero, or waitStart changed. Not std::atomic::wait: in some versions
+        // of Wine that is missing and ends the program
+        std::condition_variable waitChanged;
         std::atomic<bool> shutdown;
         //! \}
 
@@ -451,7 +456,7 @@ namespace DFHack
      * - Startup setups Core::SuspendMutex to unlocked states
      * - Core::Init locks Core::SuspendMutex until the thread exits or that thread
      *   calls Core::Shutdown or Core::~Core.
-     * - Other thread request core suspend by atomic incrementation of Core::toolCount
+     * - Other thread request core suspend by incrementing Core::toolCount
      *   and then locking Core::CoreSuspendMutex. After locking CoreSuspendMutex
      *   success callers exchange their std::thread::id to Core::ownerThread.
      * - Core::Update() makes sure that queued tools are run when it calls
@@ -496,10 +501,14 @@ namespace DFHack
 
         void lock()
         {
-            const auto wait_start = core.waitStart.load();
-            if (is_too_late(wait_start))
-                core.waitStart.wait(wait_start);
-            inc_tool_count();
+            {
+                std::unique_lock guard{core.waitMutex};
+                if (is_too_late())
+                    core.waitChanged.wait(guard, [&, wait_start = core.waitStart] {
+                        return core.waitStart != wait_start;
+                    });
+                ++core.toolCount;
+            }
             parent_t::lock();
         }
 
@@ -516,47 +525,48 @@ namespace DFHack
                 }
                 return true;
             };
-            const auto wait_start = core.waitStart.load();
-            if (is_too_late(wait_start) && !wait_until([&] { return core.waitStart.load() != wait_start; }))
+            const auto add_tool = [&] {
+                std::lock_guard guard{core.waitMutex};
+                if (is_too_late())
+                    return false;
+                ++core.toolCount;
+                return true;
+            };
+            if (!wait_until(add_tool))
                 return false;
-            inc_tool_count();
             if (wait_until([&] { return parent_t::try_lock(); }))
                 return true;
-            dec_tool_count();
+            remove_tool();
             return false;
         }
 
         void unlock()
         {
             parent_t::unlock();
-            dec_tool_count();
+            remove_tool();
         }
 
-        // true if the game only waits for the threads that asked before this one
-        bool is_too_late(std::chrono::steady_clock::time_point wait_start)
+        // true if the game only waits for the threads that asked before this one.
+        // Needs Core::waitMutex.
+        bool is_too_late()
         {
             using namespace std::chrono;
             // the first milliseconds are for a thread that asks many times in a row, such as a command file
-            return wait_start != steady_clock::time_point{} && !core.isSuspended() &&
-                steady_clock::now() - wait_start > milliseconds(5);
+            return core.waitStart != steady_clock::time_point{} && !core.isSuspended() &&
+                steady_clock::now() - core.waitStart > milliseconds(5);
         }
 
-        void inc_tool_count()
+        void remove_tool()
         {
-            ++core.toolCount;
-        }
-
-        void dec_tool_count()
-        {
+            std::lock_guard guard{core.waitMutex};
             // The main thread can continue when no other thread wants the core
             if (--core.toolCount == 0)
-                core.toolCount.notify_one();
+                core.waitChanged.notify_all();
         }
     };
 
     /*!
-     * ConditionalCoreSuspender attempts to acquire a CoreSuspender, but will fail if doing so
-     * would cause a thread wait. The caller can determine if the suspender was acquired by casting
+     * ConditionalCoreSuspender tries to acquire a CoreSuspender for at most 500 ms. The caller can determine if the suspender was acquired by casting
      * the created object to bool:
      *     ConditionalCoreSuspender suspend;
      *     if (suspend) {
