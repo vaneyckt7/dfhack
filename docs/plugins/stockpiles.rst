@@ -121,6 +121,12 @@ like autotrade, automelt, or autotrain. There are also buttons along the top fra
 - configuring advanced settings for the stockpile, such as whether automelt
   will melt masterworks
 
+When you rename a stockpile while the panel is enabled and there are saved
+settings with the same name, you will be asked if you want to import them. Case,
+spaces, and punctuation are ignored, so a stockpile named ``Pig iron bars``
+matches ``library/pigironbars``. If you close the panel without pressing
+:kbd:`Enter`, you will be asked the next time you select the stockpile.
+
 .. _stockpiles-library:
 
 The stockpiles settings library

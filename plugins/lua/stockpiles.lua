@@ -298,6 +298,33 @@ local function do_stockpile_export()
     do_export(function() return {id=sp and sp.id} end)
 end
 
+-- ignore case, spaces, and punctuation so that "Pig iron bars" matches pigironbars and "Cat food" matches cat_food
+local function normalize_for_match(name)
+    return (name:gsub('[%s%p]', ''):lower())
+end
+
+function get_matching_settings_files(sp_name)
+    local wanted = normalize_for_match(sp_name)
+    local matches = {}
+    if wanted == '' then return matches end
+    list_settings_files({}, function(fname)
+        local short_name = fname:gsub('^library/', '')
+        if normalize_for_match(short_name) == wanted and not short_name:find(BAD_FILENAME_REGEX) then
+            table.insert(matches, fname)
+        end
+    end)
+    return matches
+end
+
+local function offer_matching_import(sp)
+    local id, choices = sp.id, get_matching_settings_files(sp.name)
+    if #choices == 0 then return end
+    dialogs.showListPrompt('Import Stockpile Settings?',
+        ('Saved settings match the name "%s".\nSelect one to replace the settings of this stockpile:'):format(sp.name),
+        COLOR_WHITE, choices,
+        function(_, choice) import_settings(choice.text, {id=id}) end)
+end
+
 local function get_route_target()
     local hsc = df.global.game.main_interface.hauling_stop_conditions
     return {route_id=hsc.route_id, stop_id=hsc.stop_id}
@@ -453,6 +480,7 @@ StockpilesOverlay.ATTRS{
 
 function StockpilesOverlay:init()
     self.minimized = false
+    self.old_names = {} -- stockpile id -> name before the player started to rename it
 
     local function is_expanded()
         return not self.minimized
@@ -565,9 +593,22 @@ function StockpilesOverlay:overlay_onupdate()
     self.cur_stockpile = nil
 end
 
+-- offers matching saved settings once the player has finished typing a new name
+function StockpilesOverlay:checkRename(sp)
+    local old_name = self.old_names[sp.id]
+    if df.global.game.main_interface.entering_building_name then
+        self.old_names[sp.id] = old_name or sp.name
+    elseif old_name then
+        self.old_names[sp.id] = nil
+        if old_name ~= sp.name then offer_matching_import(sp) end
+    end
+end
+
 function StockpilesOverlay:onRenderFrame()
     local sp = dfhack.gui.getSelectedStockpile(true)
-    if sp and self.cur_stockpile ~= sp then
+    if not sp then return end
+    self:checkRename(sp)
+    if self.cur_stockpile ~= sp then
         local config = logistics.logistics_getStockpileConfigs(sp.stockpile_number)[1]
         self.subviews.melt:setOption(config.melt == 1)
         self.subviews.trade:setOption(config.trade == 1)
