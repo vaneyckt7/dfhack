@@ -79,6 +79,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``repeat-util``: functions that repeat in ``frames`` are now canceled when the world is unloaded, so they no longer run twice as often if they are scheduled again after a reload, and a name is no longer listed as scheduled after its timer was refused or its function raised an error
 
 ## Removed
 
