@@ -200,3 +200,48 @@ function test.no_input_loop_in_children_of_focus_owner()
     test_children({0}, grandparent)
     test_children({1}, parent)
 end
+
+function test.dim_borders_of_unfocused_zscreen()
+    local widgets = require('gui.widgets')
+    local screen = gui.ZScreen{}
+    screen:addviews{
+        widgets.Panel{
+            frame={l=0, t=0, w=20, h=10},
+            frame_style=gui.FRAME_WINDOW,
+            subviews={
+                widgets.Panel{frame={l=0, t=0, w=5, h=3}, frame_style=gui.FRAME_INTERIOR},
+                widgets.Divider{frame={l=0, t=4, h=1}, frame_style_r=false},
+            },
+        },
+    }
+    screen:show()
+    dfhack.with_finalize(function() screen:dismiss() end, function()
+        local function expect_border_color(color)
+            screen:onRender()
+            -- window corner, inner panel corner, divider junction, divider line
+            for _,pos in ipairs{{x=0, y=0}, {x=1, y=1}, {x=1, y=5}, {x=2, y=5}} do
+                local pen = dfhack.screen.readTile(pos.x, pos.y)
+                expect.eq(color, pen.fg + (pen.bold and 8 or 0), ('color at %d, %d'):format(pos.x, pos.y))
+            end
+        end
+        expect_border_color(COLOR_GREY)
+        screen.defocused = true
+        expect_border_color(COLOR_DARKGREY)
+        screen:raise()
+        expect_border_color(COLOR_GREY)
+    end)
+end
+
+function test.get_border_pen()
+    local pen = dfhack.pen.parse{ch='x', fg=COLOR_GREY, bg=COLOR_BLUE, tile=5}
+    expect.eq(pen, gui.get_border_pen(pen, false))
+    expect.nil_(gui.get_border_pen(nil, true))
+
+    local inactive_pen = gui.get_border_pen(pen, true)
+    expect.eq(COLOR_DARKGREY, inactive_pen.tile_fg)
+    expect.eq(COLOR_BLUE, inactive_pen.bg)
+    expect.eq(5, inactive_pen.tile)
+    -- the original pen may be shared, so it must not change
+    expect.eq(COLOR_GREY, pen.fg)
+    expect.nil_(pen.tile_fg)
+end

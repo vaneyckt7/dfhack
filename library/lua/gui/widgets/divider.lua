@@ -51,7 +51,7 @@ local function divider_get_junction_pen(self, edge_name)
     if type(frame_style) == 'function' then
         frame_style = frame_style()
     end
-    return frame_style[pen_name]
+    return gui.get_border_pen(frame_style[pen_name], gui.is_unfocused(self))
 end
 
 ---@param dc gui.Painter
@@ -60,9 +60,10 @@ function Divider:onRenderBody(dc)
     if type(style) == 'function' then
         style = style()
     end
+    local inactive = gui.is_unfocused(self)
 
     if rect.height == 1 and rect.width == 1 then
-        dc:seek(0, 0):char(nil, style.x_frame_pen)
+        dc:seek(0, 0):char(nil, gui.get_border_pen(style.x_frame_pen, inactive))
     elseif rect.width == 1 then
         local fill_start, fill_end = 0, rect.height-1
         if self.frame_style_t ~= false then
@@ -73,7 +74,7 @@ function Divider:onRenderBody(dc)
             fill_end = rect.height-2
             dc:seek(0, rect.height-1):char(nil, divider_get_junction_pen(self, 'b'))
         end
-        dc:fill(0, fill_start, 0, fill_end, style.v_frame_pen)
+        dc:fill(0, fill_start, 0, fill_end, gui.get_border_pen(style.v_frame_pen, inactive))
     else
         local fill_start, fill_end = 0, rect.width-1
         if self.frame_style_l ~= false then
@@ -84,7 +85,7 @@ function Divider:onRenderBody(dc)
             fill_end = rect.width-2
             dc:seek(rect.width-1, 0):char(nil, divider_get_junction_pen(self, 'r'))
         end
-        dc:fill(fill_start, 0, fill_end, 0, style.h_frame_pen)
+        dc:fill(fill_start, 0, fill_end, 0, gui.get_border_pen(style.h_frame_pen, inactive))
     end
 end
 
