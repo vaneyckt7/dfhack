@@ -25,7 +25,7 @@ System dependencies
 -------------------
 
 
-* CMake (v3.21 or newer is recommended)
+* CMake (v3.21 or newer)
 * build system (e.g. gcc & ninja, or Visual Studio)
 * Perl 5 (for code generation)
   * XML::LibXML

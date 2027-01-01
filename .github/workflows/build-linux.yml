@@ -67,6 +67,9 @@ on:
       gcc-ver:
         type: string
         default: "11"
+      oldest-deps:
+        type: boolean
+        default: false
 
 jobs:
   build-linux64:
@@ -89,8 +92,26 @@ jobs:
         if: inputs.stonesense
         run: sudo apt-get install libgl-dev
       - name: Install doc dependencies
-        if: inputs.docs
+        if: inputs.docs && !inputs.oldest-deps
         run: pip install 'sphinx'
+      # CMake: the highest cmake_minimum_required of our CMakeLists.txt files. Sphinx: needs_sphinx in conf.py.
+      # The other pins are versions that work with that Sphinx. Perl is the one that comes with this Ubuntu LTS.
+      - name: Install oldest supported CMake and Sphinx
+        if: inputs.oldest-deps
+        run: |
+          pip install \
+              'cmake==3.21.*' \
+              'sphinx==3.4.3' \
+              'docutils<0.17' \
+              'jinja2<3.1' \
+              'setuptools<81' \
+              'sphinxcontrib-applehelp<1.0.5' \
+              'sphinxcontrib-devhelp<1.0.3' \
+              'sphinxcontrib-htmlhelp<2.0.2' \
+              'sphinxcontrib-qthelp<1.0.4' \
+              'sphinxcontrib-serializinghtml<1.1.6'
+          cmake --version | grep -F 'version 3.21.'
+          sphinx-build --version | grep -F ' 3.4.3'
       - name: Clone DFHack
         uses: actions/checkout@v4
         with:
