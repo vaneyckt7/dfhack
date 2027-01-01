@@ -63,6 +63,34 @@ function test.tiles_clear()
     end)
 end
 
+function test.burrow_by_numeric_id()
+    with_burrow(function(b)
+        local function fill()
+            burrow.parse_commandline('tiles', 'box-add', b.name, '10,10,120', '12,12,120')
+            expect.true_(assigned(b, 10, 10, 120))
+        end
+
+        fill()
+        burrow.parse_commandline('tiles', 'clear', b.id .. 'x')
+        burrow.parse_commandline('tiles', 'clear', ('%d'):format(b.id + (1 << 32)))
+        expect.true_(assigned(b, 10, 10, 120), 'neither is the ID of the burrow')
+        burrow.parse_commandline('tiles', 'clear', tostring(b.id))
+        expect.false_(assigned(b, 10, 10, 120))
+
+        -- a name that is a number comes before the ID, unless the ID is given as a Lua number
+        fill()
+        with_burrow(function(named)
+            burrow.parse_commandline('tiles', 'clear', named.name)
+            expect.true_(assigned(b, 10, 10, 120))
+            burrow.burrow_tiles_add(named, {b.id})
+            expect.true_(assigned(named, 10, 10, 120))
+            burrow.burrow_tiles_clear{b.id}
+            expect.false_(assigned(b, 10, 10, 120))
+            expect.true_(assigned(named, 10, 10, 120))
+        end, tostring(b.id))
+    end)
+end
+
 function test.tiles_add_copies_from_other_burrow()
     with_burrow(function(src)
         burrow.parse_commandline('tiles', 'box-add', src.name, '20,20,120', '21,21,120')

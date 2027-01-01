@@ -252,14 +252,17 @@ static bool get_bounds(lua_State *L, int idx, df::coord &pos1, df::coord &pos2) 
 }
 
 static df::burrow* get_burrow(lua_State *L, int idx) {
-    df::burrow *burrow = NULL;
     if (lua_isuserdata(L, idx))
-        burrow = Lua::GetDFObject<df::burrow>(L, idx);
-    else if (lua_isstring(L, idx))
-        burrow = Burrows::findByName(luaL_checkstring(L, idx), true);
-    else if (lua_isinteger(L, idx))
-        burrow = df::burrow::find(luaL_checkinteger(L, idx));
-    return burrow;
+        return Lua::GetDFObject<df::burrow>(L, idx);
+    // lua_isstring is also true for numbers
+    if (lua_type(L, idx) == LUA_TSTRING) {
+        if (auto burrow = Burrows::findByName(lua_tostring(L, idx), true))
+            return burrow;
+    }
+    // IDs typed on the commandline are strings; lua_tointegerx only accepts a string if all of it is a number
+    int is_int = 0;
+    lua_Integer id = lua_tointegerx(L, idx, &is_int);
+    return is_int && id == int32_t(id) ? df::burrow::find(id) : NULL;
 }
 
 static void copyTiles(df::burrow *target, df::burrow *source, bool enable) {
@@ -401,7 +404,8 @@ static void tiles_set_add_remove(lua_State *L, bool do_set, bool enable) {
 
     lua_pushnil(L);   // first key
     while (lua_next(L, 2)) {
-        if (!lua_isstring(L, -1) || !setTilesByKeyword(target, luaL_checkstring(L, -1), enable)) {
+        // luaL_checkstring would turn a numeric ID into a string
+        if (lua_type(L, -1) != LUA_TSTRING || !setTilesByKeyword(target, luaL_checkstring(L, -1), enable)) {
             if (auto burrow = get_burrow(L, -1))
                 copyTiles(target, burrow, enable);
         }

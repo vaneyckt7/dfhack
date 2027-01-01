@@ -29,7 +29,8 @@ The burrows can be referenced by name or by the internal numeric burrow ID. If
 referenced by name, the first burrow that matches the name (case sensitive)
 will be targeted. If a burrow name ends in ``+`` (to indicate that it should be
 auto-expanded), the final ``+`` does not need to be specified on the
-commandline.
+commandline. A number is only taken as an ID if no burrow has that number as its
+name. IDs start at 0, so the unnamed burrow that is shown as "Burrow 1" has ID 0.
 
 For ``set``, ``add``, or ``remove`` commands, instead of a burrow, you can
 specify one of the following all-caps keywords:
