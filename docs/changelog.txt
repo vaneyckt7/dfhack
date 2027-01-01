@@ -87,6 +87,8 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``widgets.List``, ``widgets.FilteredList``: ``setChoices`` now keeps the scroll position when no ``selected`` index is passed and no filter is set, instead of scrolling to the selected choice. If the selected index does not exist anymore, the last choice is selected (issue #2896)
+- ``widgets.List``: ``setSelected`` no longer scrolls if the choice is in view already, so clicking or double clicking a choice near the top or bottom edge works
 
 ## Removed
 
