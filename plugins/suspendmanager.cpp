@@ -10,6 +10,7 @@
 #include "modules/Maps.h"
 #include "modules/World.h"
 
+#include "df/block_square_event_designation_priorityst.h"
 #include "df/building.h"
 #include "df/construction_type.h"
 #include "df/coord.h"
@@ -24,6 +25,7 @@
 #include "df/tile_occupancy.h"
 #include "df/world.h"
 
+#include <algorithm>
 #include <bitset>
 #include <functional>
 #include <numeric>
@@ -56,6 +58,7 @@ static PersistentDataItem config;
 enum ConfigValues {
     CONFIG_IS_ENABLED = 0,
     CONFIG_PREVENT_BLOCKING = 1,
+    CONFIG_RAISE_PRIORITY = 2,
 };
 
 
@@ -311,6 +314,31 @@ private:
             }
         }
         return false;
+    }
+
+    // Give the tiles under the building designation priority 1. DF also reads this for smooth/engrave/carve jobs
+    // that it already created from the designations, so those get done before others.
+    static void raiseDesignationPriority(df::building *building) {
+        CHECK_NULL_POINTER(building);
+        for (auto x = building->x1; x <= building->x2; ++x) {
+            for (auto y = building->y1; y <= building->y2; ++y) {
+                auto block = Maps::getTileBlock(x,y,building->z);
+                if (!block)
+                    continue;
+                vector<df::block_square_event_designation_priorityst *> events;
+                Maps::SortBlockEvents(block, 0, 0, 0, 0, 0, 0, 0, &events);
+                if (events.empty()) {
+                    // keep the block's other tiles at the default priority: a 0 would put them first
+                    auto event = df::allocate<df::block_square_event_designation_priorityst>();
+                    for (auto &column : event->priority)
+                        std::ranges::fill(column, 4000);
+                    block->block_events.push_back(event);
+                    events.push_back(event);
+                }
+                auto &priority = events[0]->priority[x & 15][y & 15];
+                priority = std::min(priority, 1000);
+            }
+        }
     }
 
     static bool suitableToMoveItemTo(df::coord pos) {
@@ -702,6 +730,7 @@ private:
 
 public:
     bool prevent_blocking = true;
+    bool raise_priority = false;
 
     // gather some statistics about the last call to do_cycle()
     string getStatus (color_ostream &out) {
@@ -793,6 +822,11 @@ public:
 
         for (auto job : df::global::world->jobs.list | std::views::filter(isSuspendableJob))
         {
+            if (raise_priority && tryGetReason(job,reason) && reason == Reason::ERASE_DESIGNATION) {
+                if (auto building = Job::getHolder(job))
+                    raiseDesignationPriority(building);
+            }
+
             if (job->flags.bits.suspend && !suspensions.contains(job->id)) {
                 unsuspend(job); // suspended for no reason
                 ++num_unsuspend;
@@ -925,9 +959,11 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
 
     is_enabled = config.get_bool(CONFIG_IS_ENABLED);
     suspendmanager_instance->prevent_blocking = config.get_bool(CONFIG_PREVENT_BLOCKING);
-    DEBUG(control,out).print("loading persisted state: enabled is {} / prevent_blocking is {}\n",
+    suspendmanager_instance->raise_priority = config.get_bool(CONFIG_RAISE_PRIORITY);
+    DEBUG(control,out).print("loading persisted state: enabled is {} / prevent_blocking is {} / raise_priority is {}\n",
                             is_enabled ? "true" : "false",
-                            suspendmanager_instance->prevent_blocking ? "true" : "false");
+                            suspendmanager_instance->prevent_blocking ? "true" : "false",
+                            suspendmanager_instance->raise_priority ? "true" : "false");
     if(is_enabled) {
         DEBUG(control,out).print("registering job event handlers\n");
         EventManager::registerListener(EventManager::EventType::JOB_COMPLETED, *eventhandler_instance);
@@ -969,6 +1005,8 @@ static command_result do_command(color_ostream &out, vector<string> &parameters)
                 "{} is enabled {} suspending blocking jobs\n", plugin_name,
                 suspendmanager_instance->prevent_blocking ? "and" : "but not");
         }
+        if (suspendmanager_instance->raise_priority)
+            out.print("raising the priority of designations that planned buildings wait for\n");
         return CR_OK;
     } else if (parameters[0] == "now") {
         do_cycle(out);
@@ -977,13 +1015,14 @@ static command_result do_command(color_ostream &out, vector<string> &parameters)
         return plugin_enable(out,true);
     } else if (parameters[0] == "disable") {
         return plugin_enable(out,false);
-    } else if (parameters.size() == 3 && parameters[0] == "set" && parameters[1] == "preventblocking") {
-        if (parameters[2] == "true") {
-            suspendmanager_instance->prevent_blocking = true;
-            config.set_bool(CONFIG_PREVENT_BLOCKING, true);
-        } else if (parameters[2] == "false") {
-            suspendmanager_instance->prevent_blocking = false;
-            config.set_bool(CONFIG_PREVENT_BLOCKING, false);
+    } else if (parameters.size() == 3 && parameters[0] == "set" && (parameters[2] == "true" || parameters[2] == "false")) {
+        bool value = parameters[2] == "true";
+        if (parameters[1] == "preventblocking") {
+            suspendmanager_instance->prevent_blocking = value;
+            config.set_bool(CONFIG_PREVENT_BLOCKING, value);
+        } else if (parameters[1] == "raisepriority") {
+            suspendmanager_instance->raise_priority = value;
+            config.set_bool(CONFIG_RAISE_PRIORITY, value);
         } else
             return CR_WRONG_USAGE;
         if (is_enabled) {
