@@ -1,6 +1,8 @@
 config.mode = 'fortress'
 config.target = 'reveal'
 
+local mock = require('test_util.mock')
+
 -- reveal/unreveal mutate every map block's hidden flag, and the plugin
 -- force-pauses the game while the map is revealed. Every test that reveals
 -- must unreveal in a finalize so a failed check can't leave the game
@@ -74,5 +76,43 @@ function test.revtoggle_toggles()
         _, status = dfhack.run_command_silent('revtoggle')
         expect.eq(CR_OK, status)
         expect.eq(before, count_hidden())
+    end)
+end
+
+local function get_known_tiles(block)
+    local tiles = {}
+    for x = 0, 15 do
+        for y = 0, 15 do
+            local tile = block.designation[x][y]
+            table.insert(tiles, {tile.hidden, tile.pile, block.fog_of_war[x][y]})
+        end
+    end
+    return tiles
+end
+
+function test.adventure_unreveal_restores_known_tiles()
+    local blocks = df.global.world.map.map_blocks
+    local block = blocks[#blocks-1]
+    local tile, glyphs = block.designation[0][0], block.fog_of_war[0]
+
+    -- one hidden tile, one shown tile, and one tile that the adventurer remembers
+    mock.patch({
+        {tile, 'hidden', true},
+        {block.designation[0][1], 'hidden', false},
+        {glyphs, 2, 7},
+        {df.global, 'gametype', df.game_type.ADVENTURE_MAIN},
+    }, function()
+        dfhack.with_finalize(ensure_unrevealed, function()
+            local before = get_known_tiles(block)
+
+            local _, status = dfhack.run_command_silent('reveal')
+            expect.eq(CR_OK, status)
+            expect.false_(tile.hidden)
+            glyphs[3] = 9 -- DF fills this while the map is revealed
+
+            _, status = dfhack.run_command_silent('unreveal')
+            expect.eq(CR_OK, status)
+            expect.table_eq(before, get_known_tiles(block))
+        end)
     end)
 end
