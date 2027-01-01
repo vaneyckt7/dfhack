@@ -4,7 +4,6 @@
 #include "PluginLua.h"
 
 #include "modules/Buildings.h"
-#include "modules/EventManager.h"
 #include "modules/Gui.h"
 #include "modules/Units.h"
 #include "modules/World.h"
@@ -12,15 +11,20 @@
 #include "df/army.h"
 #include "df/army_controller.h"
 #include "df/building_civzonest.h"
+#include "df/entity_position.h"
+#include "df/entity_position_assignment.h"
+#include "df/historical_entity.h"
 #include "df/historical_figure.h"
 #include "df/historical_figure_info.h"
 #include "df/histfig_hf_link.h"
+#include "df/plotinfost.h"
 #include "df/state_profilest.h"
 #include "df/unit.h"
 #include "df/world.h"
 
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using std::pair;
@@ -34,12 +38,12 @@ using namespace DFHack;
 DFHACK_PLUGIN("preserve-rooms");
 DFHACK_PLUGIN_IS_ENABLED(is_enabled);
 
+REQUIRE_GLOBAL(plotinfo);
 REQUIRE_GLOBAL(world);
 
 namespace DFHack {
     DBG_DECLARE(preserverooms, control, DebugCategory::LINFO);
     DBG_DECLARE(preserverooms, cycle, DebugCategory::LINFO);
-    DBG_DECLARE(preserverooms, event, DebugCategory::LINFO);
 }
 
 static const string CONFIG_KEY = string(plugin_name) + "/config";
@@ -69,7 +73,6 @@ static const int32_t CYCLE_TICKS = 109;
 static int32_t cycle_timestamp = 0;  // world->frame_counter at last cycle
 
 static command_result do_command(color_ostream &out, vector<string> &parameters);
-static void on_new_active_unit(color_ostream& out, void* data);
 static void do_cycle(color_ostream &out);
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector <PluginCommand> &commands) {
@@ -82,16 +85,7 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector <Plugin
 }
 
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
-    static EventManager::EventHandler new_unit_handler(plugin_self, on_new_active_unit, CYCLE_TICKS);
-
-    if (enable != is_enabled) {
-        is_enabled = enable;
-        if (enable)
-            EventManager::registerListener(EventManager::EventType::UNIT_NEW_ACTIVE, new_unit_handler);
-        else
-            EventManager::unregisterAll(plugin_self);
-    }
-
+    is_enabled = enable;
     DEBUG(control, out).print("now {}\n", is_enabled ? "enabled" : "disabled");
     return CR_OK;
 }
@@ -284,11 +278,6 @@ static command_result do_command(color_ostream &out, vector<string> &parameters)
 // cycle logic
 //
 
-static bool is_noble_zone(int32_t zone_id, const string & code) {
-    auto it = noble_zones.find(zone_id);
-    return it != noble_zones.end() && it->second[0] == code;
-}
-
 static int32_t get_spouse_hfid(color_ostream &out, df::historical_figure *hf) {
     for (auto link : hf->histfig_links) {
         if (link->getType() == df::histfig_hf_link_type::SPOUSE)
@@ -297,17 +286,32 @@ static int32_t get_spouse_hfid(color_ostream &out, df::historical_figure *hf) {
     return -1;
 }
 
-static vector<int32_t> get_spouse_ids(color_ostream &out, const vector<df::unit *> units) {
-    vector<int32_t> spouse_ids;
-    for (auto unit : units) {
-        auto hf = df::historical_figure::find(unit->hist_figure_id);
-        if (!hf)
+// includes holders who are away and whose unit DF has unloaded
+static vector<df::historical_figure *> get_role_holders(const string & code) {
+    vector<df::historical_figure *> holders;
+    for (int32_t entity_id : {plotinfo->civ_id, plotinfo->group_id}) {
+        auto entity = df::historical_entity::find(entity_id);
+        if (!entity)
             continue;
-        auto spouse_hf = df::historical_figure::find(get_spouse_hfid(out, hf));
-        if (spouse_hf)
-            spouse_ids.push_back(spouse_hf->unit_id);
+        for (auto assignment : entity->positions.assignments) {
+            auto position = binsearch_in_vector(entity->positions.own, assignment->position_id);
+            if (!position || position->code != code)
+                continue;
+            if (auto hf = df::historical_figure::find(assignment->histfig))
+                holders.push_back(hf);
+        }
     }
-    return spouse_ids;
+    return holders;
+}
+
+// also true for a spouse's room if spouses share rooms of that type
+static bool has_room(color_ostream &out, df::historical_figure *hf, df::building_civzonest *zone) {
+    if (zone->assigned_unit_id == -1)
+        return false;
+    if (hf->unit_id == zone->assigned_unit_id)
+        return true;
+    auto spouse_hf = df::historical_figure::find(get_spouse_hfid(out, hf));
+    return spouse_hf && zone->canUseSpouseRoom() && spouse_hf->unit_id == zone->assigned_unit_id;
 }
 
 static void assign_nobles(color_ostream &out) {
@@ -315,31 +319,25 @@ static void assign_nobles(color_ostream &out) {
         auto zone = virtual_cast<df::building_civzonest>(df::building::find(zone_id));
         if (!zone)
             continue;
-        auto owner = Buildings::getOwner(zone);
         bool assigned = false;
         for (auto it = group_codes.rbegin(); it != group_codes.rend(); it++) {
             auto code = *it;
-            vector<df::unit *> units;
-            Units::getUnitsByNobleRole(units, code);
+            auto holders = get_role_holders(code);
             // if zone is already assigned to a proper unit (or their spouse), skip
-            if (linear_index(units, owner) >= 0 ||
-                linear_index(get_spouse_ids(out, units), zone->assigned_unit_id) >= 0)
-            {
+            if (std::ranges::any_of(holders, [&](auto hf){ return has_room(out, hf, zone); })) {
                 assigned = true;
                 break;
             }
             // assign to a relevant noble that does not already have a registered zone of this type assigned
-            for (auto unit : units) {
-                if (!Units::isCitizen(unit, true))
+            for (auto hf : holders) {
+                auto unit = df::unit::find(hf->unit_id);
+                if (!unit || !Units::isCitizen(unit, true))
                     continue;
-                bool found = false;
-                for (auto owned_zone : unit->owned_buildings) {
-                    if (owned_zone->type == zone->type && is_noble_zone(owned_zone->id, group_codes[0])) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (found)
+                // ask the rooms: a unit can forget that it owns a room (see fix/ownership)
+                if (std::ranges::any_of(noble_zones, [&](auto & entry){
+                    auto other = virtual_cast<df::building_civzonest>(df::building::find(entry.first));
+                    return other && other->type == zone->type && entry.second[0] == group_codes[0] && has_room(out, hf, other);
+                }))
                     continue;
                 zone->spec_sub_flag.bits.active = true;
                 Buildings::setOwner(zone, unit);
@@ -361,26 +359,17 @@ static void assign_nobles(color_ostream &out) {
     }
 }
 
-static bool scrub_id_from_entries(int32_t id, int32_t key, unordered_map<int32_t, vector<int32_t>> & entries) {
-    auto it = entries.find(key);
-    if (it == entries.end())
-        return false;
-    auto & entry_ids = it->second;
-    vector_erase_at(entry_ids, linear_index(entry_ids, id));
-    if (entry_ids.empty()) {
-        entries.erase(it);
-        return true;
-    }
-    return false;
-}
-
 // clear the reservation for a zone
 static void clear_reservation(color_ostream &out, int32_t zone_id, df::building_civzonest * zone = NULL) {
     auto it = reserved_zones.find(zone_id);
     if (it == reserved_zones.end())
         return;
-    for (int32_t hfid : it->second)
-        scrub_id_from_entries(zone_id, hfid, pending_reassignment);
+    for (int32_t hfid : it->second) {
+        auto & zone_ids = pending_reassignment[hfid];
+        vector_erase_at(zone_ids, linear_index(zone_ids, zone_id));
+        if (zone_ids.empty())
+            pending_reassignment.erase(hfid);
+    }
     reserved_zones.erase(zone_id);
     if (!zone)
         zone = virtual_cast<df::building_civzonest>(df::building::find(zone_id));
@@ -388,33 +377,38 @@ static void clear_reservation(color_ostream &out, int32_t zone_id, df::building_
         zone->spec_sub_flag.bits.active = true;
 }
 
+static bool is_expected_back(int32_t hfid, int32_t zone_id) {
+    auto it = pending_reassignment.find(hfid);
+    return it != pending_reassignment.end() && linear_index(it->second, zone_id) >= 0;
+}
+
 // stop reserving zones for dead units or units that are no longer in an army
 static void scrub_reservations(color_ostream &out) {
-    vector<int32_t> hfids_to_scrub;
-    for (auto &[hfid, zone_ids] : pending_reassignment) {
+    std::erase_if(pending_reassignment, [&](auto & entry) {
+        int32_t hfid = entry.first;
         auto hf = df::historical_figure::find(hfid);
         if (hf) {
             // don't scrub alive units that are still in traveling armies
             if (hf->died_year == -1 && hf->info && hf->info->whereabouts && hf->info->whereabouts->army_id > -1)
-                continue;
+                return false;
             // don't scrub units that have returned but are not yet active
             if (auto unit = df::unit::find(hf->unit_id)) {
                 if (unit->flags1.bits.incoming)
-                    continue;
+                    return false;
             }
         }
         DEBUG(cycle,out).print("removed reservation for dead, culled, or non-army hfid {}: {}\n", hfid,
             hf ? DF2CONSOLE(Units::getReadableName(hf)) : "culled");
-        hfids_to_scrub.push_back(hfid);
-        for (int32_t zone_id : zone_ids) {
-            if (scrub_id_from_entries(hfid, zone_id, reserved_zones)) {
-                if (auto zone = virtual_cast<df::building_civzonest>(df::building::find(zone_id)))
-                    zone->spec_sub_flag.bits.active = true;
-            }
-        }
-    }
-    for (int32_t hfid : hfids_to_scrub)
-        pending_reassignment.erase(hfid);
+        return true;
+    });
+    // release rooms that nobody is expected back for; other rooms keep all their hfids, so the first one stays the room's own owner
+    std::erase_if(reserved_zones, [](auto & entry) {
+        if (std::ranges::any_of(entry.second, [&](int32_t hfid){ return is_expected_back(hfid, entry.first); }))
+            return false;
+        if (auto zone = virtual_cast<df::building_civzonest>(df::building::find(entry.first)))
+            zone->spec_sub_flag.bits.active = true;
+        return true;
+    });
 }
 
 static bool was_expelled(df::historical_figure *hf) {
@@ -424,6 +418,10 @@ static bool was_expelled(df::historical_figure *hf) {
     if (!army || !army->controller)
         return false;
     return army->controller->goal == df::army_controller_goal_type::MOVE_TO_SITE;
+}
+
+static bool lives_here(df::unit *unit) {
+    return !Units::isVisiting(unit) && !Units::isInvader(unit);
 }
 
 // handles when units disappear from their assignments compared to the last scan
@@ -456,11 +454,12 @@ static void handle_missing_assignments(color_ostream &out,
         // DF keeps rooms assigned to units that leave the map, and the player may have given the room to someone else
         if (!zone || zone->assigned_unit_id != -1)
             continue;
-        // unit is off-map or is dead; if we can assign room to spouse then we don't need to reserve the room
+        // unit is off-map; if we can assign room to spouse then we don't need to reserve the room
         auto spouse_hf = df::historical_figure::find(spouse_hfid);
         auto spouse = spouse_hf ? df::unit::find(spouse_hf->unit_id) : nullptr;
         if (spouse_hf && share_with_spouse) {
-            if (spouse && Units::isActive(spouse) && !Units::isDead(spouse) && active_unit_ids.contains(spouse->id))
+            if (spouse && Units::isActive(spouse) && !Units::isDead(spouse) && lives_here(spouse) &&
+                active_unit_ids.contains(spouse->id))
             {
                 DEBUG(cycle,out).print("assigning zone {} ({}) to spouse {}\n",
                     zone_id, ENUM_KEY_STR(civzone_type, zone->type),
@@ -469,15 +468,13 @@ static void handle_missing_assignments(color_ostream &out,
                 continue;
             }
         }
-        if (hf->died_year > -1)
-            continue;
         // register the hf ids for reassignment and reserve the room
         DEBUG(cycle,out).print("registering primary unit for reassignment to zone {} ({}): {} {}\n",
             zone_id, ENUM_KEY_STR(civzone_type, zone->type), hf->unit_id,
             DF2CONSOLE(Units::getReadableName(hf)));
         pending_reassignment[hfid].push_back(zone_id);
         reserved_zones[zone_id].push_back(hfid);
-        if (share_with_spouse && spouse) {
+        if (share_with_spouse && spouse_hf) {
             DEBUG(cycle,out).print("registering spouse unit for reassignment to zone {} ({}): hfid={}\n",
                 zone_id, ENUM_KEY_STR(civzone_type, zone->type), spouse_hfid);
             pending_reassignment[spouse_hfid].push_back(zone_id);
@@ -510,7 +507,9 @@ static void process_rooms(color_ostream &out,
         }
         if (zone->assigned_unit_id == -1) {
             handle_missing_assignments(out, active_unit_ids, &it, it_end, share_with_spouse, zone->id);
-            continue;
+            // remember the spouse if they just got the room
+            if (zone->assigned_unit_id == -1)
+                continue;
         }
         auto owner = Buildings::getOwner(zone);
         if (!owner) {
@@ -528,10 +527,55 @@ static void process_rooms(color_ostream &out,
     last_known = assignments;
 }
 
+static bool unit_or_spouse_has_room(color_ostream &out, df::unit *unit, df::civzone_type ztype) {
+    auto hf = df::historical_figure::find(unit->hist_figure_id);
+    // ask the rooms: a unit can forget that it owns a room (see fix/ownership), and a spouse who is away may not be loaded
+    return hf && std::ranges::any_of(world->buildings.all, [&](auto bld){
+        auto zone = virtual_cast<df::building_civzonest>(bld);
+        return zone && zone->type == ztype && has_room(out, hf, zone);
+    });
+}
+
+static void restore_rooms(color_ostream &out) {
+    // first everyone's own rooms, so it is known who still needs one of their spouse's
+    for (bool own : {true, false}) {
+        for (auto unit : world->units.active) {
+            auto hfid = unit->hist_figure_id;
+            auto it = pending_reassignment.find(hfid);
+            if (it == pending_reassignment.end() || !Units::isActive(unit))
+                continue;
+            auto zone_ids = it->second;
+            if (!own)
+                pending_reassignment.erase(it);
+            for (auto zone_id : zone_ids) {
+                auto reserved = reserved_zones.find(zone_id);
+                // the first hfid is the room's own owner; older saves can still list a room that the spouse already got back
+                if (reserved == reserved_zones.end() || (reserved->second[0] == hfid) != own)
+                    continue;
+                auto zone = virtual_cast<df::building_civzonest>(df::building::find(zone_id));
+                // leave the room to its owner if this unit doesn't need it or doesn't live here
+                if (!own && zone && (!lives_here(unit) || unit_or_spouse_has_room(out, unit, zone->type))) {
+                    vector_erase_at(reserved->second, linear_index(reserved->second, hfid));
+                    continue;
+                }
+                clear_reservation(out, zone_id, zone);
+                if (!zone || zone->assigned_unit_id != -1)
+                    continue;
+                INFO(cycle,out).print("preserve-rooms: restoring room ownership for {}\n",
+                    DF2CONSOLE(Units::getReadableName(unit)));
+                Buildings::setOwner(zone, unit);
+            }
+        }
+    }
+}
+
 static void do_cycle(color_ostream &out) {
     cycle_timestamp = world->frame_counter;
 
     TRACE(cycle,out).print("running {} cycle\n", plugin_name);
+
+    // first, so the restored rooms are remembered and scrub_reservations() doesn't drop the reservation of a returned unit
+    restore_rooms(out);
 
     if (config.get_bool(CONFIG_TRACK_MISSIONS)) {
         unordered_set<int32_t> active_unit_ids;
@@ -553,59 +597,6 @@ static void do_cycle(color_ostream &out) {
     if (config.get_bool(CONFIG_TRACK_ROLES)) {
         assign_nobles(out);
     }
-}
-
-/////////////////////////////////////////////////////
-// Event logic
-//
-
-static bool spouse_has_sharable_room(color_ostream& out, int32_t hfid, df::civzone_type ztype) {
-    if (ztype == df::civzone_type::Tomb)
-        return false;
-    auto hf = df::historical_figure::find(hfid);
-    if (!hf)
-        return false;
-    auto spouse_hf = df::historical_figure::find(get_spouse_hfid(out, hf));
-    if (!spouse_hf)
-        return false;
-    auto spouse = df::unit::find(spouse_hf->unit_id);
-    if (!spouse)
-        return false;
-    for (auto owned_zone : spouse->owned_buildings) {
-        if (owned_zone->type == ztype) {
-            DEBUG(event,out).print("spouse had sharable room; no need to set ownership\n");
-            return true;
-        }
-    }
-    return false;
-}
-
-static void on_new_active_unit(color_ostream& out, void* data) {
-    int32_t unit_id = reinterpret_cast<std::intptr_t>(data);
-    auto unit = df::unit::find(unit_id);
-    if (!unit || unit->hist_figure_id < 0)
-        return;
-    TRACE(event,out).print("unit {} ({}) arrived on map (hfid: {}, in pending: {})\n",
-        unit->id, DF2CONSOLE(Units::getReadableName(unit)), unit->hist_figure_id,
-        pending_reassignment.contains(unit->hist_figure_id));
-    auto hfid = unit->hist_figure_id;
-    auto it = pending_reassignment.find(hfid);
-    if (it == pending_reassignment.end())
-        return;
-    INFO(event,out).print("preserve-rooms: restoring room ownership for {}\n",
-        DF2CONSOLE(Units::getReadableName(unit)));
-    for (auto zone_id : it->second) {
-        reserved_zones.erase(zone_id);
-        auto zone = virtual_cast<df::building_civzonest>(df::building::find(zone_id));
-        if (!zone)
-            continue;
-        zone->spec_sub_flag.bits.active = true;
-        if (zone->assigned_unit_id != -1 || spouse_has_sharable_room(out, hfid, zone->type))
-            continue;
-        DEBUG(event,out).print("reassigning zone {}\n", zone->id);
-        Buildings::setOwner(zone, unit);
-    }
-    pending_reassignment.erase(it);
 }
 
 /////////////////////////////////////////////////////
@@ -721,9 +712,11 @@ static string preserve_rooms_getReservationName(color_ostream &out) {
         return "";
     TRACE(control,out).print("preserve_rooms_getReservationName: zone_id={}\n", zone->id);
     auto it = reserved_zones.find(zone->id);
-    if (it != reserved_zones.end() && it->second.size() > 0) {
-        if (auto hf = df::historical_figure::find(it->second.front())) {
-            return Units::getReadableName(hf);
+    if (it != reserved_zones.end()) {
+        for (int32_t hfid : it->second) {
+            auto hf = df::historical_figure::find(hfid);
+            if (hf && is_expected_back(hfid, zone->id))
+                return Units::getReadableName(hf);
         }
     }
     return "";

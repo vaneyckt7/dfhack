@@ -68,6 +68,14 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - `preserve-rooms`: citizens who leave the map now keep their rooms, instead of the rooms being given to their spouse or disabled (issue #5189)
+- `preserve-rooms`: citizens who return to the map no longer lose their reserved rooms when the plugin updates room assignments just as they arrive
+- `preserve-rooms`: spouses who only visit the fort no longer get the rooms of citizens who are off the map
+- `preserve-rooms`: when both spouses are off the map, a room reserved for one of them is no longer lost or given to the other if the other has a room of their own
+- `preserve-rooms`: when a room is passed to a traveler's spouse and the spouse then leaves as well, the room is now reserved for them
+- `preserve-rooms`: holders of a noble or administrative role who are off the map no longer lose the room linked to their role when the fort is saved and reloaded
+- `preserve-rooms`: a room linked to a noble or administrative role is now also given to a holder whose spouse has never been in the fort
+- `preserve-rooms`: a role holder whose unit has lost track of its room no longer gets a second room linked to the same role
+- `preserve-rooms`: a tomb linked to a noble or administrative role no longer stays with the old holder when their spouse takes over the role
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
