@@ -75,7 +75,7 @@ static command_result orders_list_command(color_ostream & out);
 static command_result orders_export_command(color_ostream & out, const std::string & name);
 static command_result orders_import_command(color_ostream & out, const std::string & name);
 static command_result orders_clear_command(color_ostream & out);
-static command_result orders_sort_command(color_ostream & out);
+static command_result orders_sort_command(color_ostream & out, const std::string & sort_by);
 static command_result orders_recheck_command(color_ostream & out);
 static command_result orders_recheck_current_command(color_ostream & out);
 
@@ -122,7 +122,13 @@ static command_result orders_command(color_ostream & out, std::vector<std::strin
 
     if (parameters[0] == "sort" && parameters.size() == 1)
     {
-        return orders_sort_command(out);
+        return orders_sort_command(out, "");
+    }
+
+    if (parameters[0] == "sort" && parameters.size() == 2
+        && (parameters[1] == "name" || parameters[1] == "job" || parameters[1] == "material"))
+    {
+        return orders_sort_command(out, parameters[1]);
     }
 
     if (parameters[0] == "recheck" && parameters.size() == 1)
@@ -1023,15 +1029,42 @@ static bool orders_compare(df::manager_order *a, df::manager_order *b)
     return a->frequency > b->frequency;
 }
 
-static command_result orders_sort_command(color_ostream & out)
+static std::string get_sort_key(df::manager_order *order, const std::string & sort_by)
 {
-    if (!std::is_sorted(world->manager_orders.all.begin(),
-                        world->manager_orders.all.end(),
-                        orders_compare))
+    std::string name = toLower_cp437(Job::getManagerOrderName(order));
+    if (sort_by == "job")
     {
-        std::stable_sort(world->manager_orders.all.begin(),
-                         world->manager_orders.all.end(),
-                         orders_compare);
+        return enum_item_key(order->job_type) + '\n' + name;
+    }
+    if (sort_by == "material")
+    {
+        // mat_type is the number of ingredients for PrepareMeal
+        MaterialInfo mat(order->job_type == job_type::PrepareMeal ? -1 : order->mat_type, order->mat_index);
+        std::string material = mat.isNone() ? bitfield_to_string(order->material_category) : mat.toString();
+        return toLower_cp437(material) + '\n' + name;
+    }
+    return name;
+}
+
+static command_result orders_sort_command(color_ostream & out, const std::string & sort_by)
+{
+    auto sorted = world->manager_orders.all;
+    if (!sort_by.empty())
+    {
+        std::map<df::manager_order *, std::string> keys;
+        for (auto order : sorted)
+        {
+            keys[order] = get_sort_key(order, sort_by);
+        }
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [&](df::manager_order *a, df::manager_order *b) { return keys[a] < keys[b]; });
+    }
+    // this sort is stable, so orders with the same frequency stay sorted by key
+    std::stable_sort(sorted.begin(), sorted.end(), orders_compare);
+
+    if (sorted != world->manager_orders.all)
+    {
+        world->manager_orders.all = sorted;
         out << "Fixed priority of manager orders." << std::endl;
     }
 

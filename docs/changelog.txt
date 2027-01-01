@@ -58,6 +58,7 @@ Template for new versions:
 
 ## New Features
 - `orders`: new ``orders.autosort`` overlay (disabled by default) sorts the manager orders whenever a new order is created
+- `orders`: ``orders sort`` and the ``sort`` button on the work orders screen can now also sort by name, job, or material within each repeat frequency
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items

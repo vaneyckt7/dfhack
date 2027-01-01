@@ -31,6 +31,14 @@ Usage
     one-time orders first, then yearly, seasonally, monthly, and finally, daily.
     Orders for a specific workshop come before the general ones, and are sorted
     the same way.
+``orders sort (name|job|material)``
+    Does the same, but also sorts the orders that have the same repeat frequency
+    by the name shown in the list, by job type (e.g. all barrels together, whatever
+    they are made of), or by material. Orders without a specific material come first
+    when sorting by material. The manager starts orders from the top of the list,
+    so this also changes which of those orders get done first. Sorting by name puts
+    duplicate orders next to each other if they have the same repeat frequency and
+    are both general or both for a specific workshop.
 
 To sort your orders every time you create a new one, enable the
 `orders.autosort`_ overlay. You can also sort them once a day by adding the
@@ -64,7 +72,8 @@ orders.importexport
 Adds a panel to the fort-wide work orders screen that allows access to `orders`
 plugin functionality. There are hotkeys assigned to export, import, sort,
 clear, and recheck conditions. You can also click on the hotkey hints as if
-they were buttons. Clearing will ask for confirmation before acting.
+they were buttons. Sorting lets you choose what to sort by. Clearing will ask
+for confirmation before acting.
 
 orders.autosort
 ~~~~~~~~~~~~~~~

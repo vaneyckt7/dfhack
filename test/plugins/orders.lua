@@ -267,10 +267,11 @@ function test.list()
     expect.str_find(BACKUP_FILE_NAME:gsub('%-', '%%-'), output)
 end
 
-local function import_order(frequency)
-    check_import_success(([[ [{"amount_left": 1, "amount_total": 1, "frequency": "%s", "id": 0,
-        "is_active": false, "is_validated": true, "job": "CustomReaction",
-        "reaction": "MAKE_SOAP_FROM_TALLOW"}] ]]):format(frequency), frequency, 1)
+local function import_order(frequency, job_fields, amount)
+    job_fields = job_fields or '"job": "CustomReaction", "reaction": "MAKE_SOAP_FROM_TALLOW"'
+    amount = amount or 1
+    check_import_success(([[ [{"amount_left": %d, "amount_total": %d, "frequency": "%s", "id": 0,
+        "is_active": false, "is_validated": true, %s}] ]]):format(amount, amount, frequency, job_fields), job_fields, 1)
 end
 
 function test.sort_orders_of_different_workshops()
@@ -283,6 +284,31 @@ function test.sort_orders_of_different_workshops()
         expect.eq(df.workquota_frequency_type.Yearly, orders[1].frequency)
         expect.eq(df.workquota_frequency_type.Daily, orders[2].frequency)
     end
+end
+
+function test.sort_by_name_job_and_material()
+    local orders = df.global.world.manager_orders.all
+    -- the amount says which order is which
+    import_order('Daily', '"job": "ConstructDoor", "material": "INORGANIC:IRON"', 1)
+    import_order('OneTime', '"job": "ConstructTable", "material_category": ["wood"]', 2)
+    import_order('OneTime', '"job": "ConstructTable", "material": "INORGANIC:COPPER"', 3)
+    import_order('OneTime', '"job": "ConstructDoor", "material_category": ["wood"]', 4)
+    -- this material number is the number of ingredients
+    import_order('OneTime', '"job": "PrepareMeal", "meal_ingredients": 2', 5)
+
+    local function check_sort(sort_by, expected)
+        local _, status = dfhack.run_command_silent('orders', 'sort', sort_by)
+        expect.eq(CR_OK, status, sort_by)
+        local amounts = {}
+        for _,order in ipairs(orders) do table.insert(amounts, order.amount_total) end
+        expect.table_eq(expected, amounts, sort_by)
+    end
+    check_sort('name', {3, 4, 2, 5, 1}) -- "Make copper table", "Make wooden door", "Make wooden table", "Prepare easy meal"
+    check_sort('job', {4, 3, 2, 5, 1})
+    check_sort('material', {5, 3, 4, 2, 1})
+
+    local _, status = dfhack.run_command_silent('orders', 'sort', 'color')
+    expect.eq(CR_WRONG_USAGE, status)
 end
 
 function test.autosort_new_order()

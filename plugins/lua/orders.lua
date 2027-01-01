@@ -12,7 +12,18 @@ local widgets = require('gui.widgets')
 --
 
 local function do_sort()
-    dfhack.run_command('orders', 'sort')
+    dialogs.ListBox{
+        frame_title='Sort Manager Orders',
+        choices={
+            {text='By repeat frequency'},
+            {text='By repeat frequency, then name', sort_by='name'},
+            {text='By repeat frequency, then job', sort_by='job'},
+            {text='By repeat frequency, then material', sort_by='material'},
+        },
+        on_select=function(_, choice)
+            dfhack.run_command('orders', 'sort', choice.sort_by)
+        end,
+    }:show()
 end
 
 local function do_clear()
