@@ -44,17 +44,17 @@ function DialogWindow:init()
 end
 
 function DialogWindow:accept()
+    self.parent_view:dismiss()
     if self.on_accept then
         self.on_accept()
     end
-    self.parent_view:dismiss()
 end
 
 function DialogWindow:cancel()
+    self.parent_view:dismiss()
     if self.on_cancel then
         self.on_cancel()
     end
-    self.parent_view:dismiss()
 end
 
 function DialogWindow:computeFrame()
@@ -76,6 +76,7 @@ end
 function DialogWindow:onInput(keys)
     if (keys.LEAVESCREEN or keys._MOUSE_R) and self.on_cancel then
         self:cancel()
+        return true
     end
     return DialogWindow.super.onInput(self, keys)
 end
@@ -108,7 +109,8 @@ function DialogScreen:init(args)
     self:addviews{window}
 end
 
-function DialogScreen:onDismiss()
+-- not onDismiss, since on_close has to be called after on_accept and on_cancel
+function DialogScreen:onDestroy()
     if self.on_close then
         self.on_close()
     end

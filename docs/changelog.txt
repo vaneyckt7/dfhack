@@ -91,6 +91,7 @@ Template for new versions:
 - `reveal`: ``unreveal`` in adventure mode now also hides the distant units and terrain that ``reveal`` made visible, and keeps the places the adventurer had already explored; ``revflood`` now works in adventure mode, to hide a map that was saved while revealed (issue #4554)
 - `suspendmanager`: now suspends stairs planned on a tree branch, twig, or floor that can only be reached from the stairs directly below; dwarves took these jobs and then stood still with the material forever (issue #4666)
 - `tiletypes`: painted grass can now be grazed and grows back, and painting another material over grass removes the grass (issue #5235)
+- DFHack dialogs: when closing a dialog opens another dialog or tool, a running game now pauses while that is open and continues after it closes
 
 ## Misc Improvements
 - `autochop`: ``protect`` and ``unprotect`` without a burrow now set which trees to spare when chopping across the whole map, and unknown types are rejected
