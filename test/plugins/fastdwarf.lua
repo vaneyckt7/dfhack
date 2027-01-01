@@ -22,6 +22,33 @@ function test.speed_is_shown_until_reset()
     expect.nil_(output:find('per tick'))
 end
 
+function test.reload_keeps_all_units_fast()
+    run('2')
+    expect.true_(df.global.debug_turbospeed)
+    expect.eq(CR_OK, select(2, dfhack.run_command_silent('reload', 'fastdwarf')))
+    expect.str_find('fast = 2, teleport = 0', (run('status')))
+    expect.true_(df.global.debug_turbospeed)
+end
+
+function test.can_be_turned_off_outside_a_site()
+    local plotinfo = df.global.plotinfo
+    local site_id, fortress_site = plotinfo.site_id, plotinfo.main.fortress_site
+    for _, turn_off in ipairs{{'fastdwarf', '0'}, {'disable', 'fastdwarf'}} do
+        run('2')
+        dfhack.with_finalize(function()
+            plotinfo.site_id = site_id
+            plotinfo.main.fortress_site = fortress_site
+        end, function()
+            plotinfo.site_id = -1
+            plotinfo.main.fortress_site = nil
+            expect.false_(dfhack.isSiteLoaded())
+            expect.eq(CR_OK, select(2, dfhack.run_command_silent(turn_off)), turn_off[1])
+            expect.false_(df.global.debug_turbospeed, turn_off[1])
+            expect.eq(CR_FAILURE, select(2, run('2')), 'already off')
+        end)
+    end
+end
+
 function test.invalid_speed_is_wrong_usage()
     for _, args in ipairs{{'1', '0', '-1'}, {'1', '0', '0'}, {'1', '0', '0.5'}, {'1', '0', 'abc'},
         {'0', '0', '4'}, {'2', '0', '4'}, {'1', '0', '4', '4'}} do

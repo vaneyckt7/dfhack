@@ -65,7 +65,8 @@ static void set_state(color_ostream &out, int fast, int tele, int speed = 0) {
 }
 
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
-    if (!Core::getInstance().isMapLoaded() || !World::IsSiteLoaded()) {
+    // an adventurer can walk out of the site with the plugin still enabled, and must be able to turn it off there
+    if (!Core::getInstance().isMapLoaded() || (!World::IsSiteLoaded() && !is_enabled)) {
         out.printerr("Cannot enable {} without a loaded fort.\n", plugin_name);
         return CR_FAILURE;
     }
@@ -98,22 +99,22 @@ DFhackCExport command_result plugin_load_site_data (color_ostream &out) {
         config = World::AddPersistentSiteData(CONFIG_KEY);
         set_state(out, false, false);
     } else {
-        is_enabled = config.get_int(CONFIG_FAST) || config.get_int(CONFIG_TELE);
-        DEBUG(control,out).print("loading persisted state: fast={}, tele={}, speed={}\n",
-            config.get_int(CONFIG_FAST),
-            config.get_int(CONFIG_TELE),
-            config.get_int(CONFIG_SPEED));
+        DEBUG(control,out).print("loading persisted state\n");
+        set_state(out, config.get_int(CONFIG_FAST), config.get_int(CONFIG_TELE), config.get_int(CONFIG_SPEED));
     }
 
     return CR_OK;
 }
 
 DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_change_event event) {
-    if (event == DFHack::SC_WORLD_UNLOADED) {
+    if (event == DFHack::SC_MAP_UNLOADED) {
         if (is_enabled) {
-            DEBUG(control,out).print("world unloaded; disabling {}\n",
+            DEBUG(control,out).print("map unloaded; disabling {}\n",
                                     plugin_name);
             is_enabled = false;
+            // no site data is loaded for a map outside any site (wilderness, arena), so nothing else would clear the flag there
+            if (debug_turbospeed)
+                *debug_turbospeed = false;
         }
     }
     return CR_OK;
@@ -189,7 +190,7 @@ DFhackCExport command_result plugin_onupdate(color_ostream &out) {
 
 static command_result do_command(color_ostream &out, vector <string> & parameters)
 {
-    if (!Core::getInstance().isMapLoaded() || !World::IsSiteLoaded()) {
+    if (!Core::getInstance().isMapLoaded() || (!World::IsSiteLoaded() && !is_enabled)) {
         out.printerr("Cannot run {} without a loaded fort.\n", plugin_name);
         return CR_FAILURE;
     }
