@@ -113,6 +113,7 @@ using std::string;
 using std::vector;
 using namespace DFHack;
 using namespace df::enums;
+using df::global::d_init;
 using df::global::world;
 
 namespace DFHack {
@@ -1823,9 +1824,13 @@ bool Items::createItem(vector<df::item *> &out_items, df::unit *unit, df::item_t
     vector<df::item *> in_items;
 
     out_items.clear();
+    // produce() makes no more seeds of a plant once the fort has specific_seed_cap of them
+    auto specific_seed_cap = d_init->dwarf.specific_seed_cap;
+    d_init->dwarf.specific_seed_cap = INT32_MAX;
     prod->produce(unit, &out_products, &out_items, &in_reag, &in_items, 1, job_skill::NONE,
         0, df::historical_entity::find(unit->civ_id),
         World::isFortressMode() ? df::world_site::find(World::GetCurrentSiteId()) : NULL, NULL);
+    d_init->dwarf.specific_seed_cap = specific_seed_cap;
     delete prod;
 
     DEBUG(items).print("produced {} items\n", out_items.size());

@@ -75,6 +75,7 @@ Template for new versions:
 - `createitem`, ``dfhack.items.createItem``: new items start at the temperature of their tile and have their temperature points filled in, so ice no longer melts on a freezing tile (issue #2364)
 - `orders`: ``orders sort`` no longer reverses the orders of different workshops every time it runs, and sorts them by repeat frequency too
 - `reveal`: ``unreveal`` in adventure mode now also hides the distant units and terrain that ``reveal`` made visible, and keeps the places the adventurer had already explored; ``revflood`` now works in adventure mode, to hide a map that was saved while revealed (issue #4554)
+- `createitem`, `gui/create-item`, ``dfhack.items.createItem``: seeds can now be created when the fort already has as many of that kind as DF's seed cap per plant allows (issue #3924)
 
 ## Misc Improvements
 - `hotkeys`: the menu now slides in from the edge of the screen instead of just appearing (issue #2457)

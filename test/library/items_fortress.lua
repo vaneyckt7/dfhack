@@ -201,3 +201,19 @@ function test.createItem_temperature()
         end
     end)
 end
+
+function test.createItem_seeds_over_cap()
+    local dwarf_settings = df.global.d_init.dwarf
+    local seed = dfhack.matinfo.find('PLANT_MAT:MUSHROOM_HELMET_PLUMP:SEED')
+    local unit = dfhack.units.getCitizens(true)[1]
+    local cap = dwarf_settings.specific_seed_cap
+    dfhack.with_finalize(
+        function() dwarf_settings.specific_seed_cap = cap end,
+        function()
+            dwarf_settings.specific_seed_cap = 0
+            local items = dfhack.items.createItem(unit, df.item_type.SEEDS, -1, seed.type, seed.index)
+            expect.eq(1, #items)
+            expect.eq(0, dwarf_settings.specific_seed_cap, 'the cap must be restored')
+            for _, item in ipairs(items) do dfhack.items.remove(item) end
+        end)
+end

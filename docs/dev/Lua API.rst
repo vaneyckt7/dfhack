@@ -2329,6 +2329,9 @@ Items module
 
   Creates an item, similar to the `createitem` plugin. Returns a list of created
   ``df.item`` objects. The items start at the temperature of the unit's tile.
+  Seeds are created even if the fort already has as many of
+  that kind as DF's seed cap per plant allows. If the fort then has more seeds
+  than DF's cap for all seeds together, DF removes the excess seeds itself.
 
 * ``dfhack.items.checkMandates(item)``
 
