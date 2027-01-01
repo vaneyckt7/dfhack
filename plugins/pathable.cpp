@@ -419,11 +419,14 @@ static bool getDepotAccessibleByWagons(color_ostream &out, bool cache_scan_for_p
     unordered_set<uint32_t> depot_pathability_groups;
     if (!get_pathability_groups(out, &depot_pathability_groups, depot_coords))
         return false;
-    if (!get_entry_tiles(&entry_tiles, depot_pathability_groups))
+    // a scan that is not for painting neither uses nor changes the tiles kept for painting
+    unordered_set<df::coord> temp_entry_tiles;
+    auto & scan_entry_tiles = cache_scan_for_painting ? entry_tiles : temp_entry_tiles;
+    if (!get_entry_tiles(&scan_entry_tiles, depot_pathability_groups))
         return false;
     bool found_edge = false;
     for (auto depot_pos : depot_coords) {
-        if (wagon_flood(out, cache_scan_for_painting ? &wagon_path : NULL, depot_pos, entry_tiles)) {
+        if (wagon_flood(out, cache_scan_for_painting ? &wagon_path : NULL, depot_pos, scan_entry_tiles)) {
             found_edge = true;
             if (!cache_scan_for_painting)
                 break;
