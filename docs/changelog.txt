@@ -67,6 +67,11 @@ Template for new versions:
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
+- `autodump`: destroying a container now leaves its contents on the ground, instead of without a position (``autodump-destroy-item``) or destroyed (``autodump destroy``); liquids and powders are lost (issue #5769)
+- `autodump`: ``autodump destroy`` no longer skips marked items that are in a container no unit carries
+- `autodump`: containers with a creature inside (e.g. an occupied cage) are no longer destroyed, since that deleted the creature too
+- `autodump`: ``autodump undestroy`` no longer changes items in another save that is loaded after destroying items
+- `autodump`: ``autodump-destroy-item`` no longer destroys items in a container that a unit carries
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements

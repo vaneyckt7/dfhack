@@ -34,21 +34,28 @@ intended for use as a keybinding.
 
 ``autodump-destroy-item`` marks the currently viewed item for destruction.
 The pending destruction can be canceled if the command is run again before
-unpausing, or by running ``autodump undestroy``.
+unpausing, or by running ``autodump undestroy``. If the item is a container,
+its contents are left on the ground, as with ``autodump destroy``. Items held
+by units and containers with a creature inside are not destroyed.
 
 Options
 -------
 
 ``destroy``
     Destroy instead of dumping. Doesn't require a cursor. Items held by units
-    (e.g. equipped or in a carried container) are skipped, and the contents of
-    destroyed containers are destroyed along with the container.
+    (e.g. equipped or in a carried container) and containers with a creature
+    inside (e.g. an occupied cage) are skipped. The contents of destroyed
+    containers are left on the ground, unless they are marked for dumping
+    themselves. Liquids (e.g. drinks) and powders (e.g. flour or dye) can't lie
+    on the ground and are lost, and live vermin escape.
 ``destroy-here``
     Destroy items under the cursor that are marked for dumping.
 ``undestroy``
     Revert pending destruction of items marked by ``destroy``,
     ``destroy-here``, or ``autodump-destroy-item``. Only works while the game
     is still paused; once a frame passes, the items may already be gone.
+    Contents are put back in their container, including liquids and powders,
+    but vermin that escaped stay loose.
 ``visible``
     Only process items that are not hidden.
 ``hidden``
