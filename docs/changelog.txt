@@ -66,6 +66,7 @@ Template for new versions:
 - `autolabor`, `labormanager`: no longer give mining, woodcutting, or hunting to squad members, who dropped parts of their uniform for the tool (issue #4924)
 - `autolabor`: idle dwarves that cannot take a labor no longer make it give that labor to many other dwarves, which could turn most of a small fort into miners and woodcutters
 - `labormanager`: no longer changes who is in the Miners, Woodcutters, or Hunters work details after you set that labor to unmanaged
+- `autolabor`, `labormanager`: choosing a mode while the plugin is disabled no longer stops it from managing labors once it is enabled
 - `autochop`: clearing one burrow's settings no longer makes later burrows read or overwrite each other's settings (issue #5368)
 - `autochop`: burrow settings that older versions mixed up are repaired when the fort loads, so each burrow chops by the settings shown for it (issue #5368)
 - Translation: names and professions that start with an accented letter (e.g. ``é``, ``ö``) are now capitalized like DF does, instead of left lowercase (issue #2855)

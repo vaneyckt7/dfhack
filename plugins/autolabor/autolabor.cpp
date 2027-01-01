@@ -56,18 +56,19 @@ static LaborEngine *mode_engine(int mode)
     return &legacy_engine;
 }
 
-// switch the running engine to the given mode; safe when disabled
+// store the given mode and, if the plugin is enabled, switch to its engine
 static void activate_mode(color_ostream &out, int mode)
 {
     store_engine_mode(mode);
+    if (!is_enabled)
+        return;
     LaborEngine *want = mode_engine(mode);
     if (active_engine == want)
         return;
     if (active_engine)
         active_engine->disable(out);
     active_engine = want;
-    if (is_enabled)
-        active_engine->enable(out);
+    active_engine->enable(out);
 }
 
 static bool can_run(color_ostream &out)
@@ -225,11 +226,7 @@ command_result autolabor_cmd(color_ostream &out, std::vector<std::string> &param
     {
         bool enable = parameters[0] == "1" || parameters[0] == "enable";
         if (enable)
-        {
-            store_engine_mode(MODE_LEGACY);
-            if (is_enabled)
-                activate_mode(out, MODE_LEGACY);
-        }
+            activate_mode(out, MODE_LEGACY);
         return plugin_enable(out, enable);
     }
 
@@ -258,11 +255,7 @@ command_result labormanager_cmd(color_ostream &out, std::vector<std::string> &pa
     {
         bool enable = parameters[0] == "1" || parameters[0] == "enable";
         if (enable)
-        {
-            store_engine_mode(MODE_MODERN);
-            if (is_enabled)
-                activate_mode(out, MODE_MODERN);
-        }
+            activate_mode(out, MODE_MODERN);
         return plugin_enable(out, enable);
     }
 
