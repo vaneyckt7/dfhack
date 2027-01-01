@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument('df_folder', help='DF base folder')
@@ -35,6 +36,7 @@ MAX_TRIES = 5
 
 dfhack = 'Dwarf Fortress.exe' if sys.platform == 'win32' else './dfhack'
 test_status_file = 'test_status.json'
+running_test_file = 'test_running.json'
 
 class TestStatus(enum.Enum):
     PENDING = 'pending'
@@ -45,6 +47,32 @@ def get_test_status():
     if os.path.isfile(test_status_file):
         with open(test_status_file) as f:
             return {k: TestStatus(v) for k, v in json.load(f).items()}
+
+def get_timed_out_test():
+    try:
+        # test.lua writes this file when a test starts and when it ends
+        with open(running_test_file) as f:
+            test = json.load(f)
+        # after reading, so that a test that starts right now never gets the older time of the previous write
+        elapsed = time.time() - os.path.getmtime(running_test_file)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None  # no test has started yet, or DF is writing the file right now
+    return test if test and elapsed > test['timeout'] else None
+
+def wait_for_exit(process):
+    while True:
+        try:
+            return process.communicate(timeout=1)
+        except subprocess.TimeoutExpired:
+            test = get_timed_out_test()
+        if test:
+            print('ERROR: test timed out after %s seconds, killing DF: %s' % (test['timeout'], test['name']), flush=True)
+            if sys.platform == 'win32':
+                process.kill()
+            else:
+                # DF is a child of the dfhack shell script and would keep running if only the script was killed
+                subprocess.run(['pkill', '-KILL', '-P', str(process.pid)])
+            return process.communicate()
 
 def change_setting(content, setting, value):
     return '[' + setting + ':' + value + ']\n' + re.sub(
@@ -115,12 +143,15 @@ try:
             os.environ['DFHACK_HEADLESS'] = '1'
             os.environ['DFHACK_DISABLE_CONSOLE'] = '1'
 
+        if os.path.exists(running_test_file):
+            os.remove(running_test_file)
+
         # on the command line, so the tests also cover +commands given there
         process = subprocess.Popen([dfhack, '+devel/dump-rpc', 'dfhack-rpc.txt'],
             stdin=subprocess.PIPE if args.headless else sys.stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE)
-        out, err = process.communicate()
+        out, err = wait_for_exit(process)
         if err:
             print('WARN: DF produced stderr: ' + repr(err[:5000]))
             with open('df-raw-stderr.log', 'wb') as f:
