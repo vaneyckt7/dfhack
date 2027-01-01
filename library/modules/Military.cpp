@@ -355,8 +355,12 @@ static void remove_officer_entity_link(df::historical_figure* hf, df::squad* squ
         if (np.entity->id != squad->entity_id || np.assignment->squad_id != squad->id)
             continue;
 
-        np.assignment->histfig = -1;
-        np.assignment->histfig2 = -1;
+        // somebody else may have been appointed since
+        if (np.assignment->histfig == hf->id)
+        {
+            np.assignment->histfig = -1;
+            np.assignment->histfig2 = -1;
+        }
 
         assignment_id = np.assignment->id;
         pos_id = np.position->id;
@@ -376,7 +380,7 @@ static void remove_officer_entity_link(df::historical_figure* hf, df::squad* squ
         auto pos_link = strict_virtual_cast<df::histfig_entity_link_positionst>(link);
         if (pos_link == nullptr)
             continue;
-        if (pos_link->assignment_id != assignment_id && pos_link->entity_id != squad->entity_id)
+        if (pos_link->assignment_id != assignment_id || pos_link->entity_id != squad->entity_id)
             continue;
 
         hf->entity_links.erase(hf->entity_links.begin() + i);
@@ -437,9 +441,9 @@ bool Military::addToSquad(int32_t unit_id, int32_t squad_id, int32_t squad_pos)
 
     if (squad_pos == -1)
     {
-        for (int p = 0; p < 10; p++)
+        for (size_t p = 0; p < squad->positions.size(); p++)
         {
-            auto pp = vector_get(squad->positions, p);
+            auto pp = squad->positions[p];
             if (pp == nullptr || pp->occupant == -1)
             {
                 squad_pos = p;
@@ -447,14 +451,15 @@ bool Military::addToSquad(int32_t unit_id, int32_t squad_id, int32_t squad_pos)
             }
         }
     }
-    if (squad_pos == -1) return false;
+    if (squad_pos < 0 || size_t(squad_pos) >= squad->positions.size()) return false;
 
     // this function cannot (currently) change the squad commander
     if (squad_pos == 0) return false;
 
-    df::squad_position* pos = vector_get(squad->positions, squad_pos);
+    df::squad_position* pos = squad->positions[squad_pos];
     if (pos == nullptr)
         pos = squad->positions[squad_pos] = df::allocate<df::squad_position>();
+    if (pos->occupant != -1) return false;
 
     pos->occupant = hf->id;
     // does anything else need to be set here?
@@ -496,6 +501,9 @@ bool Military::removeFromSquad(int32_t unit_id)
         df::squad_position* pos = vector_get(squad->positions, squad_pos);
         if (pos)
         {
+            // the position may have been given to somebody else since: leave it to them
+            bool own_position = pos->occupant == unit->hist_figure_id || pos->occupant == -1;
+
             // based on unitst::remove_squad_activity_info
             FOR_ENUM_ITEMS(squad_event_type, i)
             {
@@ -506,14 +514,18 @@ bool Military::removeFromSquad(int32_t unit_id)
                     if (activity_event)
                     {
                         activity_event->removeParticipant(unit->hist_figure_id, unit->id, false);
-                        pos->activities[i] = -1;
-                        pos->events[i] = -1;
+                        if (own_position)
+                        {
+                            pos->activities[i] = -1;
+                            pos->events[i] = -1;
+                        }
                     }
                 }
             }
 
             // remove from squad position
-            pos->occupant = -1;
+            if (own_position)
+                pos->occupant = -1;
         }
     }
     // remove from unit information

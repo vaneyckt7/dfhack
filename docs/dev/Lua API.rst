@@ -2176,7 +2176,8 @@ Military module
   ``unit.military.squad_pos``), the squad's position information (i.e.,
   ``squad.positions[squad_pos].occupant``), modifies the unit's entity links
   to indicate former squad membership or command, and creates a corresponding
-  world history event.
+  world history event. A squad position or leadership that now belongs
+  to somebody else is left alone.
 
   * ``dfhack.military.addToSquad(unit_id, squad_id, squad_pos)``
 
@@ -2191,9 +2192,9 @@ Military module
   This API cannot be used to set or change the leader of a squad and will fail
   if ``squad_pos`` is specified as 0 or if ``squad_pos`` is specified as -1 and
   the squad leader position is currently vacant. It will also fail if
-  the requested squad position is already occupied, the squad does not exist,
-  the unit does not exist, or the requested unit is already a member of another
-  squad.
+  the requested squad position does not exist or is already occupied, the squad
+  does not exist, the unit does not exist, or the requested unit is already a
+  member of another squad.
 
 Items module
 ------------
