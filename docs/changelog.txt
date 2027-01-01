@@ -82,6 +82,7 @@ Template for new versions:
 - `buildingplan`: the info sheet of a planned building now shows which filters (e.g. material, quality, or engraved slabs only) apply to the items it is waiting for (issue #4010)
 - `suspendmanager`: new ``raisepriority`` setting (off by default) that gives smoothing, engraving, and track carving priority 1 where a building waits for it
 - `sort`: searching for a skill (e.g. "appraisal") when choosing a candidate for a noble role now lists the most skilled candidates first (issue #4150)
+- `stockpiles`: when you rename a stockpile, offer to import saved settings that have the same name
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
