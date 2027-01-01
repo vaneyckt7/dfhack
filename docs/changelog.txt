@@ -72,6 +72,7 @@ Template for new versions:
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
 - `forceequip`: the reason why nothing was equipped is now shown in `gui/launcher` instead of only in the DFHack console (issue #5236)
 - `forceequip`: forbidden items are now skipped, as documented
+- `filltraffic`: ``filltraffic``, ``alltraffic``, ``restrictliquids`` and ``restrictice`` no longer cancel waiting jobs for digging, smoothing, engraving, cutting trees, gathering plants and removing constructions on the tiles they set
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - `buildingplan`: in the filter dialog, enabling a material type now also selects its materials when specific materials are already selected (issue #3279)

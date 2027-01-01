@@ -2,6 +2,7 @@ config.mode = 'fortress'
 config.target = 'filltraffic'
 
 local dwarfmode = require('gui.dwarfmode')
+local utils = require('utils')
 
 local function find_floor_pos()
     for _, block in ipairs(df.global.world.map.map_blocks) do
@@ -23,6 +24,12 @@ end
 
 local function traffic_at(x, y, z)
     return dfhack.maps.getTileBlock(x, y, z).designation[x % 16][y % 16].traffic
+end
+
+local function find_job(id)
+    for _, job in utils.listpairs(df.global.world.jobs.list) do
+        if job.id == id then return job end
+    end
 end
 
 local function set_cursor(x, y, z)
@@ -51,6 +58,51 @@ function test.fill_high_then_restore()
         local _, status2 = dfhack.run_command_silent('filltraffic', 'N')
         expect.eq(CR_OK, status2)
         expect.eq(df.tile_traffic.Normal, traffic_at(x, y, z))
+    end)
+end
+
+function test.dig_job_survives()
+    local x, y, z = find_floor_pos()
+    expect.ne(nil, x, 'test needs a revealed floor tile')
+    local block = dfhack.maps.getTileBlock(x, y, z)
+    local below = dfhack.maps.getTileBlock(x, y, z - 1)
+    local flow_size = block.designation[x % 16][y % 16].flow_size
+    local tiletype_below = below.tiletype[x % 16][y % 16]
+    local hidden_below = below.designation[x % 16][y % 16].hidden
+    local job_id
+
+    return dfhack.with_finalize(function()
+        block.designation[x % 16][y % 16].flow_size = flow_size
+        block.designation[x % 16][y % 16].traffic = df.tile_traffic.Normal
+        below.tiletype[x % 16][y % 16] = tiletype_below
+        below.designation[x % 16][y % 16].hidden = hidden_below
+        local job = find_job(job_id)
+        if job then dfhack.job.removeJob(job) end
+        clear_cursor()
+    end, function()
+        set_cursor(x, y, z)
+        -- liquid for restrictliquids, visible ice one level down for restrictice
+        block.designation[x % 16][y % 16].flow_size = 1
+        below.tiletype[x % 16][y % 16] = df.tiletype.FrozenWall
+        below.designation[x % 16][y % 16].hidden = false
+        -- each command must change the value that the one before it set
+        for _, case in ipairs{
+            {'filltraffic', 'H', expected=df.tile_traffic.High},
+            {'restrictice', expected=df.tile_traffic.Restricted},
+            {'alltraffic', 'N', expected=df.tile_traffic.Normal},
+            {'restrictliquids', expected=df.tile_traffic.Restricted},
+        } do
+            if not find_job(job_id) then
+                local job = dfhack.job.createLinked()
+                job.job_type = df.job_type.DigChannel
+                job.pos = xyz2pos(x, y, z)
+                job_id = job.id
+            end
+            local _, status = dfhack.run_command_silent(table.unpack(case))
+            expect.eq(CR_OK, status)
+            expect.eq(case.expected, traffic_at(x, y, z), case[1])
+            expect.true_(find_job(job_id), case[1] .. ' must keep the dig job')
+        end
     end)
 end
 
