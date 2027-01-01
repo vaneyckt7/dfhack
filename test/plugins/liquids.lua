@@ -3,6 +3,16 @@ config.target = 'liquids'
 
 local dwarfmode = require('gui.dwarfmode')
 local liquids = require('plugins.liquids')
+local utils = require('utils')
+
+local map_blocks = df.global.world.map.map_blocks
+
+-- a block left behind in map_blocks would be found by tests that search it
+config.wrapper = function(test_fn)
+    local num_blocks = #map_blocks
+    test_fn()
+    expect.eq(num_blocks, #map_blocks, 'test changed the number of map blocks')
+end
 
 local function find_floor_pos()
     for _, block in ipairs(df.global.world.map.map_blocks) do
@@ -126,7 +136,8 @@ end
 
 -- detach a block from block_index so its position reads as unallocated;
 -- ensureTileBlock can then materialize it from the block below in the
--- same column. returns a function that restores the original block
+-- same column. returns a function that deletes the materialized block and
+-- restores the original one
 local function unallocate_block(x, y, z)
     local column = df.global.world.map.block_index
         [math.floor(x / 16)][math.floor(y / 16)]
@@ -135,7 +146,15 @@ local function unallocate_block(x, y, z)
     expect.ne(nil, block, 'test needs an allocated block to detach')
     expect.eq(nil, dfhack.maps.getTileBlock(x, y, z),
               'test setup could not detach the block')
-    return function() column[z] = block end
+    return function()
+        local created_block = column[z]
+        column[z] = block
+        if created_block then
+            local idx = utils.linear_index(map_blocks, created_block)
+            map_blocks:erase(idx)
+            created_block:delete()
+        end
+    end
 end
 
 -- snapshot the light/outside/subterranean flags of the open column below
@@ -250,8 +269,6 @@ function test.paint_water_allocates_sky_block()
 
     local was_paused = dfhack.world.ReadPauseState()
     return dfhack.with_finalize(function()
-        -- swap the original block back in; the block allocated by the
-        -- paint remains in map_blocks but is no longer referenced
         restore_block()
         dfhack.world.SetPauseState(was_paused)
     end, function()
