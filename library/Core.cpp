@@ -1677,12 +1677,12 @@ void Core::runWaitingTools(CoreSuspenderBase& main_suspend)
         return;
     waitStart = std::chrono::steady_clock::now();
     main_suspend.unlock();
-    waitChanged.wait(guard, [&] { return toolCount == 0; });
+    toolsDone.wait(guard, [&] { return toolCount == 0; });
     guard.unlock();
     main_suspend.lock();
     guard.lock();
     waitStart = std::chrono::steady_clock::time_point{};
-    waitChanged.notify_all();
+    waitEnded.notify_all();
 }
 
 extern bool buildings_do_onupdate;

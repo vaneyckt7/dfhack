@@ -19,6 +19,9 @@ protected:
     };
 
     std::unique_ptr<Core> core = std::make_unique<Core>();
+    std::atomic<bool> stop{false};
+    std::atomic<int> updates{0};
+    std::thread game;
 
     void SetUp() override
     {
@@ -26,36 +29,35 @@ protected:
         core->df_render_thread = std::this_thread::get_id();
         core->State = nullptr;
         Core::active_instance = core.get();
+
+        game = std::thread([&] {
+            MainSuspend main_suspend;
+            main_suspend.lock();
+            while (!stop) {
+                std::this_thread::sleep_for(milliseconds(1));
+                core->runWaitingTools(main_suspend);
+                ++updates;
+            }
+            main_suspend.unlock();
+        });
+        // the game must have the core before the first tool asks for it
+        while (updates == 0)
+            std::this_thread::sleep_for(milliseconds(1));
     }
 
     void TearDown() override
     {
+        stop = true;
+        game.join();
         Core::active_instance = nullptr;
-    }
-
-    void runWaitingTools(CoreSuspenderBase& main_suspend)
-    {
-        core->runWaitingTools(main_suspend);
     }
 };
 
 // Threads that ask for the core again and again must not keep the game from its next update.
 TEST_F(CoreSuspenderTest, BusyToolsDoNotStopTheGame) {
-    std::atomic<bool> stop{false};
     std::vector<std::atomic<int>> turns(4);
     std::vector<std::thread> tools;
-    std::atomic<int> updates{0};
 
-    std::thread game([&] {
-        MainSuspend main_suspend;
-        main_suspend.lock();
-        while (!stop) {
-            std::this_thread::sleep_for(milliseconds(1));
-            runWaitingTools(main_suspend);
-            ++updates;
-        }
-        main_suspend.unlock();
-    });
     const auto use_core = [](std::atomic<int>& count) {
         ++count;
         std::this_thread::sleep_for(milliseconds(5));
@@ -91,41 +93,25 @@ TEST_F(CoreSuspenderTest, BusyToolsDoNotStopTheGame) {
     stop = true;
     for (auto& tool : tools)
         tool.join();
-    game.join();
 }
 
 // A thread that asks too late for an update must be woken when that update ends, also if no other thread asks.
 TEST_F(CoreSuspenderTest, LateToolGetsItsTurn) {
-    std::atomic<bool> is_done{false};
-    std::thread game([&] {
-        MainSuspend main_suspend;
-        main_suspend.lock();
-        while (!is_done) {
-            runWaitingTools(main_suspend);
-            std::this_thread::sleep_for(milliseconds(1));
-        }
-        main_suspend.unlock();
-    });
-
-    // without the wake-up, `late` can still get its turn by luck
-    for (int i = 0; i < 10; ++i) {
-        std::atomic<bool> early_has_core{false};
-        std::thread early([&] {
-            CoreSuspender suspend;
-            early_has_core = true;
-            std::this_thread::sleep_for(milliseconds(40));
-        });
-        std::thread late([&] {
-            while (!early_has_core)
-                std::this_thread::sleep_for(milliseconds(1));
+    std::atomic<bool> is_asking{false};
+    std::thread late;
+    std::thread early([&] {
+        CoreSuspender suspend;
+        late = std::thread([&] {
             std::this_thread::sleep_for(milliseconds(20));
+            is_asking = true;
             CoreSuspender suspend;
         });
-        early.join();
-        late.join();
-    }
-    is_done = true;
-    game.join();
+        while (!is_asking)
+            std::this_thread::sleep_for(milliseconds(1));
+        std::this_thread::sleep_for(milliseconds(20));
+    });
+    early.join();
+    late.join();
 }
 
 }

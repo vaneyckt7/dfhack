@@ -365,9 +365,9 @@ namespace DFHack
         size_t toolCount;                   // threads that want or have the core
         // when the game started to wait for these threads, or zero while it does not wait
         std::chrono::steady_clock::time_point waitStart;
-        // toolCount became zero, or waitStart changed. Not std::atomic::wait: in some versions
-        // of Wine that is missing and ends the program
-        std::condition_variable waitChanged;
+        // Not std::atomic::wait: in some versions of Wine that is missing and ends the program
+        std::condition_variable toolsDone;  // toolCount became zero; only the game waits for it
+        std::condition_variable waitEnded;  // waitStart became zero
         std::atomic<bool> shutdown;
         //! \}
 
@@ -504,7 +504,7 @@ namespace DFHack
             {
                 std::unique_lock guard{core.waitMutex};
                 if (is_too_late())
-                    core.waitChanged.wait(guard, [&, wait_start = core.waitStart] {
+                    core.waitEnded.wait(guard, [&, wait_start = core.waitStart] {
                         return core.waitStart != wait_start;
                     });
                 ++core.toolCount;
@@ -516,27 +516,22 @@ namespace DFHack
         {
             using namespace std::chrono;
             const auto deadline = steady_clock::now() + milliseconds(500);
-            // Short sleeps: with Wine's msvcp140.dll a wait with a time limit always lasts until the limit
-            const auto wait_until = [&](auto done) {
-                while (!done()) {
-                    if (steady_clock::now() >= deadline)
-                        return false;
-                    std::this_thread::sleep_for(milliseconds(1));
+            bool is_counted = false;
+            while (true) {
+                if (!is_counted) {
+                    std::lock_guard guard{core.waitMutex};
+                    is_counted = !is_too_late();
+                    core.toolCount += is_counted;
                 }
-                return true;
-            };
-            const auto add_tool = [&] {
-                std::lock_guard guard{core.waitMutex};
-                if (is_too_late())
-                    return false;
-                ++core.toolCount;
-                return true;
-            };
-            if (!wait_until(add_tool))
-                return false;
-            if (wait_until([&] { return parent_t::try_lock(); }))
-                return true;
-            remove_tool();
+                if (is_counted && parent_t::try_lock())
+                    return true;
+                if (steady_clock::now() >= deadline)
+                    break;
+                // Short sleeps: with Wine's msvcp140.dll a wait with a time limit always lasts until the limit
+                std::this_thread::sleep_for(milliseconds(1));
+            }
+            if (is_counted)
+                remove_tool();
             return false;
         }
 
@@ -561,13 +556,13 @@ namespace DFHack
             std::lock_guard guard{core.waitMutex};
             // The main thread can continue when no other thread wants the core
             if (--core.toolCount == 0)
-                core.waitChanged.notify_all();
+                core.toolsDone.notify_one();
         }
     };
 
     /*!
-     * ConditionalCoreSuspender tries to acquire a CoreSuspender for at most 500 ms. The caller can determine if the suspender was acquired by casting
-     * the created object to bool:
+     * ConditionalCoreSuspender tries to acquire a CoreSuspender for at most 500 ms.
+     * The caller can determine if the suspender was acquired by casting the created object to bool:
      *     ConditionalCoreSuspender suspend;
      *     if (suspend) {
      *         ...
