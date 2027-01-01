@@ -58,6 +58,8 @@ function test.read_problem()
     expect.nil_((read_problem(world.units.all)))
 
     dfhack.with_temp_object(df.unit:new(), function(unit)
+        -- the unit can be in memory that the game got after the checks above
+        debugger.forget_readable_memory()
         expect.nil_((read_problem(unit)))
         expect.nil_((read_problem(unit.name, 'first_name')))
     end)
