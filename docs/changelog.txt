@@ -68,6 +68,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- `createitem`, `gui/create-item`, ``dfhack.items.createItem``: seeds can now be created when the fort already has as many of that kind as DF's seed cap per plant allows (issue #3924)
 
 ## Misc Improvements
 
