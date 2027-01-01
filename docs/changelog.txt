@@ -71,6 +71,7 @@ Template for new versions:
 - `createitem`, ``dfhack.items.createItem``: new items start at the temperature of their tile and have their temperature points filled in, so ice no longer melts on a freezing tile (issue #2364)
 
 ## Misc Improvements
+- `hotkeys`: the menu now slides in from the edge of the screen instead of just appearing (issue #2457)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
