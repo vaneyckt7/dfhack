@@ -96,6 +96,7 @@ Template for new versions:
 - `autobutcher`: adult females are now always slaughtered oldest first and male kids youngest first; after the first scan, it was the other way around
 - `autobutcher`: ``target`` with ``all`` now also sets the default target counts for new races, as documented
 - `pathable`: ``getDepotAccessibleByWagons(false)`` no longer counts map edge tiles from earlier calls, e.g. in another fort
+- ``gui.materials.MaterialDialog``: Esc now closes the dialog on its first page, as right click already did
 
 ## Misc Improvements
 - `autochop`: ``protect`` and ``unprotect`` without a burrow now set which trees to spare when chopping across the whole map, and unknown types are rejected
