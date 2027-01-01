@@ -30,8 +30,8 @@
 //   set_viewport_zoom_factor           DF calls this just before: makes its window larger
 //   resize, grid_resize, zoom          DF makes them in these, or else in its main loop, which then calls
 //   tidy_tile_cache                    this: the first to run after that puts the size of the window back
-// The logic, feed and render hooks run on the simulation thread, the rest on DF's main thread,
-// which DFHack calls the render thread. During logic, feed and render the mouse is shifted too, so
+// The logic, feed and render hooks and clean_cached_tile run on the simulation thread, the rest on DF's
+// main thread, which DFHack calls the render thread. During logic, feed and render the mouse is shifted too, so
 // that DF and DFHack's overlays take it to be over the tile that is drawn under it.
 //
 // DF also uses the size of its main viewport to center a place and to stop at the ends of the map. With the extra
@@ -195,21 +195,38 @@ void add_extra_tiles(int32_t viewport_zoom_factor) {
 
 // Call often: DF does not tell when it has made its viewports. Puts the size of DF's window back then. And if the viewports
 // should have the extra tiles and do not, or the other way around, has DF make them again, as it does for a zoom.
-// But only the map screen's render hook may ask for the extra tiles: while DF makes its map screen, when a fort loads, it
-// clears its viewports, and would crash if the main thread makes them again just then.
+// In fort mode only the map screen's render hook may ask for that: DF clears its viewports when it makes the map screen and
+// when a window above it closes, and would crash if the main thread makes them again just then.
 // Returns whether DF's viewports are ready to use.
-bool finish_viewports(bool may_add_extra_tiles = false) {
+bool finish_viewports(bool map_screen_renders = false) {
     std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);
     std::lock_guard<std::mutex> lock(mtx);
     if (!resize_lock || gps->main_thread_requesting_reshape)
         return false; // DF still has to make them, or does so now
     restore_window_px();
-    if (has_extra_tiles == needs_extra_tiles() || (!has_extra_tiles && !may_add_extra_tiles))
+    if (has_extra_tiles == needs_extra_tiles() || (*gamemode == df::game_mode::DWARF && !map_screen_renders))
         return true;
     // The new viewports are empty: DF does not draw until it has filled them.
     enabler->must_do_render_things_before_display = true;
     gps->main_thread_requesting_reshape = true;
     return false;
+}
+
+// Takes the extra tiles away without new viewports, for when no hook is left to ask for those at a safe time. The arrays
+// stay a bit larger. Call with mtx held.
+void cut_extra_tiles() {
+    const df::coord2d dim = dim_without_extra_tiles();
+    const auto cut = [&](df::graphic_viewportst *vp) {
+        vp->dim_x = dim.x;
+        vp->dim_y = dim.y;
+        vp->clipx[1] = dim.x - 1;
+        vp->clipy[1] = dim.y - 1;
+    };
+    cut(gps->main_viewport);
+    std::for_each(std::begin(gps->lower_viewport), std::end(gps->lower_viewport), cut);
+    has_extra_tiles = false;
+    // Each tile now has another place in the arrays: DF does not draw until it has filled them.
+    enabler->must_do_render_things_before_display = true;
 }
 
 // Shifts what is drawn from the origin. The map can start a few pixels below
@@ -848,6 +865,8 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
         restore_window_px(); // here, as DF can get another request right after this
         return false;
     });
-    finish_viewports();
+    std::lock_guard<std::mutex> lock(mtx);
+    if (has_extra_tiles && !gps->main_thread_requesting_reshape)
+        cut_extra_tiles();
     return CR_OK;
 }
