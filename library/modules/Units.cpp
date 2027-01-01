@@ -891,10 +891,10 @@ bool Units::teleport(df::unit *unit, df::coord target_pos)
     // game itself updates the flags when a unit leaves a tile
     std::unordered_set<df::coord> grounded_tiles, standing_tiles;
     for (auto other : world->units.active) {
-        // caged units and in-flight projectiles don't set tile occupancy, so
-        // they must not keep occupancy flags alive on their pos tile
-        if (other == unit || other->flags1.bits.caged ||
-            other->flags1.bits.projectile)
+        // riders, caged units, in-flight projectiles and dead units don't set tile
+        // occupancy, so they must not keep occupancy flags alive on their pos tile
+        if (other == unit || other->flags1.bits.rider || other->flags1.bits.caged ||
+            other->flags1.bits.projectile || other->flags1.bits.inactive)
             continue;
         auto &tiles = other->flags1.bits.on_ground ? grounded_tiles : standing_tiles;
         const int other_extent = unit_extent(other);
@@ -924,19 +924,6 @@ bool Units::teleport(df::unit *unit, df::coord target_pos)
             return false;
         });
     }
-
-    // If there's already somebody standing at the destination, then force the unit to lay down
-    // (except riders never lay down)
-    if (new_occ->bits.unit && !unit->flags1.bits.rider)
-        unit->flags1.bits.on_ground = true;
-
-    // Set appropriate occupancy flags at new tile
-    for_each_occupied_tile(target_pos, [&](df::coord, df::tile_occupancy &occ) {
-        if (unit->flags1.bits.on_ground)
-            occ.bits.unit_grounded = true;
-        else
-            occ.bits.unit = true;
-    });
 
     // Move unit to destination
     unit->pos = target_pos;
@@ -975,6 +962,21 @@ bool Units::teleport(df::unit *unit, df::coord target_pos)
                 }
             }
         }
+    }
+
+    // riders never lay down and, like dead units, don't set occupancy flags
+    if (!unit->flags1.bits.rider && !unit->flags1.bits.inactive) {
+        // If there's already somebody standing at the destination, then force the unit to lay down
+        if (new_occ->bits.unit && standing_tiles.contains(target_pos))
+            unit->flags1.bits.on_ground = true;
+
+        // Set appropriate occupancy flags at new tile
+        for_each_occupied_tile(target_pos, [&](df::coord, df::tile_occupancy &occ) {
+            if (unit->flags1.bits.on_ground)
+                occ.bits.unit_grounded = true;
+            else
+                occ.bits.unit = true;
+        });
     }
 
     auto delete_cagee_jobs = [](df::unit* unit, df::building* bld) {

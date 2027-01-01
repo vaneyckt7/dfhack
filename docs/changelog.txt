@@ -99,6 +99,7 @@ Template for new versions:
 - ``gui.materials.MaterialDialog``: Esc now closes the dialog on its first page, as right click already did
 - ``Military::removeFromSquad``: removing a squad leader no longer deletes the link of another noble position the unit holds, and a squad position or leadership that now belongs to somebody else is left alone
 - ``Military::addToSquad``: now fails, as documented, when the squad position is already occupied, and no longer crashes when the squad has no such position
+- ``Units::teleport``: a unit no longer lies down because of riders or dead units on the target tile, and a rider teleported off its mount now does when somebody stands there
 
 ## Misc Improvements
 - `autochop`: ``protect`` and ``unprotect`` without a burrow now set which trees to spare when chopping across the whole map, and unknown types are rejected

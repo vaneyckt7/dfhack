@@ -152,6 +152,61 @@ function test.teleport_keeps_unit_flag_with_other_standing_unit()
     end)
 end
 
+-- riders and dead units don't take up a tile
+function test.teleport_ignores_riders_and_dead_units()
+    local a, b = two_citizens()
+    expect.ne(nil, b, 'need at least two citizens')
+    if not a or not b then return end
+
+    local shared = copyall(b.pos)
+    local dest, err = free_tile_near(shared)
+    expect.ne(nil, dest, err)
+    if not dest then return end
+
+    local orig_a_pos, orig_a_ground = copyall(a.pos), a.flags1.on_ground
+    local orig_b_ground = b.flags1.on_ground
+
+    return dfhack.with_finalize(function()
+        b.flags1.rider = false
+        b.flags1.inactive = false
+        b.relationship_ids.RiderMount = -1
+        dfhack.units.teleport(a, orig_a_pos)
+        dfhack.units.teleport(b, shared)
+        a.flags1.on_ground = orig_a_ground
+        b.flags1.on_ground = orig_b_ground
+        resync_occupancy({orig_a_pos, shared, dest}, {a, b})
+    end, function()
+        b.flags1.on_ground = false
+        for _, flag in ipairs{'rider', 'inactive'} do
+            a.flags1.on_ground = false
+            b.flags1[flag] = true
+            -- the second time, a already stands on the tile itself
+            for _ = 1, 2 do
+                expect.true_(dfhack.units.teleport(a, shared))
+                expect.false_(a.flags1.on_ground, flag)
+            end
+            -- moving b itself sets no flag either
+            expect.true_(dfhack.units.teleport(b, dest))
+            expect.false_(tile_occupancy(dest).unit, flag)
+            expect.true_(dfhack.units.teleport(b, shared))
+            expect.false_(b.flags1.on_ground, flag)
+            b.flags1[flag] = false
+        end
+
+        -- a rider that is not with its mount is taken off it, so it lies down where a stands
+        for _, mount in ipairs(dfhack.units.getCitizens(true)) do
+            if not same_xyz(mount.pos, shared) then
+                b.relationship_ids.RiderMount = mount.id
+                break
+            end
+        end
+        b.flags1.rider = true
+        expect.true_(dfhack.units.teleport(b, shared))
+        expect.false_(b.flags1.rider)
+        expect.true_(b.flags1.on_ground)
+    end)
+end
+
 function test.setPathGoal()
     -- catch regression of issue #5978, setPathGoal() is missing CHECK_NULL_POINTER(unit)
     expect.error(function()
