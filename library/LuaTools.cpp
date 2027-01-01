@@ -503,7 +503,7 @@ static int dfhack_lineedit(lua_State *S)
 volatile std::sig_atomic_t lstop = 0;
 
 static void interrupt_hook (lua_State *L, lua_Debug *ar);
-static void interrupt_init (lua_State *L)
+void DFHack::Lua::SetInterruptHook (lua_State *L)
 {
     lua_sethook(L, interrupt_hook, LUA_MASKCOUNT, 16384);
 }
@@ -521,7 +521,7 @@ static void interrupt_hook (lua_State *L, lua_Debug *ar)
     if (lstop)
     {
         lstop = 0;
-        interrupt_init(L);  // Restore default settings if necessary
+        DFHack::Lua::SetInterruptHook(L);  // Restore default settings if necessary
         luaL_error(L, "interrupted!");
     }
 }
@@ -1819,7 +1819,7 @@ lua_State *DFHack::Lua::Open(color_ostream &out, lua_State *state)
     if (!state)
         state = luaL_newstate();
 
-    interrupt_init(state);
+    SetInterruptHook(state);
 
     luaL_openlibs(state);
     AttachDFGlobals(state);
@@ -2137,7 +2137,7 @@ static void Lua::Core::InitCoreContext(color_ostream &out)
     {
         // reads config from .luacov or uses defaults if file doesn't exist.
         // note that luacov overrides the debug hook installed by
-        // interrupt_init() above.
+        // SetInterruptHook() above.
         if (Lua::PushModulePublic(out, State, "luacov.runner", "init") &&
             Lua::SafeCall(out, State, 0, 0))
         {

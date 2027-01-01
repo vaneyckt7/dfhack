@@ -392,6 +392,14 @@ static int32_t debugger_port() {
     return server.get_port();
 }
 
+// Gives a thread DFHack's own hook again, which lets `kill-lua` stop a script.
+// Lua's own debug.sethook cannot do this for a hook written in C++.
+static int debugger_restore_hook(lua_State *state) {
+    luaL_checktype(state, 1, LUA_TTHREAD);
+    Lua::SetInterruptHook(lua_tothread(state, 1));
+    return 0;
+}
+
 DFHACK_PLUGIN_LUA_FUNCTIONS {
     DFHACK_LUA_FUNCTION(debugger_recv),
     DFHACK_LUA_FUNCTION(debugger_send),
@@ -405,6 +413,7 @@ DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(debugger_read_problem),
     DFHACK_LUA_COMMAND(debugger_cast_problem),
     DFHACK_LUA_COMMAND(debugger_field_names),
+    DFHACK_LUA_COMMAND(debugger_restore_hook),
     DFHACK_LUA_END
 };
 
@@ -424,11 +433,19 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginC
     return CR_OK;
 }
 
+// Lets the Lua side read the client's messages, or end the session if the client is gone.
+static void poll(color_ostream &out) {
+    // `kill-lua force` stops the next Lua code of the main thread, which can be the first call
+    for (int i = 0; i < 3; ++i)
+        if (Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll", std::make_tuple(i > 0)))
+            break;
+}
+
 // Once the plugin is disabled, plugin_onupdate no longer runs, so call poll()
 // here to make the Lua side remove its hooks.
 static void stop_server(color_ostream &out) {
     server.stop();
-    Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll");
+    poll(out);
 }
 
 DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
@@ -445,8 +462,10 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
 }
 
 DFhackCExport command_result plugin_onupdate(color_ostream &out) {
-    if (server.take_poll_flag()) {
-        Lua::CallLuaModuleFunction(out, "plugins.luadebugger", "poll");
+    // during a session the main thread has a line hook, unless `kill-lua force` replaced it
+    if (server.take_poll_flag() ||
+        (server.has_client() && lua_gethookmask(Core::getInstance().getLuaState()) != LUA_MASKLINE)) {
+        poll(out);
     }
     return CR_OK;
 }

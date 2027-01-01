@@ -132,6 +132,9 @@ Notes and limitations
 - A typed expression runs in its own coroutine, so ``debug.traceback()`` does not
   show the paused script. If an expression never finishes, type ``luadebugger
   stop`` in the DFHack console.
+- While a client is connected, ``kill-lua`` cannot stop a script that never ends,
+  but ``kill-lua force`` can. If the script runs other commands in its loop,
+  disconnect the client and repeat ``kill-lua``.
 - The listener binds to loopback only. Do not expose the port to the network;
   the protocol has no authentication and grants full code execution in the
   Lua environment.

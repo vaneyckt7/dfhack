@@ -14,7 +14,8 @@
 -- "paused" semantics and needs no cooperation from DF's event loop.
 --
 -- poll() is invoked once per frame by plugin_onupdate whenever the plugin has
--- inbound traffic or a client state change, so connection setup and commands
+-- inbound traffic or a client state change, or `kill-lua force` replaced the
+-- main thread's hook, so connection setup and commands
 -- that don't require a stopped thread are serviced even when no Lua code is
 -- running.
 
@@ -26,9 +27,23 @@ local utils = require('utils')
 local recv_raw = debugger_recv
 local send_raw = debugger_send
 local is_connected = debugger_connected
+local restore_kill_hook = debugger_restore_hook
 
 local DBG_SOURCE = debug.getinfo(1, 'S').source
-local main_thread = coroutine.running()
+local main_thread = debug.getregistry()[1]   -- a coroutine can load this file
+
+-- pcall() for a function that must not be skipped: `kill-lua force` can stop the first try
+local function keep_trying(f, ...)
+    for _ = 1, 3 do
+        local ok, result = pcall(f, ...)
+        if ok then return true, result end
+    end
+end
+
+local function restore_hook(co)
+    -- fails if the plugin was unloaded during a session
+    if not keep_trying(restore_kill_hook, co) then debug.sethook(co) end
+end
 
 -- tunables
 local POLL_INTERVAL = 128     -- line-hook events between inbound mailbox drains
@@ -61,6 +76,7 @@ local next_frame_id = 1
 
 local saved = {}                -- original functions, for unpatch
 local check_thread = nil        -- set while a typed expression runs, see run_checked
+local hook_fn
 
 ------------------------------------------------------------------------
 -- small utilities
@@ -786,6 +802,8 @@ local function run_checked(chunk)
     end
 
     local function check_call(event)
+        -- `kill-lua force` stopped run_checked() before it gave this thread its own hook back
+        if not check_thread then return debug.sethook(coroutine.running(), hook_fn, 'l') end
         if event == 'count' then
             -- "luadebugger stop" also ends an expression that never finishes
             if not is_connected() then error('the debug session ended', 0) end
@@ -856,7 +874,8 @@ local function run_checked(chunk)
     end
 
     function check_thread(co)
-        if debug.gethook(co) == check_call then return end
+        -- commands that the expression runs on the main thread are not checked
+        if co == main_thread or debug.gethook(co) == check_call then return end
         old_hooks[co] = table.pack(debug.gethook(co))
         debug.sethook(co, check_call, 'cr', 100000)
     end
@@ -869,14 +888,17 @@ local function run_checked(chunk)
         return ok, res
     end)
     check_thread(co)
-    local resumed, ok, res = coroutine.resume(co)
+    local finished, resumed, ok, res = pcall(coroutine.resume, co)
     check_thread = nil
     for thread, hook in pairs(old_hooks) do
-        -- DFHack's own hook is not a Lua function, so Lua cannot put it back
-        if type(hook[1]) ~= 'function' then hook = {} end
-        debug.sethook(thread, table.unpack(hook, 1, 3))
+        if type(hook[1]) == 'function' then
+            debug.sethook(thread, table.unpack(hook, 1, 3))
+        else
+            restore_hook(thread)
+        end
     end
     forget_readable_memory()    -- the expression may have made or deleted objects
+    if not finished then return false, resumed end    -- `kill-lua force`
     if not resumed then return false, ok end
     if coroutine.status(co) ~= 'dead' then return false, 'cannot yield here' end
     return ok, res, is_game_object(res) and all_marks[object_id(res)] or nil
@@ -1011,7 +1033,7 @@ end
 -- message dispatch
 ------------------------------------------------------------------------
 local function handle_message(data)
-    local ok, req = pcall(json.decode, data)
+    local ok, req = keep_trying(json.decode, data)
     if not ok or type(req) ~= 'table' or req.type ~= 'request' then
         return
     end
@@ -1022,6 +1044,7 @@ local function handle_message(data)
         return
     end
     local ok2, resume = pcall(handler, req, req.arguments or {})
+    check_thread = nil    -- `kill-lua force` may have stopped a typed expression
     -- `evaluate` may have run `luadebugger stop`, and then poll() is not called
     -- again
     if not is_connected() then deactivate() end
@@ -1033,12 +1056,48 @@ local function handle_message(data)
     return resume
 end
 
+-- `kill-lua force` puts DFHack's hook on the main thread only, with a count of 1. Until
+-- the main thread runs again, give that hook to the running scripts too, so that it can
+-- stop them. Returns true while it does.
+local function pass_kill_on()
+    -- Lua shows a hook written in C++ as a string
+    local hook, _, count = debug.gethook(main_thread)
+    if type(hook) == 'function' or count ~= 1 then return false end
+    for co in pairs(thread_ids) do
+        -- a thread that has the hook keeps it: setting it again restarts its count
+        if coroutine.status(co) ~= 'suspended' and type(debug.gethook(co)) ~= 'string' then
+            restore_hook(co)
+        end
+    end
+    if coroutine.running() == main_thread then restore_hook(main_thread) end
+    return true
+end
+
+local function install_thread_hook(co)
+    register_thread(co)
+    if check_thread and co == main_thread then return end
+    -- a kill waits until a typed expression ends, as the expression needs its own hook
+    if check_thread or not pass_kill_on() then debug.sethook(co, hook_fn, 'l') end
+    if check_thread then check_thread(co) end
+end
+
 local function drain_messages()
-    for _ = 1, 32 do
+    if not is_connected() then
+        deactivate()
+        return
+    end
+    for _ = 1, 64 do
         local data = recv_raw(0)
         if data == '' then break end
         if not active then activate() end
         handle_message(data)
+    end
+    -- a function is our hook or that of e.g. the profiler; anything else comes from kill-lua
+    if active and type(debug.gethook(main_thread)) ~= 'function' and not pass_kill_on()
+            and coroutine.running() == main_thread then
+        for co in pairs(thread_ids) do    -- also a console that caught the error and runs on
+            if type(debug.gethook(co)) ~= 'function' then install_thread_hook(co) end
+        end
     end
 end
 
@@ -1083,6 +1142,7 @@ local in_hook = false
 local poll_counter = 0
 
 local function hook_impl(event, line, info)
+    in_hook = true    -- set in here, so that it is never left set if the stack is full
     local co = coroutine.running()
     -- info describes the frame that fired this event; if it is debugger code
     -- (e.g. the coroutine.create wrapper or captured_print running under a
@@ -1128,18 +1188,20 @@ local function hook_impl(event, line, info)
     end
 end
 
-local function hook_fn(event, line)
+function hook_fn(event, line)
     if not active then
-        debug.sethook()     -- left over from an ended session: remove itself
+        restore_hook((coroutine.running()))     -- left over from an ended session
         return
     end
     if in_hook then return end
-    in_hook = true
     -- the frame that triggered this event sits directly below this hook
     -- function (level 0 is the getinfo call itself, level 1 is hook_fn)
     local info = debug.getinfo(2, 'nSl')
     local ok, err = pcall(hook_impl, event, line, info)
     in_hook = false
+    stopped_co = nil    -- a pause that ran out of stack did not clear it
+    -- a script with endless recursion: its own next call fails with the same error
+    if type(err) == 'string' and err:find('stack overflow') then return end
     if not ok then
         pcall(send_event, 'output', {
             category = 'stderr',
@@ -1153,13 +1215,6 @@ end
 ------------------------------------------------------------------------
 -- session lifecycle
 ------------------------------------------------------------------------
-local function install_thread_hook(co)
-    co = co or main_thread
-    debug.sethook(co, hook_fn, 'l')
-    register_thread(co)
-    if check_thread then check_thread(co) end    -- a typed expression started it
-end
-
 local function wrap_body(fn)
     return function(...)
         if active then
@@ -1187,9 +1242,7 @@ local function patch_entry_points()
     coroutine.wrap = function(f, ...)
         -- wrap() does not expose the thread, so it must self-register inside
         return wrap(function(...)
-            local me = coroutine.running()
-            install_thread_hook(me)
-            register_thread(me)
+            install_thread_hook(coroutine.running())
             return f(...)
         end)
     end
@@ -1248,11 +1301,7 @@ end
 
 function deactivate()
     if not active then return end
-    active = false
-    debug.sethook()                       -- clear hook on current (main) thread
-    for co in pairs(thread_ids) do
-        pcall(debug.sethook, co)          -- clear hooks on coroutines
-    end
+    for co in pairs(thread_ids) do restore_hook(co) end
     unpatch_entry_points()
     pause_requested = false
     stepping = nil
@@ -1260,27 +1309,20 @@ function deactivate()
     -- thread/frame/variable ids are session-scoped
     thread_ids = setmetatable({}, {__mode='k'})
     next_thread_id = 0
+    active = false    -- last, so that a session whose end was stopped by kill-lua ends later
 end
 
--- Called once per frame from the plugin's onupdate whenever the transport has
--- inbound traffic or a client state change. in_hook suppresses the line hook
+-- Called by the plugin's onupdate, see the top of this file. in_hook suppresses the line hook
 -- for the duration: functions the debuggee itself calls (json decode/encode,
 -- client callbacks) are ordinary Lua code and would otherwise trigger hook
 -- events that recursively drain the mailbox and reorder message handling.
-function poll()
-    if in_hook then return end
-    in_hook = true
+-- is_retry: kill-lua stopped the last call, so in_hook may be left over from it
+function poll(is_retry)
+    if in_hook and not is_retry then return end
     local ok, err = pcall(function()
-        if not is_connected() then
-            deactivate()
-            return
-        end
-        for _ = 1, 64 do
-            local data = recv_raw(0)
-            if data == '' then break end
-            if not active then activate() end
-            handle_message(data)
-        end
+        in_hook = true    -- set in here, so that kill-lua never leaves it set
+        drain_messages()
+        in_hook = false
     end)
     in_hook = false
     if not ok then
