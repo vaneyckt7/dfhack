@@ -22,6 +22,8 @@
 //   feed hook             undoes DF's move of its camera for a held key and notes its direction
 //   render hook           moves the virtual camera on, and DF's camera with it; then DF fills the
 //                         viewports
+//   clean_cached_tile     DF makes its minimap next: until the map screen is drawn, its main viewport gets the size
+//                         without the extra tiles
 //   update_full_viewport  DF draws them, shifted
 //   update_all hook       puts DF's origin back, and DF draws the interface
 // And when DF makes its viewports, because of a zoom, a new window size, or this plugin turning on or off:
@@ -34,9 +36,9 @@
 //
 // DF also uses the size of its main viewport to center a place and to stop at the ends of the map. With the extra
 // tiles its camera would end elsewhere, so in feed it gets the size without them where that matters
-// (without_extra_tiles), and after logic its camera is put right if it follows a unit (center_followed) or showed the
-// place of an announcement (center_announced). DFHack and its tools get the size without the extra tiles too
-// (window_dims), except while they draw on the map.
+// (without_extra_tiles), and in render while it makes its minimap (making_minimap). After logic its camera is put right
+// if it follows a unit (center_followed) or showed the place of an announcement (center_announced). DFHack and its tools
+// get the size without the extra tiles too (window_dims), except while they draw on the map.
 //
 // Other plugins that draw on the map only need to use the renderer's origin: it stays shifted from
 // the main viewport's draw until DF draws the interface, so whatever is placed from it in between
@@ -193,14 +195,16 @@ void add_extra_tiles(int32_t viewport_zoom_factor) {
 
 // Call often: DF does not tell when it has made its viewports. Puts the size of DF's window back then. And if the viewports
 // should have the extra tiles and do not, or the other way around, has DF make them again, as it does for a zoom.
+// But only the map screen's render hook may ask for the extra tiles: while DF makes its map screen, when a fort loads, it
+// clears its viewports, and would crash if the main thread makes them again just then.
 // Returns whether DF's viewports are ready to use.
-bool finish_viewports() {
+bool finish_viewports(bool may_add_extra_tiles = false) {
     std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);
     std::lock_guard<std::mutex> lock(mtx);
     if (!resize_lock || gps->main_thread_requesting_reshape)
         return false; // DF still has to make them, or does so now
     restore_window_px();
-    if (has_extra_tiles == needs_extra_tiles())
+    if (has_extra_tiles == needs_extra_tiles() || (!has_extra_tiles && !may_add_extra_tiles))
         return true;
     // The new viewports are empty: DF does not draw until it has filled them.
     enabler->must_do_render_things_before_display = true;
@@ -549,7 +553,7 @@ struct map_screen_hook : df::viewscreen_dwarfmodest {
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
         // After a zoom, DF's camera is for its next viewports, but the camera limits are for the old ones until DF has made
         // them. DF does not draw this frame, so the virtual camera waits for the next one.
-        if (finish_viewports() && active())
+        if (finish_viewports(true) && active())
             before_fill();
         mouse_on_map mouse; // after before_fill, which changes the shift
         drawing_map_screen = true;
