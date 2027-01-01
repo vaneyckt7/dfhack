@@ -139,6 +139,7 @@ OVERLAY_WIDGETS = {
 local ARROW = string.char(26)
 local MAX_LIST_WIDTH = 45
 local MAX_LIST_HEIGHT = 15
+local SLIDE_IN_MS = 100
 
 Menu = defclass(Menu, widgets.Panel)
 Menu.ATTRS{
@@ -284,6 +285,8 @@ function Menu:init()
     self.initialize = function()
         self.subviews.list:setSelected(is_inverted and #choices or 1)
     end
+
+    self.slide_start_ms = dfhack.getTickCount()
 end
 
 function Menu:onSelect(_, choice)
@@ -313,6 +316,8 @@ function Menu:onInput(keys)
         self:onSubmit2(self.subviews.list:getSelected())
         return true
     elseif keys._MOUSE_L then
+        -- end the slide, or dragging the scrollbar would use the positions that the panels are moved to
+        self.slide_start_ms = 0
         local list = self.subviews.list
         local x = list:getMousePos()
         if x == 0 then -- clicked on icon
@@ -352,6 +357,28 @@ function Menu:onRenderBody(dc)
         list:setSelected(idx)
         self.last_mouse_idx = idx
     end
+end
+
+-- slide the panels in from the screen edge that the menu is anchored to. they are only moved while they are drawn, so
+-- clicks and the selection that follows the mouse always use their final positions
+function Menu:renderSubviews(dc)
+    local remaining = 1 - (dfhack.getTickCount() - self.slide_start_ms) / SLIDE_IN_MS
+    -- more than 1 means that the system clock was set back
+    if remaining <= 0 or remaining > 1 then
+        Menu.super.renderSubviews(self, dc)
+        return
+    end
+
+    -- the help panel is the one farthest from the edge
+    local help_rect = self.subviews.help_panel.frame_rect
+    local from_top = self.subviews.list_panel.frame.t
+    local distance = from_top and help_rect.y2 + 1 or dc.height - help_rect.y1
+    -- quadratic ease-out: starts fast, slows down as it arrives
+    local offset = math.floor(distance * remaining^2)
+    local moved_dc = dc:viewport(0, from_top and -offset or offset, dc.width, dc.height)
+    self:updateSubviewLayout(moved_dc)
+    Menu.super.renderSubviews(self, moved_dc)
+    self:updateSubviewLayout(self.frame_body)
 end
 
 -- ---------- --
