@@ -34,3 +34,8 @@ like to see the full help text for the command or edit the command before
 running, you can open it for editing in `gui/launcher` by shift clicking on the
 command, left clicking on the arrow to the left of the command, or by pressing
 the right arrow key while the command is selected.
+
+A red ``!`` flashes on the logo when a DFHack tool has written an error to the
+DFHack console since you last opened the menu. The menu then tells you where to
+find the error: in the DFHack console or, for most errors, in ``stderr.log`` in
+the DF folder. Opening the menu clears the ``!`` until the next error.

@@ -60,6 +60,7 @@ Template for new versions:
 - `orders`: new ``orders.autosort`` overlay (disabled by default) sorts the manager orders whenever a new order is created
 - `orders`: ``orders sort`` and the ``sort`` button on the work orders screen can now also sort by name, job, or material within each repeat frequency
 - Core: press Ctrl-Tab to give keyboard focus to the next open DFHack window (issue #2584)
+- `hotkeys`: a red ``!`` flashes on the DFHack logo when a tool has written an error to the DFHack console; click the logo to see where to read it
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
@@ -95,6 +96,7 @@ Template for new versions:
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
 
 ## Lua
+- ``dfhack.getConsoleErrorCount``: new function, returns a number that goes up whenever an error is written to the DFHack console
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
 - ``gui.focusNextZScreen``: new function that gives keyboard focus to the next open ZScreen
 

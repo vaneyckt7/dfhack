@@ -18,6 +18,12 @@ function should_hide_armok(cmdline)
     return dfhack.getMortalMode() and helpdb.has_tag(command, 'armok')
 end
 
+seen_error_count = seen_error_count or 0
+
+local function has_unseen_errors()
+    return dfhack.getConsoleErrorCount() ~= seen_error_count
+end
+
 -- ----------------- --
 -- HotspotMenuWidget --
 -- ----------------- --
@@ -47,6 +53,12 @@ function HotspotMenuWidget:init()
                 tileset_hover_stride=8,
             },
             on_click=function() dfhack.run_command{'hotkeys', 'menu', self.name} end,
+        },
+        widgets.Label{
+            view_id='error_mark',
+            frame={t=0, r=0, w=1, h=1},
+            text={{text='!', pen=COLOR_LIGHTRED}},
+            visible=function() return has_unseen_errors() and gui.blink_visible(500) end,
         },
     }
 end
@@ -216,18 +228,25 @@ function Menu:init()
 
     list_width = math.max(35, list_width)
 
+    local error_count = dfhack.getConsoleErrorCount()
+    local show_errors = error_count ~= seen_error_count
+    seen_error_count = error_count
+
     local list_frame = copyall(self.hotspot.frame)
     local list_widget_frame = {h=math.min(#choices, MAX_LIST_HEIGHT)}
+    local errors_frame = {}
     local quickstart_frame = {}
     list_frame.w = list_width + 2
-    list_frame.h = list_widget_frame.h + 4
+    list_frame.h = list_widget_frame.h + (show_errors and 5 or 4)
     if list_frame.t then
         list_frame.t = math.max(0, list_frame.t - 1)
         list_widget_frame.t = 0
+        errors_frame.b = 1
         quickstart_frame.b = 0
     else
         list_frame.b = math.max(0, list_frame.b - 1)
         list_widget_frame.b = 0
+        errors_frame.t = 1
         quickstart_frame.t = 0
     end
     if list_frame.l then
@@ -260,6 +279,12 @@ function Menu:init()
                     on_submit2=self:callback('onSubmit2'),
                 },
                 widgets.Panel{frame={h=1}},
+                widgets.Label{
+                    view_id='errors',
+                    frame=errors_frame,
+                    text={{text='Errors: see console or stderr.log', pen=COLOR_LIGHTRED}},
+                    visible=show_errors,
+                },
                 widgets.HotkeyLabel{
                     frame=quickstart_frame,
                     label='Quickstart guide',

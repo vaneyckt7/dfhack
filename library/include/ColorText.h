@@ -26,6 +26,7 @@ distribution.
 #include "Export.h"
 #include "Format.h"
 
+#include <atomic>
 #include <list>
 #include <fstream>
 #include <assert.h>
@@ -100,6 +101,9 @@ namespace  DFHack
 
         virtual void flush_proxy() {};
 
+        // errors written to other streams (e.g. gui/launcher or dfhack-run) are already in front of the player
+        void count_console_error();
+
         friend class color_ostream_proxy;
     public:
         color_ostream();
@@ -120,6 +124,7 @@ namespace  DFHack
             if (log_errors_to_stderr) {
                 std::cerr << str;
             }
+            count_console_error();
             flush_buffer(false);
             add_text(COLOR_LIGHTRED, str);
         }
@@ -138,6 +143,7 @@ namespace  DFHack
         virtual void clear() {}
 
         static bool log_errors_to_stderr;
+        static std::atomic<uint32_t> console_error_count;
     };
 
     inline color_ostream &operator << (color_ostream &out, color_ostream::color_value clr)

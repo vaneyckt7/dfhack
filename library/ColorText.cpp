@@ -44,6 +44,15 @@ POSSIBILITY OF SUCH DAMAGE.
 using namespace DFHack;
 
 bool color_ostream::log_errors_to_stderr = false;
+std::atomic<uint32_t> color_ostream::console_error_count{0};
+
+void color_ostream::count_console_error()
+{
+    if (color_ostream *target = proxy_target())
+        target->count_console_error();
+    else if (is_console())
+        ++console_error_count;
+}
 
 void color_ostream::flush_buffer(bool flush)
 {

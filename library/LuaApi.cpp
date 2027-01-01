@@ -1382,6 +1382,7 @@ static string getArchitectureName()
 
 static string getDFVersion() { return Core::getInstance().vinfo->getVersion(); }
 static uint32_t getTickCount() { return Core::getInstance().p->getTickCount(); }
+static uint32_t getConsoleErrorCount() { return color_ostream::console_error_count; }
 
 static std::filesystem::path getDFPath() { return Core::getInstance().p->getPath(); }
 static std::filesystem::path getHackPath() { return Core::getInstance().getHackPath(); }
@@ -1410,6 +1411,7 @@ static const LuaWrapper::FunctionReg dfhack_module[] = {
     WRAP(getDFVersion),
     WRAP(getDFPath),
     WRAP(getTickCount),
+    WRAP(getConsoleErrorCount),
     WRAP(getHackPath),
     WRAP(getConfigPath),
     WRAP(isWorldLoaded),
