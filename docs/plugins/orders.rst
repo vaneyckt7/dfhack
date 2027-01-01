@@ -21,6 +21,11 @@ Usage
     orders for items or reactions that your civilization doesn't know. Run
     `add-recipe` before you import if you want to make unknown weapons, armor,
     or tools anyway.
+    manager orders. It will not clear the orders that already exist.
+    Orders for a workshop that doesn't exist in your fort, or a historical
+    figure that doesn't exist in your world, are skipped. If an imported order
+    has a condition on a skipped order, that condition is removed and a message
+    is printed to the DFHack console.
 ``orders clear``
     Deletes all manager orders in the current embark.
 ``orders recheck [this]``

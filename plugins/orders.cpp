@@ -1005,6 +1005,29 @@ static command_result orders_import(color_ostream &out, Json::Value &orders)
     return CR_OK;
 }
 
+// a condition on an order that does not exist can never be checked
+static void remove_dead_order_conditions(color_ostream &out, size_t first_order)
+{
+    auto & all = world->manager_orders.all;
+    for (size_t idx = first_order; idx < all.size(); ++idx)
+    {
+        auto removed = std::erase_if(all[idx]->order_conditions, [&](df::manager_order_condition_order *condition) {
+            if (linear_index(all, &df::manager_order::id, condition->order_id) >= 0)
+            {
+                return false;
+            }
+
+            delete condition;
+            return true;
+        });
+
+        if (removed)
+        {
+            out << COLOR_YELLOW << "Removed conditions from imported manager order: " << DF2CONSOLE(Job::getManagerOrderName(all[idx])) << " (they were on orders that were not imported)" << std::endl;
+        }
+    }
+}
+
 static command_result orders_import_command(color_ostream & out, const std::string & name)
 {
     std::string fname = name;
@@ -1054,15 +1077,22 @@ static command_result orders_import_command(color_ostream & out, const std::stri
         return CR_FAILURE;
     }
 
+    size_t first_order = world->manager_orders.all.size();
+    command_result result = CR_FAILURE;
+
     try
     {
-        return orders_import(out, orders);
+        result = orders_import(out, orders);
     }
     catch (const std::exception & e)
     {
         out << COLOR_LIGHTRED << "Error reading orders file: " << filename << ": " << e.what() << std::endl;
-        return CR_FAILURE;
     }
+
+    // also after a failure: the orders before the invalid one stay in the list
+    remove_dead_order_conditions(out, first_order);
+
+    return result;
 }
 
 static command_result orders_clear_command(color_ostream & out)
