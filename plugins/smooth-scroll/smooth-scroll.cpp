@@ -195,16 +195,17 @@ void add_extra_tiles(int32_t viewport_zoom_factor) {
 
 // Call often: DF does not tell when it has made its viewports. Puts the size of DF's window back then. And if the viewports
 // should have the extra tiles and do not, or the other way around, has DF make them again, as it does for a zoom.
-// In fort mode only the map screen's render hook may ask for that: DF clears its viewports when it makes the map screen and
-// when a window above it closes, and would crash if the main thread makes them again just then.
+// In fort mode only the map screen's render hook may ask for that, and only without a window above the map: DF clears its
+// viewports when it makes the map screen and when such a window closes, and would crash if the main thread makes them again
+// just then.
 // Returns whether DF's viewports are ready to use.
-bool finish_viewports(bool map_screen_renders = false) {
+bool finish_viewports(bool only_map_screen_renders = false) {
     std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);
     std::lock_guard<std::mutex> lock(mtx);
     if (!resize_lock || gps->main_thread_requesting_reshape)
         return false; // DF still has to make them, or does so now
     restore_window_px();
-    if (has_extra_tiles == needs_extra_tiles() || (*gamemode == df::game_mode::DWARF && !map_screen_renders))
+    if (has_extra_tiles == needs_extra_tiles() || (*gamemode == df::game_mode::DWARF && !only_map_screen_renders))
         return true;
     // The new viewports are empty: DF does not draw until it has filled them.
     enabler->must_do_render_things_before_display = true;
@@ -570,7 +571,7 @@ struct map_screen_hook : df::viewscreen_dwarfmodest {
     DEFINE_VMETHOD_INTERPOSE(void, render, (uint32_t curtick)) {
         // After a zoom, DF's camera is for its next viewports, but the camera limits are for the old ones until DF has made
         // them. DF does not draw this frame, so the virtual camera waits for the next one.
-        if (finish_viewports(true) && active())
+        if (finish_viewports(!child) && active())
             before_fill();
         mouse_on_map mouse; // after before_fill, which changes the shift
         drawing_map_screen = true;
@@ -767,16 +768,6 @@ template <class Function> Function sdl_function(const char *name) {
 }
 using watch_call = void (*)(SDL_EventFilter, void *);
 
-// Waits until condition() is false. It is called with mtx held.
-template <class Condition> void wait_while(Condition condition) {
-    const auto holds = [&] {
-        std::lock_guard<std::mutex> lock(mtx);
-        return condition();
-    };
-    while (holds())
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-}
-
 bool hooks_applied = false;
 
 // Returns whether all hooks are on or off now, as asked.
@@ -854,18 +845,13 @@ DFhackCExport command_result plugin_shutdown(color_ostream &out) {
     plugin_enable(out, false);
     if (auto del = sdl_function<watch_call>("SDL_DelEventWatch"))
         del(on_sdl_event, nullptr);
-    // A frame that is being drawn still needs the update_all hook to put DF's origin back.
-    wait_while([] { return df_origin.has_value(); });
+    // Then the main thread is in none of the hooks, and does not use the viewports until this returns. When the game exits,
+    // it is the main thread that calls this.
+    while (Core::getInstance().isValid() && !main_thread_waits())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     set_hooks(false);
-    // No new map draw or resize comes here now, but one that already did must finish before the code is gone.
-    wait_while([] {
-        std::unique_lock<std::recursive_mutex> resize_lock(resize_mtx, std::try_to_lock);
-        if (!resize_lock || (window_px && gps->main_thread_requesting_reshape))
-            return true; // DF makes its viewports now
-        restore_window_px(); // here, as DF can get another request right after this
-        return false;
-    });
     std::lock_guard<std::mutex> lock(mtx);
+    restore_window_px();
     if (has_extra_tiles && !gps->main_thread_requesting_reshape)
         cut_extra_tiles();
     return CR_OK;
