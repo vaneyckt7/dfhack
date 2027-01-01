@@ -123,3 +123,89 @@ function test.cycle()
     end
     expect.true_(logistics.parse_commandline{'now'})
 end
+
+-- a stockpile with both trade and forbid keeps its items forbidden until a caravan comes
+function test.forbid_until_trade()
+    for _,desig in ipairs{'melt', 'trade', 'dump', 'train', 'forbid', 'claim'} do
+        if logistics.getStockpileData().sp_totals[desig].enabled_count > 0 then return end
+    end
+    local caravans = df.global.plotinfo.caravans
+    if #caravans > 0 then return end
+
+    local stockpile, pos
+    for _,citizen in ipairs(dfhack.units.getCitizens(true)) do
+        pos = xyz2pos(dfhack.units.getPosition(citizen))
+        -- a loose item on the tile would be marked too
+        local _, occupancy = dfhack.maps.getTileFlags(pos)
+        stockpile = not occupancy.item and dfhack.buildings.constructBuilding{
+            type=df.building_type.Stockpile, abstract=true, pos=pos, width=1, height=1}
+        if stockpile then break end
+    end
+    if not stockpile then return end
+
+    -- the plugin only reads these two, so they do not have to be on the map
+    local caravan = df.caravan_state:new()
+    local depot = df.building_tradedepotst:new()
+    local depots = df.global.world.buildings.other.TRADE_DEPOT
+    local items = {}
+    local function create_item(item_type)
+        local item = dfhack.items.createItem(dfhack.units.getCitizens(true)[1], item_type, -1, 0, 0)[1]
+        table.insert(items, item)
+        dfhack.items.moveToGround(item, pos)
+        return item
+    end
+    local function remove_jobs()
+        for i = #depot.jobs - 1, 0, -1 do
+            local job = depot.jobs[i]
+            depot.jobs:erase(i)
+            dfhack.job.removeJob(job)
+        end
+    end
+
+    dfhack.with_finalize(function()
+        remove_jobs()
+        if #depots > 0 and depots[0] == depot then depots:erase(0) end
+        caravans:resize(0)
+        depot:delete()
+        caravan:delete()
+        logistics.logistics_clearStockpileConfig(stockpile.stockpile_number)
+        for i = #items, 1, -1 do dfhack.items.remove(items[i]) end
+        dfhack.buildings.deconstruct(stockpile)
+    end, function()
+        local bin = create_item(df.item_type.BIN)
+        bin.stockpile.id = stockpile.id
+        local amulet = create_item(df.item_type.AMULET)
+        dfhack.items.moveToContainer(amulet, bin)
+        local crown = create_item(df.item_type.CROWN)
+        crown.flags.owned = true -- cannot be traded
+        dfhack.items.moveToContainer(crown, bin)
+        local ring = create_item(df.item_type.RING)
+        logistics.parse_commandline{'add', 'trade', 'forbid', 'dump', '-s', tostring(stockpile.stockpile_number)}
+
+        logistics.logistics_cycle()
+        expect.true_(ring.flags.forbid, 'no caravan: loose item')
+        expect.true_(amulet.flags.forbid, 'no caravan: item in bin')
+        expect.eq(2, get_stats_for(stockpile.stockpile_number).trade.designatable)
+
+        caravan.trade_state = df.caravan_state.T_trade_state.AtDepot
+        caravan.time_remaining = 1000
+        caravans:insert('#', caravan)
+        depot:setBuildStage(depot:getMaxBuildStage())
+        depot.contained_items:insert('#', {new=true, item=bin})
+        depots:insert(0, depot)
+        logistics.logistics_cycle()
+        expect.eq(2, #depot.jobs)
+        expect.false_(ring.flags.forbid, 'caravan: loose item')
+        expect.false_(amulet.flags.forbid, 'caravan: item in bin')
+        expect.false_(ring.flags.dump, 'caravan: loose item is not marked for dumping')
+        expect.false_(amulet.flags.dump, 'caravan: item in bin is not marked for dumping')
+        expect.true_(crown.flags.forbid, 'caravan: item in bin that cannot be traded')
+
+        remove_jobs()
+        caravan.trade_state = df.caravan_state.T_trade_state.Leaving
+        logistics.logistics_cycle()
+        expect.eq(0, #depot.jobs)
+        expect.true_(ring.flags.forbid, 'caravan gone: loose item')
+        expect.true_(amulet.flags.forbid, 'caravan gone: item in bin')
+    end)
+end

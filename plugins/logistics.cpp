@@ -272,9 +272,9 @@ public:
 
 class TradeStockProcessor: public StockProcessor {
 public:
-    TradeStockProcessor(int32_t stockpile_number, bool enabled, ProcessorStats& stats)
+    TradeStockProcessor(int32_t stockpile_number, bool enabled, ProcessorStats& stats, bool unforbid)
             : StockProcessor("trade", stockpile_number, enabled && get_active_trade_depot(), stats),
-              depot(get_active_trade_depot()) { }
+              depot(get_active_trade_depot()), unforbid(unforbid) { }
 
     bool is_designated(color_ostream& out, df::item* item) override {
         auto ref = Items::getSpecificRef(item, df::specific_ref_type::JOB);
@@ -283,17 +283,25 @@ public:
     }
 
     bool can_designate(color_ostream& out, df::item* item) override {
-        return !item->flags.bits.forbid && Items::canTradeAnyWithContents(item);
+        return (unforbid || !item->flags.bits.forbid) && Items::canTradeAnyWithContents(item);
     }
 
     bool designate(color_ostream& out, df::item* item) override {
-        if (!depot)
+        if (!depot || !Items::markForTrade(item, depot))
             return false;
-        return Items::markForTrade(item, depot);
+        if (unforbid) {
+            item->flags.bits.forbid = false;
+            vector<df::item *> contents;
+            Items::getContainedItems(item, &contents);
+            for (df::item *contained_item : contents)
+                contained_item->flags.bits.forbid = !Items::canTrade(contained_item);
+        }
+        return true;
     }
 
 private:
     df::building_tradedepotst * const depot;
+    const bool unforbid;
 
     static df::building_tradedepotst * get_active_trade_depot() {
         // at least one non-tribute caravan must be approaching or ready to trade
@@ -505,7 +513,6 @@ static void scan_stockpile(color_ostream &out, df::building_stockpilest *bld,
         }
         if (!item->isAssignedToThisStockpile(id) && non_accepted_storage_item(bld, item))
             continue;
-        scan_item(out, item, trade_stock_processor);
         if (item->isAssignedToThisStockpile(id)) {
             TRACE(cycle,out).print("assignedToStockpile\n");
             vector<df::item *> contents;
@@ -516,6 +523,8 @@ static void scan_stockpile(color_ostream &out, df::building_stockpilest *bld,
                 scan_item(out, contained_item, melt_stock_processor);
                 scan_item(out, contained_item, dump_stock_processor);
             }
+            // last, because it can unforbid items, and the other processors must still see those as forbidden
+            scan_item(out, item, trade_stock_processor);
             continue;
         }
         scan_item(out, item, forbid_stock_processor);
@@ -523,6 +532,7 @@ static void scan_stockpile(color_ostream &out, df::building_stockpilest *bld,
         scan_item(out, item, melt_stock_processor);
         scan_item(out, item, dump_stock_processor);
         scan_item(out, item, train_stock_processor);
+        scan_item(out, item, trade_stock_processor);
     }
 }
 
@@ -570,7 +580,7 @@ static void do_cycle(color_ostream& out,
         bool claim = STOCKPILE_CONFIG_FORBID_CLAIM == c.get_int(STOCKPILE_CONFIG_FORBID);
 
         MeltStockProcessor melt_stock_processor(stockpile_number, melt, melt_stats, melt_masterworks);
-        TradeStockProcessor trade_stock_processor(stockpile_number, trade, trade_stats);
+        TradeStockProcessor trade_stock_processor(stockpile_number, trade, trade_stats, forbid);
         DumpStockProcessor dump_stock_processor(stockpile_number, dump, dump_stats);
         TrainStockProcessor train_stock_processor(stockpile_number, train, train_stats);
         ForbidStockProcessor forbid_stock_processor(stockpile_number, forbid, forbid_stats);
@@ -613,8 +623,9 @@ static int logistics_getStockpileData(lua_State *L) {
 
     for (auto bld : world->buildings.other.STOCKPILE) {
         int32_t stockpile_number = bld->stockpile_number;
+        bool forbid = cache.count(bld) && STOCKPILE_CONFIG_FORBID_FORBID == cache[bld].get_int(STOCKPILE_CONFIG_FORBID);
         MeltStockProcessor melt_stock_processor(stockpile_number, false, melt_stats, false);
-        TradeStockProcessor trade_stock_processor(stockpile_number, false, trade_stats);
+        TradeStockProcessor trade_stock_processor(stockpile_number, false, trade_stats, forbid);
         DumpStockProcessor dump_stock_processor(stockpile_number, false, dump_stats);
         TrainStockProcessor train_stock_processor(stockpile_number, false, train_stats);
         ForbidStockProcessor forbid_stock_processor(stockpile_number, false, forbid_stats);

@@ -17,6 +17,13 @@ For autotrade, items will be marked for trading only when a caravan is
 approaching or is already at the trade depot. Items (or bins that contain
 items) of which a noble has forbidden export will not be marked for trade.
 
+If both autotrade and autoforbid are enabled for a stockpile, its items stay
+forbidden until a caravan comes. They are then unforbidden and marked for
+trading, including items that you forbade yourself. Items that cannot be traded
+stay forbidden and are left in the stockpile, even if the rest of their bin is
+brought to the depot. Items that come back to the stockpile after the caravan
+has left are forbidden again.
+
 Stockpiles can be registered for ``logistics`` features by toggling the options
 in the `stockpiles` overlay that comes up when you select a stockpile in the UI.
 
@@ -60,6 +67,10 @@ Examples
     automatic trading. Items will be marked for melting, but any items still in
     the stockpile when a caravan shows up will be brought to the trade depot
     for trading.
+
+``logistics add trade forbid``
+    Reserve the items in the currently selected stockpile for trading: they are
+    forbidden until a caravan comes and are then brought to the trade depot.
 
 ``logistics clear``
     Unregisters the currently selected stockpile from any monitoring. Any
