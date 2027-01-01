@@ -1,4 +1,5 @@
 #include "itemfilter.h"
+#include "buildingplan.h"
 
 #include "Debug.h"
 #include "MiscUtils.h"
@@ -74,6 +75,14 @@ ItemFilter::ItemFilter(color_ostream &out, const string& serialized) : ItemFilte
 
     if (!deserializeMaterialMask(tokens[0], mat_mask) || !deserializeMaterials(tokens[1], materials))
         return;
+
+    // older versions saved only the first of the materials that share a name, and could save a category without any of its
+    // materials
+    df::dfhack_material_category listed_mask;
+    for (auto &mat : set<MaterialInfo>(materials))
+        add_materials_named(mat.toString(), materials, listed_mask);
+    if (listed_mask.whole)
+        mat_mask = listed_mask;
 
     setMinQuality(atoi(tokens[2].c_str()));
     setMaxQuality(atoi(tokens[3].c_str()));

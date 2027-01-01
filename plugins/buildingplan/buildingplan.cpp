@@ -49,7 +49,8 @@ const string BLD_CONFIG_KEY = string(plugin_name) + "/building";
 
 static PersistentDataItem config;
 // for use in counting available materials for the UI
-static map<string, std::pair<MaterialInfo, string>> mat_cache;
+// name -> material and category. several materials can share a name, e.g. the silks of forgotten beasts
+static std::multimap<string, std::pair<MaterialInfo, string>> mat_cache;
 static unordered_map<BuildingTypeKey, vector<const df::job_item *>, BuildingTypeKeyHash> job_item_cache;
 static unordered_map<BuildingTypeKey, HeatSafety, BuildingTypeKeyHash> cur_heat_safety;
 static unordered_map<BuildingTypeKey, DefaultItemFilters, BuildingTypeKeyHash> cur_item_filters;
@@ -179,6 +180,16 @@ static void load_material_cache() {
     load_organic_material_cache(df::organic_mat_category::PlantFiber);
     load_organic_material_cache(df::organic_mat_category::Silk);
     load_organic_material_cache(df::organic_mat_category::Yarn);
+}
+
+// adds all materials with the given name to mats, and their categories to mask
+void add_materials_named(const string &name, set<MaterialInfo> &mats, df::dfhack_material_category &mask) {
+    const auto [first, last] = mat_cache.equal_range(name);
+    for (auto it = first; it != last; ++it) {
+        const auto &[mat, cat] = it->second;
+        mats.emplace(mat);
+        set_bitfield_field(&mask, cat, 1);
+    }
 }
 
 static HeatSafety get_heat_safety_filter(const BuildingTypeKey &key) {
@@ -823,44 +834,31 @@ static int setMaterialMaskFilter(lua_State *L) {
     auto &filters = get_item_filters(*out, key).getItemFilters();
     if (index < 0 || filters.size() <= (size_t)index)
         return 0;
-    uint32_t mask = 0;
+    df::dfhack_material_category mask;
     vector<string> cats;
     Lua::GetVector(L, cats, 5);
-    for (auto &cat : cats) {
-        if (cat == "stone")
-            mask |= stone_cat.whole;
-        else if (cat == "wood")
-            mask |= wood_cat.whole;
-        else if (cat == "metal")
-            mask |= metal_cat.whole;
-        else if (cat == "glass")
-            mask |= glass_cat.whole;
-        else if (cat == "gem")
-            mask |= gem_cat.whole;
-        else if (cat == "clay")
-            mask |= clay_cat.whole;
-        else if (cat == "cloth")
-            mask |= cloth_cat.whole;
-        else if (cat == "silk")
-            mask |= silk_cat.whole;
-        else if (cat == "yarn")
-            mask |= yarn_cat.whole;
-    }
+    for (auto &cat : cats)
+        set_bitfield_field(&mask, cat, 1);
     DEBUG(control,*out).print(
             "setting material mask filter for building_type={} subtype={} custom={} index={} to {:x}\n",
-            ENUM_AS_STR(type), subtype, custom, index, mask);
+            ENUM_AS_STR(type), subtype, custom, index, mask.whole);
     ItemFilter filter = filters[index];
-    filter.setMaterialMask(mask);
+    const auto old_mask = filter.getMaterialMask();
+    const auto mats = filter.getMaterials();
     set<MaterialInfo> new_mats;
-    if (mask) {
-        // remove materials from the list that don't match the mask
-        const auto &mats = filter.getMaterials();
-        const df::dfhack_material_category mat_mask(mask);
-        for (auto & mat : mats) {
-            if (mat.matches(mat_mask))
+    // an empty list already allows every material in the mask. otherwise, only listed materials are allowed, so a newly
+    // enabled category needs all its materials listed
+    if (!mats.empty()) {
+        for (auto &[_, mat_and_cat] : mat_cache) {
+            auto &[mat, cat] = mat_and_cat;
+            int enabled = 0, was_enabled = 0;
+            get_bitfield_field(&enabled, mask, cat);
+            get_bitfield_field(&was_enabled, old_mask, cat);
+            if (enabled && (!was_enabled || mats.count(mat)))
                 new_mats.emplace(mat);
         }
     }
+    filter.setMaterialMask(mask.whole);
     filter.setMaterials(new_mats);
     get_item_filters(*out, key).setItemFilter(*out, filter, index);
     Lua::CallLuaModuleFunction(*out, "plugins.buildingplan", "signal_reset");
@@ -914,41 +912,16 @@ static int setMaterialFilter(lua_State *L) {
     if (index < 0 || filters.size() <= (size_t)index)
         return 0;
     set<MaterialInfo> mats;
+    df::dfhack_material_category mask; // only the categories of the given materials
     vector<string> matstrs;
     Lua::GetVector(L, matstrs, 5);
-    for (auto &mat : matstrs) {
-        if (mat_cache.count(mat))
-            mats.emplace(mat_cache.at(mat).first);
-    }
+    for (auto &name : matstrs)
+        add_materials_named(name, mats, mask);
     DEBUG(control,*out).print(
             "setting material filter for building_type={} subtype={} custom={} index={} to {} materials\n",
             ENUM_AS_STR(type), subtype, custom, index, mats.size());
     ItemFilter filter = filters[index];
     filter.setMaterials(mats);
-    // ensure relevant masks are explicitly enabled
-    df::dfhack_material_category mask = filter.getMaterialMask();
-    if (!mats.size())
-        mask.whole = 0; // if all materials are disabled, reset the mask
-    for (auto & mat : mats) {
-        if (mat.matches(stone_cat))
-            mask.whole |= stone_cat.whole;
-        else if (mat.matches(wood_cat))
-            mask.whole |= wood_cat.whole;
-        else if (mat.matches(metal_cat))
-            mask.whole |= metal_cat.whole;
-        else if (mat.matches(glass_cat))
-            mask.whole |= glass_cat.whole;
-        else if (mat.matches(gem_cat))
-            mask.whole |= gem_cat.whole;
-        else if (mat.matches(clay_cat))
-            mask.whole |= clay_cat.whole;
-        else if (mat.matches(cloth_cat))
-            mask.whole |= cloth_cat.whole;
-        else if (mat.matches(silk_cat))
-            mask.whole |= silk_cat.whole;
-        else if (mat.matches(yarn_cat))
-            mask.whole |= yarn_cat.whole;
-    }
     filter.setMaterialMask(mask.whole);
     get_item_filters(*out, key).setItemFilter(*out, filter, index);
     Lua::CallLuaModuleFunction(*out, "plugins.buildingplan", "signal_reset");
@@ -973,6 +946,13 @@ static int getMaterialFilter(lua_State *L) {
     const auto &mat_filter = filters[index].getMaterials();
     map<MaterialInfo, int32_t> counts;
     scanAvailableItems(*out, type, subtype, custom, index, false, false, NULL, NULL, &counts);
+    // selecting a name selects all its materials, so count them together
+    map<string, int32_t> name_counts;
+    for (auto &[name, mat_and_cat] : mat_cache) {
+        // extract, since the cache can list the same material twice
+        if (auto count = counts.extract(mat_and_cat.first))
+            name_counts[name] += count.mapped();
+    }
     HeatSafety heat = get_heat_safety_filter(key);
     const df::job_item *jitem = get_job_items(*out, key)[index];
     // name -> {count=int, enabled=bool, category=string, heat=string}
@@ -991,10 +971,7 @@ static int getMaterialFilter(lua_State *L) {
         auto &name = entry.first;
         auto &cat = entry.second.second;
         map<string, string> props;
-        string count = "0";
-        if (counts.count(mat))
-            count = int_to_string(counts.at(mat));
-        props.emplace("count", count);
+        props.emplace("count", int_to_string(name_counts.count(name) ? name_counts.at(name) : 0));
         props.emplace("enabled", (!mat_filter.size() || mat_filter.count(mat)) ? "true" : "false");
         props.emplace("category", cat);
         ret.emplace(name, props);
