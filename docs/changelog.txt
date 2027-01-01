@@ -76,9 +76,11 @@ Template for new versions:
 
 ## API
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
+- ``Units::assignTrainer``: new optional ``training_job`` argument to train animals, including domesticated ones, for war or hunting
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``dfhack.units.assignTrainer``: new optional ``training_job`` argument to train animals, including domesticated ones, for war or hunting
 
 ## Removed
 

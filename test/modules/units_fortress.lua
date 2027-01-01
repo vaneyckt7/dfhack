@@ -182,3 +182,85 @@ function test.setPathGoal()
     expect.table_eq(oldpath.dest, utils.clone(unit.path.dest, true))
     expect.table_eq(oldpath.path, utils.clone(unit.path.path, true))
 end
+
+function test.assignTrainer_domesticated()
+    local units = dfhack.units
+    local unit
+    for _, u in ipairs(df.global.world.units.active) do
+        if units.isActive(u) and units.isFortControlled(u) and units.isTamable(u) and units.isDomesticated(u) and
+            not units.isMarkedForTraining(u)
+        then
+            unit = u
+            break
+        end
+    end
+    expect.true_(unit, 'no domesticated animal in this fort')
+    if not unit then return end
+
+    local WAR, HUNT = df.job_type.TrainWarAnimal, df.job_type.TrainHuntingAnimal
+    local caste_flags, unit_flags = units.getCasteRaw(unit).flags, unit.enemy.caste_flags
+    local old_war, old_hunt = caste_flags.TRAINABLE_WAR, caste_flags.TRAINABLE_HUNTING
+    local old_pet, old_exotic, old_learn = caste_flags.PET, caste_flags.PET_EXOTIC, unit_flags.CAN_LEARN
+    local old_level, old_mood = unit.training_level, unit.mood
+    local old_flags1, old_added_flags = unit.flags1.whole, unit.uwss_add_caste_flag.whole
+    local old_prof, old_prof2, old_owner = unit.profession, unit.profession2, unit.relationship_ids.PetOwner
+    dfhack.with_finalize(function()
+        units.unassignTrainer(unit)
+        caste_flags.TRAINABLE_WAR, caste_flags.TRAINABLE_HUNTING = old_war, old_hunt
+        caste_flags.PET, caste_flags.PET_EXOTIC, unit_flags.CAN_LEARN = old_pet, old_exotic, old_learn
+        unit.training_level, unit.mood = old_level, old_mood
+        unit.flags1.whole, unit.uwss_add_caste_flag.whole = old_flags1, old_added_flags
+        unit.profession, unit.profession2, unit.relationship_ids.PetOwner = old_prof, old_prof2, old_owner
+    end, function()
+        caste_flags.TRAINABLE_WAR, caste_flags.TRAINABLE_HUNTING = true, false
+        unit.profession, unit.profession2 = df.profession.STANDARD, df.profession.STANDARD
+        unit.relationship_ids.PetOwner = -1
+
+        expect.false_(units.assignTrainer(unit), 'nothing left to tame')
+        unit.training_level = df.animal_training_level.Trained
+        expect.true_(units.assignTrainer(unit))
+        expect.true_(units.isMarkedForTaming(unit))
+        expect.true_(units.unassignTrainer(unit))
+        unit.training_level = df.animal_training_level.Domesticated
+
+        expect.false_(units.assignTrainer(unit, -1, df.job_type.Dig), 'not a training job')
+        expect.false_(units.assignTrainer(unit, -1, HUNT), 'caste cannot be trained for hunting')
+        for _, profession in ipairs{'CHILD', 'TRAINED_WAR', 'TRAINED_HUNTER'} do
+            unit.profession = df.profession[profession]
+            expect.false_(units.assignTrainer(unit, -1, WAR), profession)
+        end
+        unit.profession = df.profession.STANDARD
+        unit.relationship_ids.PetOwner = unit.id
+        expect.false_(units.assignTrainer(unit, -1, WAR), 'owned pet')
+        unit.relationship_ids.PetOwner = -1
+        unit_flags.CAN_LEARN = true
+        expect.false_(units.assignTrainer(unit, -1, WAR), 'animal person')
+        unit_flags.CAN_LEARN = old_learn
+        for _, flag in ipairs{'inactive', 'active_invader', 'merchant', 'forest', 'diplomat'} do
+            unit.flags1[flag] = true
+            expect.false_(units.assignTrainer(unit, -1, WAR), flag)
+            unit.flags1[flag] = false
+        end
+        for _, flag in ipairs{'OPPOSED_TO_LIFE', 'CRAZED'} do
+            unit.uwss_add_caste_flag[flag] = true
+            expect.false_(units.assignTrainer(unit, -1, WAR), flag)
+            unit.uwss_add_caste_flag[flag] = false
+        end
+        unit.mood = df.mood_type.Berserk
+        expect.false_(units.assignTrainer(unit, -1, WAR), 'berserk')
+        unit.mood = old_mood
+
+        -- DF also trains animals that lack both pet tags
+        caste_flags.PET, caste_flags.PET_EXOTIC = false, false
+        expect.true_(units.assignTrainer(unit, nil, WAR))
+        expect.true_(units.isMarkedForWarTraining(unit))
+        expect.false_(units.isMarkedForHuntTraining(unit))
+        expect.false_(units.assignTrainer(unit, -1, WAR), 'already has a trainer')
+        expect.true_(units.unassignTrainer(unit))
+
+        caste_flags.TRAINABLE_HUNTING = true
+        expect.true_(units.assignTrainer(unit, -1, HUNT))
+        expect.true_(units.isMarkedForHuntTraining(unit))
+        expect.false_(units.isMarkedForWarTraining(unit))
+    end)
+end
