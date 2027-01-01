@@ -102,3 +102,30 @@ function test.get_data()
     expect.eq('table', type(data.growth_counts))
     expect.eq('table', type(data.excluded_farms))
 end
+
+function test.get_biome_lines()
+    local plugin = require('plugins.autofarm')
+    local bt = df.biome_type
+    local biomes = {[bt.GRASSLAND_TEMPERATE]=true, [bt.MOUNTAIN]=false, [bt.SUBTERRANEAN_WATER]=true,
+                    [bt.SUBTERRANEAN_CHASM]=false, [bt.SUBTERRANEAN_LAVA]=false}
+    mock.patch(plugin, 'autofarm_getFarmBiomes', mock.func(biomes), function()
+        local lines = {}
+        for _, line in ipairs(plugin.get_biome_lines()) do table.insert(lines, line.text) end
+        expect.table_eq({'No crops: Mountain', 'Biome: Underground', 'Biome: Temperate Grassland'}, lines)
+    end)
+end
+
+function test.getFarmBiomes()
+    local plugin = require('plugins.autofarm')
+    local farm = df.building_farmplotst:new()
+    dfhack.with_finalize(function() farm:delete() end, function()
+        -- off the map, so there are no biomes
+        farm.x1, farm.x2, farm.y1, farm.y2, farm.z = -2, -1, -2, -1, 0
+        expect.table_eq({}, plugin.autofarm_getFarmBiomes(farm))
+        -- the whole map at the bottom is underground, and the crops there only have the water biome
+        farm.x1, farm.x2, farm.y1, farm.y2 = 0, 3, 0, 1
+        expect.table_eq({[df.biome_type.SUBTERRANEAN_WATER]=true, [df.biome_type.SUBTERRANEAN_CHASM]=false,
+                         [df.biome_type.SUBTERRANEAN_LAVA]=false}, plugin.autofarm_getFarmBiomes(farm))
+    end)
+    expect.error(function() plugin.autofarm_getFarmBiomes(nil) end)
+end

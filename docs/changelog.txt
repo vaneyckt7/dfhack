@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `autofarm`: the farm plot information sheet now shows the biomes that the farm covers and warns if no crops can grow there (issue #4723)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items

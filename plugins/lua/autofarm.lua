@@ -176,9 +176,81 @@ function FarmCoverOverlay:onInput(keys)
     return false
 end
 
+--------------------------------
+-- FarmBiomeOverlay
+--
+-- shown under the name of the farm plot on its info sheet: lists the biomes
+-- that the farm covers and warns about the ones that no crop can grow in
+
+-- one line per biome, the ones without crops first
+function get_biome_lines(farm)
+    local has_crops = {}
+    for biome_type, can_grow in pairs(autofarm_getFarmBiomes(farm)) do
+        -- an underground tile counts as all three subterranean biomes
+        local name = df.biome_type[biome_type]:startswith('SUBTERRANEAN') and 'Underground' or
+            df.biome_type.attrs[biome_type].caption
+        has_crops[name] = has_crops[name] or can_grow
+    end
+    local lines = {}
+    for name, can_grow in pairs(has_crops) do
+        table.insert(lines, can_grow and {text='Biome: '..name, pen=COLOR_GREY} or
+            {text='No crops: '..name, pen=COLOR_LIGHTRED})
+    end
+    -- descending, so that "No crops" comes before "Biome"
+    table.sort(lines, function(a, b) return a.text > b.text end)
+    return lines
+end
+
+FarmBiomeOverlay = defclass(FarmBiomeOverlay, overlay.OverlayWidget)
+FarmBiomeOverlay.ATTRS{
+    desc='Shows the biomes of a farm plot and warns if no crops can grow there.',
+    default_pos={x=-48, y=8},
+    default_enabled=true,
+    viewscreens='dwarfmode/ViewSheets/BUILDING/FarmPlot',
+    -- the longest line is 41 wide, and a scrollbar takes 2
+    frame={w=43, h=2},
+    frame_background=gui.CLEAR_PEN,
+    overlay_onupdate_max_freq_seconds=1,
+}
+
+function FarmBiomeOverlay:init()
+    self:addviews{
+        -- a farm with more than two biomes gets a scrollbar
+        widgets.Label{
+            view_id='biomes',
+            auto_height=false,
+            scroll_keys={},
+        },
+    }
+end
+
+-- digging away the ground above a farm changes its biome, so this runs again every second
+function FarmBiomeOverlay:overlay_onupdate()
+    local farm = get_farm()
+    if not farm then return end
+    local text = {}
+    for _, line in ipairs(get_biome_lines(farm)) do
+        table.insert(text, line)
+        table.insert(text, NEWLINE)
+    end
+    local biomes = self.subviews.biomes
+    -- setText scrolls back to the top
+    local scrolled = farm.id == self.farm_id and biomes.start_line_num - 1 or 0
+    self.farm_id = farm.id
+    biomes:setText(text)
+    biomes:scroll(scrolled)
+end
+
+function FarmBiomeOverlay:render(dc)
+    local farm = get_farm()
+    if farm and farm.id ~= self.farm_id then self:overlay_onupdate() end
+    FarmBiomeOverlay.super.render(self, dc)
+end
+
 OVERLAY_WIDGETS = {
     farm_controls=FarmControlsOverlay,
     farm_cover=FarmCoverOverlay,
+    farm_biome=FarmBiomeOverlay,
 }
 
 return _ENV
