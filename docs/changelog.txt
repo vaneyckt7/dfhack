@@ -69,6 +69,7 @@ Template for new versions:
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - Core: JSON written from Lua (``dfhack.persistent.saveWorldData``/``saveSiteData``, ``json.encode``, config files) now always writes numbers with ``.`` as the decimal point; with a system locale such as Ukrainian or German, numbers like ``0.5`` were written as ``0,5``, so saved data could no longer be read, or read back wrong in a list (issue #6081)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- Core: the game no longer stops when two or more clients keep sending commands (e.g. ``dfhack-run`` in loops): each update now waits only for the commands that were sent before it ended or a few milliseconds later
 
 ## Misc Improvements
 

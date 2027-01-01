@@ -75,7 +75,6 @@ distribution.
 
 #include <algorithm>
 #include <cassert>
-#include <condition_variable>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -1034,9 +1033,9 @@ Core::Core() :
     alias_mutex{},
     started{false},
     CoreSuspendMutex{},
-    CoreWakeup{},
     ownerThread{},
-    toolCount{0}
+    toolCount{0},
+    waitStart{}
 {
     // init the console. This must be always the first step!
     plug_mgr = nullptr;
@@ -1665,11 +1664,26 @@ int Core::Update()
     }
 
     // Let all commands run that require CoreSuspender
-    CoreWakeup.wait(MainThread::suspend(),
-            [this]() -> bool {return this->toolCount.load() == 0;});
+    runWaitingTools(MainThread::suspend());
 
     return 0;
 };
+
+// Threads that ask more than a few milliseconds after the start of this wait run after the next update
+void Core::runWaitingTools(CoreSuspenderBase& main_suspend)
+{
+    std::unique_lock guard{waitMutex};
+    if (toolCount == 0)
+        return;
+    waitStart = std::chrono::steady_clock::now();
+    main_suspend.unlock();
+    toolsDone.wait(guard, [&] { return toolCount == 0; });
+    guard.unlock();
+    main_suspend.lock();
+    guard.lock();
+    waitStart = std::chrono::steady_clock::time_point{};
+    waitEnded.notify_all();
+}
 
 extern bool buildings_do_onupdate;
 void buildings_onStateChange(color_ostream &out, state_change_event event);

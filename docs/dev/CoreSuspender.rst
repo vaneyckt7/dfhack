@@ -83,31 +83,42 @@ The state lives on ``Core`` (see ``library/include/Core.h``):
 
 - ``CoreSuspendMutex`` — a ``std::recursive_timed_mutex``. The simulation
   thread is the standing owner; suspender threads contend on it.
-- ``CoreWakeup`` — a ``std::condition_variable_any`` the simulation thread
-  sleeps on while tools run.
 - ``ownerThread`` — atomic ``std::thread::id`` of whoever currently owns the
   suspend context. Powers ``Core::isSuspended()``. Empty when the mutex is
   unlocked.
-- ``toolCount`` — atomic count of threads that *want* the lock, incremented
+- ``toolCount`` — count of suspenders that *want* the lock, incremented
   **before** blocking on the mutex. This ordering is the crux of the
   protocol: a tool that is still waiting on the mutex already counts, so the
   simulation thread can never observe "no work pending" while a tool is on
-  its way in.
+  its way in. A tool that is too late (see below) is not counted until the wait
+  ends.
+- ``waitStart`` — when the simulation thread started to wait for tools, or zero
+  while it does not wait.
+- ``waitMutex`` — guards ``toolCount`` and ``waitStart``.
+- ``toolsDone`` — wakes the simulation thread when ``toolCount`` becomes zero.
+- ``waitEnded`` — wakes the tools that were too late when the simulation thread stops
+  waiting.
 
-Once per frame, at the end of ``Core::Update()``, the simulation thread runs::
+Once per frame, at the end of ``Core::Update()``, the simulation thread runs
+``Core::runWaitingTools()``.
 
-    CoreWakeup.wait(MainThread::suspend(),
-                    [this] { return toolCount.load() == 0; });
+When nothing is queued this only locks a mutex that is free — the yield has no measurable
+cost in the common case. If any tool has incremented ``toolCount``, the
+simulation thread releases ``CoreSuspendMutex`` and sleeps until the count drains
+to zero. A tool that asks more than 5 ms after the start of this wait first waits
+until ``waitStart`` changes, so its turn comes after the next frame. Otherwise two
+or more threads that keep asking would stop the game. The 5 ms let a thread that
+asks many times in a row, such as a command file, do more than one step per frame.
 
-``condition_variable_any::wait`` evaluates the predicate *before* releasing
-the mutex, so when nothing is queued this is a single atomic load — the yield
-has no measurable cost in the common case. If any tool has incremented
-``toolCount``, the wait releases ``CoreSuspendMutex`` and parks the thread
-until the count drains to zero.
+These waits have no time limit, because with the ``msvcp140.dll`` of Wine, a wait
+with a time limit on a mutex or condition variable always lasts until the limit.
+They also do not use ``std::atomic::wait``: Wine 7.7 has no working version of it and
+ends the program.
 
 A ``CoreSuspender`` therefore does:
 
-- *Construct:* increment ``toolCount``, then ``lock()`` the recursive mutex.
+- *Construct:* wait for the next frame if it is too late for this one (never for a
+  nested suspender), increment ``toolCount``, then ``lock()`` the recursive mutex.
   If the simulation thread is mid-frame, this blocks until the wait above
   releases the mutex. On successful acquisition, the thread stores itself in
   ``ownerThread``, remembering the previous owner.
@@ -115,8 +126,8 @@ A ``CoreSuspender`` therefore does:
   owner (i.e. this was the outermost release), run ``Lua::Core::Reset()``,
   which verifies the shared ``lua_State`` stack is empty — every suspension
   gets a clean Lua context. Then release the mutex and decrement
-  ``toolCount``; when it reaches zero, ``CoreWakeup`` is notified and the
-  simulation thread resumes its frame loop.
+  ``toolCount``; when it reaches zero, the simulation thread is notified and
+  resumes its frame loop.
 
 Because the underlying mutex is recursive, nested ``CoreSuspender``
 construction on the same thread is legal and cheap; only the outermost
@@ -134,8 +145,10 @@ What holding the lock guarantees:
 - Exclusive access to the shared core ``lua_State``. ``Core::getLuaState()``
   asserts ``isSuspended()``, and the ``DFHack::Lua::Core::*`` helpers assume
   it.
-- All queued tools complete before the next simulation frame begins — the
-  simulation thread waits for ``toolCount == 0``, not for a specific tool.
+- Tools that were queued when the yield began complete before the next
+  simulation frame begins — the simulation thread waits for ``toolCount == 0``,
+  not for a specific tool. Tools that ask later than about 5 ms after that run
+  after the next frame.
 
 What it does *not* guarantee:
 
@@ -143,8 +156,9 @@ What it does *not* guarantee:
   events while you hold the lock. Code running under the lock can still race
   with render-thread reads of DF memory (an accepted, deliberate asymmetry —
   the render thread never blocks, so those reads are best-effort).
-- Timeliness. Acquisition can take up to a full frame; there is no priority
-  or fairness among waiting tools beyond the mutex's own ordering.
+- Timeliness. Acquisition can take the rest of the current yield and then a
+  full frame. Among tools that are let in during the same yield there is no
+  priority or fairness beyond the mutex's own ordering.
 - Safety during teardown. See `caveats`_.
 
 ``Core::isSuspended()`` returns true when the calling thread currently owns
@@ -221,7 +235,7 @@ suspender cannot be constructed in static initializers or in code that runs
 before ``dfhooks_init`` completes.
 
 **Where blocking until the next frame boundary is unacceptable.** The mutex
-is only released at the ``CoreWakeup.wait`` at the end of ``Core::Update``.
+is only released by the wait at the end of ``Core::Update``.
 During long stretches where DF does not reach that hook (heavy save/load or
 world-gen work, a frozen/backgrounded game), acquisition stalls arbitrarily.
 If you only want to *opportunistically* take the lock, use
@@ -287,16 +301,19 @@ data other than the renderer state itself.
         // lock not acquired; skip or degrade
     }
 
-Despite its doc comment, acquisition is not strictly non-blocking: it uses
-``try_lock_for(100ms)``, i.e. it will wait up to ~100 ms for the simulation
-thread to reach the yield point. It fails only if the mutex is still
-unavailable after that — typically because a very long frame is in progress
+Acquisition is not strictly non-blocking: it tries for up to ~500 ms. In that time
+the simulation thread must reach the yield point, and if it has already waited more
+than 5 ms for other tools, it must first run a frame. Acquisition fails
+only if that takes longer — typically because a very long frame is in progress
 or another tool is hogging the lock. Use it for latency-sensitive paths where
 a dropped update is better than a stall.
 
-Note that ``toolCount`` is incremented before the attempt and decremented on
-failure, so even a *failed* conditional suspender briefly makes the
-simulation thread believe a tool is queued.
+If a plugin holds the core while it waits for its own thread to end, and that thread
+is inside this call, the game stands still until the 500 ms are over.
+
+Note that ``toolCount`` is incremented before it tries the mutex and decremented on
+failure, so even a *failed* conditional suspender can make the simulation thread
+wait for it.
 
 RPC batching
 ------------
@@ -320,8 +337,8 @@ Caveats and pitfalls
 
 - **One yield point per frame.** ``CoreSuspender`` construction can block for
   up to a whole frame even when the game is running smoothly. Releasing and
-  immediately re-acquiring in a loop can starve the simulation thread into
-  running one frame per re-acquisition.
+  immediately re-acquiring in a loop slows both sides down: the simulation
+  thread waits about 5 ms per frame for it, and then the loop waits for a frame.
 
 - **Frame-boundary visibility.** The yield happens at the *end* of
   ``Core::Update``, after ``doUpdate`` (state-change events, per-frame
@@ -355,7 +372,7 @@ Caveats and pitfalls
 - **Stale advice.** The Lua API docs state "every thread is allowed only one
   suspend per DF frame" — a leftover from the pre-mutex implementation. Under
   the current mechanism repeated acquisition is legal; each one just risks a
-  frame-length wait. Grouping operations into one critical section is still
+  wait of a frame or more. Grouping operations into one critical section is still
   good advice for latency, not correctness.
 
 Reference
@@ -369,7 +386,7 @@ All of the following are in ``library/include/Core.h``:
     interface — ``lock``/``unlock``/``try_lock`` are deliberately protected.
 
 ``DFHack::ConditionalCoreSuspender``
-    As above, but acquisition is attempted with a 100 ms bound and the
+    As above, but acquisition is attempted with a 500 ms bound and the
     object converts to ``bool`` to report success.
 
 ``Core::isSuspended()``
