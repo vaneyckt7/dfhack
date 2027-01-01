@@ -44,13 +44,18 @@ function test.creates_item_at_cursor()
     local x, y, z = find_floor_pos()
     expect.ne(nil, x, 'test needs a revealed floor tile')
     local before = count_items_at(x, y, z)
+    local block = dfhack.maps.getTileBlock(x, y, z)
+    local bx, by = x % 16, y % 16
+    local temp1, temp2 = block.temperature_1[bx][by], block.temperature_2[bx][by]
 
     local created
     return dfhack.with_finalize(function()
+        block.temperature_1[bx][by], block.temperature_2[bx][by] = temp1, temp2
         if created then dfhack.items.remove(created) end
         clear_cursor()
         dfhack.run_command_silent('createitem', 'floor')
     end, function()
+        block.temperature_1[bx][by], block.temperature_2[bx][by] = 9950, 9950
         set_cursor(x, y, z)
         local _, status = dfhack.run_command_silent('createitem',
             'BOULDER', 'INORGANIC:GRANITE')
@@ -61,11 +66,11 @@ function test.creates_item_at_cursor()
             local ix, iy, iz = dfhack.items.getPosition(item)
             if ix == x and iy == y and iz == z
                     and item:getType() == df.item_type.BOULDER then
-                created = item
-                break
+                created = item -- the last one is the newest, the tile may already have a boulder
             end
         end
         expect.ne(nil, created, 'created boulder should exist')
+        expect.eq(9950, created:getTemperature())
     end)
 end
 

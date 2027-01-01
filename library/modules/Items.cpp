@@ -1836,6 +1836,10 @@ bool Items::createItem(vector<df::item *> &out_items, df::unit *unit, df::item_t
             growth->growth_print = pickGrowthPrint(growth->subtype, growth->mat_type, growth->mat_index);
         if (!no_floor)
             out_item->moveToGround(pos.x, pos.y, pos.z);
+        // Otherwise it starts at the default 10050, which melts ice even on a freezing tile
+        out_item->setTemperatureFromMapTile(pos.x, pos.y, pos.z, true, true);
+        // DF must compute the temperature points again later: the caller may still set the creature of a corpse or body part
+        out_item->flags.bits.temps_computed = false;
     }
     return !out_items.empty();
 }
