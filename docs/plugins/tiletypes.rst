@@ -126,6 +126,11 @@ The options identify the property of the tile and the value of that property:
 ``m``, ``mat``, ``material <material>``
     Tile material information. Run ``:lua @df.tiletype_material`` to see valid
     materials, or use a material of ``any`` to clear the current setting.
+    Painting a grass material also plants a random grass that suits the biome,
+    if there is no grass on the tile yet. Where no grass suits the biome, paint
+    light or dark grass and run ``regrass <pos> --force --plant <grass_id>``
+    (see `regrass`). Painting any other material removes the grass, except under
+    plants and trees.
 ``sp``, ``special <special>``
     Tile special information. Run ``:lua @df.tiletype_special`` to see valid
     special values, or use a special value of ``any`` to clear the current

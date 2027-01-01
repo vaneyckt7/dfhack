@@ -11,7 +11,6 @@
 #include "modules/Gui.h"
 #include "modules/Maps.h"
 
-#include "df/biome_type.h"
 #include "df/block_square_event_grassst.h"
 #include "df/block_square_event_material_spatterst.h"
 #include "df/builtin_mats.h"
@@ -19,7 +18,6 @@
 #include "df/map_block_column.h"
 #include "df/plant.h"
 #include "df/plant_raw.h"
-#include "df/region_map_entry.h"
 #include "df/world.h"
 
 using std::string;
@@ -167,56 +165,6 @@ static bool valid_tile(color_ostream &out, regrass_options options, df::map_bloc
     return false;
 }
 
-static void grasses_for_tile(color_ostream &out, vector<int32_t> &vec, df::map_block *block, int tx, int ty)
-{   // Fill vector with sorted valid grass IDs.
-    vec.clear();
-    if (block->occupancy[tx][ty].bits.no_grow) {
-        TRACE(log, out).print("Skipping grass collection: no_grow\n");
-        return;
-    }
-    // TODO: Use world.area_grasses.layer_grasses[] if not options.new_grass?
-    TRACE(log, out).print("Collecting grasses...\n");
-    if (block->designation[tx][ty].bits.subterranean) {
-        for (auto p_raw : world->raws.plants.grasses)
-        {   // Sorted by df::plant_raw::index
-            if (p_raw->flags.is_set(plant_raw_flags::BIOME_SUBTERRANEAN_WATER)) {
-                TRACE(log, out).print("Cave grass: {}\n", p_raw->id);
-                vec.push_back(p_raw->index);
-            }
-        }
-    }
-    else
-    {   // Surface
-        auto rgn_pos = Maps::getBlockTileBiomeRgn(block, df::coord2d(tx, ty));
-        if (!rgn_pos.isValid())
-        {   // No biome (happens in sky).
-            TRACE(log, out).print("No grass: No biome region!\n");
-            return;
-        }
-
-        auto &biome_info = *Maps::getRegionBiome(rgn_pos); // TODO: Cache grasses based on region?
-        auto plant_biome_flag = ENUM_ATTR(biome_type, plant_raw_flag, Maps::getBiomeType(rgn_pos.x, rgn_pos.y));
-
-        bool good = (biome_info.evilness < 33);
-        bool evil = (biome_info.evilness > 65);
-        bool savage = (biome_info.savagery > 65);
-
-        for (auto p_raw : world->raws.plants.grasses)
-        {   // Sorted by df::plant_raw::index
-            auto &flags = p_raw->flags;
-            if (flags.is_set(plant_biome_flag) &&
-                (good || !flags.is_set(plant_raw_flags::GOOD)) &&
-                (evil || !flags.is_set(plant_raw_flags::EVIL)) &&
-                (savage || !flags.is_set(plant_raw_flags::SAVAGE)))
-            {
-                TRACE(log, out).print("Surface grass: {}\n", p_raw->id);
-                vec.push_back(p_raw->index);
-            }
-        }
-    }
-    TRACE(log, out).print("Done collecting grasses.\n");
-}
-
 static bool regrass_events(color_ostream &out, const regrass_options &options, df::map_block *block, int tx, int ty)
 {   // Utility fn to modify grass block events.
     if (!valid_tile(out, options, block, tx, ty)) {
@@ -253,8 +201,12 @@ static bool regrass_events(color_ostream &out, const regrass_options &options, d
         block->occupancy[tx][ty].bits.no_grow = false;
 
     vector<int32_t> valid_grasses;
-    if (options.new_grass || !options.max_grass) // Find out what belongs.
-        grasses_for_tile(out, valid_grasses, block, tx, ty);
+    if (options.new_grass || !options.max_grass)
+    {   // Find out what belongs. TODO: Use world.area_grasses.layer_grasses[] if not options.new_grass?
+        valid_grasses = Maps::getBlockTileGrasses(block, df::coord2d(tx, ty));
+        TRACE(log, out).print("Found {} valid grasses (no_grow = {}).\n",
+            valid_grasses.size(), int(block->occupancy[tx][ty].bits.no_grow));
+    }
 
     if (options.new_grass && !valid_grasses.empty()) {
         TRACE(log, out).print("Handling new grasses...\n");

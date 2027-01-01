@@ -387,6 +387,9 @@ DFHACK_EXPORT df::coord2d getBlockTileBiomeRgn(df::map_block *block, df::coord2d
 
 inline df::coord2d getTileBiomeRgn(df::coord pos) { return getBlockTileBiomeRgn(getTileBlock(pos), pos); }
 
+// Returns the sorted plant_raw indices of the grasses that can grow on the given tile within given block.
+DFHACK_EXPORT std::vector<int32_t> getBlockTileGrasses(df::map_block *block, df::coord2d pos);
+
 DFHACK_EXPORT df::weather_type getCurrentWeather(df::coord pos);
 DFHACK_EXPORT df::weather_type getCurrentWeather();
 

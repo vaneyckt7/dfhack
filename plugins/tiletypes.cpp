@@ -45,7 +45,9 @@ using std::set;
 #include "modules/MapCache.h"
 #include "modules/Maps.h"
 
+#include "df/block_square_event_grassst.h"
 #include "df/coord2d.h"
+#include "df/map_block.h"
 #include "df/map_block_column.h"
 #include "df/plant.h"
 #include "df/plant_tree_info.h"
@@ -855,6 +857,51 @@ static void removePlantIfUnsupported(const df::coord &pos)
         removePlant(plant);
 }
 
+// make the grass amounts at pos fit the painted tile; DF never regrows a grass tile that has no grass amount
+static void updateGrassAmounts(const df::coord &pos)
+{
+    auto block = Maps::getTileBlock(pos);
+    if (!block)
+        return;
+
+    vector<df::block_square_event_grassst *> grasses;
+    Maps::SortBlockEvents(block, nullptr, nullptr, nullptr, &grasses);
+
+    switch (tileMaterial(index_tile(block->tiletype, pos)))
+    {
+        case tiletype_material::GRASS_LIGHT:
+        case tiletype_material::GRASS_DARK:
+        case tiletype_material::GRASS_DRY:
+        case tiletype_material::GRASS_DEAD:
+            break;
+        case tiletype_material::PLANT:
+        case tiletype_material::TREE:
+            return; // grass can live on under plants
+        default:
+            for (auto grass : grasses)
+                index_tile(grass->amount, pos) = 0;
+            return;
+    }
+
+    index_tile(block->occupancy, pos).bits.no_grow = false;
+    for (auto grass : grasses)
+        if (index_tile(grass->amount, pos) > 0)
+            return;
+
+    int32_t plant_index = vector_get_random(Maps::getBlockTileGrasses(block, pos), -1);
+    if (plant_index < 0)
+        return; // no grass grows in this biome
+
+    auto it = std::ranges::find(grasses, plant_index, &df::block_square_event_grassst::plant_index);
+    auto grass = it != grasses.end() ? *it : df::allocate<df::block_square_event_grassst>();
+    if (it == grasses.end())
+    {
+        grass->plant_index = plant_index;
+        block->block_events.push_back(grass);
+    }
+    index_tile(grass->amount, pos) = 100;
+}
+
 static bool paintTileProcessing(MapExtras::Block* block, const df::coord2d& blockPos, const TileType& target) {
     df::tiletype source = block->tiletypeAt(blockPos);
     df::tile_designation des = block->DesignationAt(blockPos);
@@ -1140,7 +1187,11 @@ static PaintResult paintArea(MapExtras::MapCache& map, const df::coord& pos1, co
                         {
                             df::coord pos(x, y, z);
                             if (filter(pos, nullptr))
+                            {
                                 removePlantIfUnsupported(pos);
+                                if (target.material != tiletype_material::NONE)
+                                    updateGrassAmounts(pos);
+                            }
                         }
 
                 // force the game to recompute its walkability cache on the next tick
@@ -1190,6 +1241,8 @@ static PaintResult paintTile(MapExtras::MapCache &map, const df::coord &pos,
                     Maps::setTileAquifer(pos, target.aquifer == 2);
 
                 removePlantIfUnsupported(pos);
+                if (target.material != tiletype_material::NONE)
+                    updateGrassAmounts(pos);
 
                 // force the game to recompute its walkability cache on the next tick
                 world->reindex_pathfinding = true;

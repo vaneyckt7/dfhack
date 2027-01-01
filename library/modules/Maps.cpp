@@ -62,6 +62,7 @@ distribution.
 #include "df/map_block_column.h"
 #include "df/map_block.h"
 #include "df/material.h"
+#include "df/plant_raw.h"
 #include "df/plant_root_tile.h"
 #include "df/plant_tree_info.h"
 #include "df/plant_tree_tile.h"
@@ -994,6 +995,46 @@ df::coord2d Maps::getBlockTileBiomeRgn(df::map_block *block, df::coord2d pos)
     }
 
     return df::coord2d();
+}
+
+std::vector<int32_t> Maps::getBlockTileGrasses(df::map_block *block, df::coord2d pos)
+{
+    std::vector<int32_t> grasses;
+    if (!block || index_tile(block->occupancy, pos).bits.no_grow)
+        return grasses;
+
+    if (index_tile(block->designation, pos).bits.subterranean)
+    {
+        for (auto p_raw : world->raws.plants.grasses)
+        {   // Sorted by df::plant_raw::index
+            if (p_raw->flags.is_set(plant_raw_flags::BIOME_SUBTERRANEAN_WATER))
+                grasses.push_back(p_raw->index);
+        }
+        return grasses;
+    }
+
+    auto rgn_pos = getBlockTileBiomeRgn(block, pos);
+    auto biome_info = getRegionBiome(rgn_pos);
+    if (!biome_info) // No biome (happens in sky).
+        return grasses;
+
+    auto plant_biome_flag = ENUM_ATTR(biome_type, plant_raw_flag, getBiomeType(rgn_pos.x, rgn_pos.y));
+    bool good = (biome_info->evilness < 33);
+    bool evil = (biome_info->evilness > 65);
+    bool savage = (biome_info->savagery > 65);
+
+    for (auto p_raw : world->raws.plants.grasses)
+    {   // Sorted by df::plant_raw::index
+        auto &flags = p_raw->flags;
+        if (flags.is_set(plant_biome_flag) &&
+            (good || !flags.is_set(plant_raw_flags::GOOD)) &&
+            (evil || !flags.is_set(plant_raw_flags::EVIL)) &&
+            (savage || !flags.is_set(plant_raw_flags::SAVAGE)))
+        {
+            grasses.push_back(p_raw->index);
+        }
+    }
+    return grasses;
 }
 
 df::weather_type Maps::getCurrentWeather(df::coord pos)
