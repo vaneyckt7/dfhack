@@ -115,6 +115,8 @@ DebugCategory::ostream_proxy_prefix::ostream_proxy_prefix(
     const DebugManager::HeaderConfig &config = dm.getHeaderConfig();
 
     color(selectColor(msgLevel));
+    if (msgLevel == DebugCategory::LERROR)
+        count_console_error();
 
     bool has_header = false;
     if (config.timestamp) {

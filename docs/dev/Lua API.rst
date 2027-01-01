@@ -964,6 +964,13 @@ can be omitted.
 
   Returns the tick count in ms, exactly as DF ui uses.
 
+* ``dfhack.getConsoleErrorCount()``
+
+  Returns a number that goes up whenever an error is written to the DFHack
+  console. Compare two values to see whether there were new errors; one message
+  can count more than once. Errors shown elsewhere, such as in `gui/launcher`
+  for a command that was run there, are not counted.
+
 * ``dfhack.isWorldLoaded()``
 
   Checks if the world is loaded.

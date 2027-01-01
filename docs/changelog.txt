@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- `hotkeys`: a red ``!`` flashes on the DFHack logo when a tool has written an error to the DFHack console; click the logo to see where to read it
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
@@ -78,6 +79,7 @@ Template for new versions:
 - ``Lua::Push``: ``df::enum_field`` values are now pushed as integers instead of booleans
 
 ## Lua
+- ``dfhack.getConsoleErrorCount``: new function, returns a number that goes up whenever an error is written to the DFHack console
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
 
 ## Removed
