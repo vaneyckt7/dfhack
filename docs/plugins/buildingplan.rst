@@ -169,10 +169,11 @@ list.
 
 You can click on specific materials to allow only items of those materials when
 building the current type of building. You can also allow or disallow entire
-categories of materials by clicking on the "Type" options on the left. Note
-that it is perfectly fine to choose materials that currently show zero quantity.
-`buildingplan` will patiently wait for items made of materials you have
-selected to become available.
+categories of materials by clicking on the "Type" options on the left, which
+selects or deselects all materials of that type. Note that it is perfectly fine
+to choose materials that currently show zero quantity. `buildingplan` will
+patiently wait for items made of materials you have selected to become
+available.
 
 You can save up to 10 filters to the favorites panel, which can be useful if you
 find yourself frequently switching between a small number of material filters

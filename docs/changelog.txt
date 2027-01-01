@@ -67,6 +67,10 @@ Template for new versions:
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
+- `buildingplan`: in the filter dialog, enabling a material type now also selects its materials when specific materials are already selected (issue #3279)
+- `buildingplan`: in the filter dialog, toggling a material no longer deselects materials hidden by "Hide unavailable"
+- `buildingplan`: in the filter dialog, a second quick click no longer undoes the first one
+- `buildingplan`: selecting a material in the filter dialog now selects and counts all materials with that name (e.g. the silks of different forgotten beasts)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements

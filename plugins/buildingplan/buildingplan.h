@@ -52,6 +52,7 @@ enum ItemSelectionChoice {
     ITEM_SELECTION_CHOICE_AUTOMATERIAL = 2,
 };
 
+void add_materials_named(const std::string &name, std::set<DFHack::MaterialInfo> &mats, df::dfhack_material_category &mask);
 std::vector<df::job_item_vector_id> getVectorIds(DFHack::color_ostream &out, const df::job_item *job_item, bool ignore_filters);
 bool itemPassesScreen(DFHack::color_ostream& out, df::item* item);
 bool matchesHeatSafety(int16_t mat_type, int32_t mat_index, HeatSafety heat);

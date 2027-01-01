@@ -352,6 +352,7 @@ function QualityAndMaterialsPage:refresh()
         summary = summary .. (' of %s'):format(table.concat(enabled_mat_names, ', '))
     end
 
+    self.enabled_mat_names = enabled_mat_names
     self.summary = summary
     self.dirty = false
     self:updateLayout()
@@ -376,19 +377,15 @@ end
 
 function QualityAndMaterialsPage:toggle_material(_, choice)
     local mats = {}
-    if not choice.icon then
-        -- toggling from unset to something is set
-        table.insert(mats, choice.name)
-    else
-        for _,c in ipairs(self.subviews.materials_mats:getChoices()) do
-            local enabled = c.enabled
-            if choice.name == c.name then
-                enabled = not c.enabled
-            end
-            if enabled then
-                table.insert(mats, c.name)
-            end
+    -- includes enabled materials that are hidden because they are unavailable
+    for _,name in ipairs(self.enabled_mat_names) do
+        if name ~= choice.name then
+            table.insert(mats, name)
         end
+    end
+    -- without an icon, no filter is set and every material counts as enabled
+    if not choice.icon or not choice.enabled then
+        table.insert(mats, choice.name)
     end
     require('plugins.buildingplan').setMaterialFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1, mats)
     self.dirty = true
@@ -440,6 +437,14 @@ function QualityAndMaterialsPage:set_max_quality(idx)
     require('plugins.buildingplan').setQualityFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, self.index-1,
             subviews.decorated:getOptionValue() and 1 or 0, subviews.min_quality:getOptionValue(), idx)
     self.dirty = true
+end
+
+function QualityAndMaterialsPage:onInput(keys)
+    -- several clicks can arrive between two frames, and each one builds on the lists that refresh() fills
+    if self.dirty then
+        self:refresh()
+    end
+    return QualityAndMaterialsPage.super.onInput(self, keys)
 end
 
 function QualityAndMaterialsPage:onRenderFrame(dc, rect)
