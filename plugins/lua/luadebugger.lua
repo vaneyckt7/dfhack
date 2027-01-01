@@ -27,18 +27,14 @@ local utils = require('utils')
 local recv_raw = debugger_recv
 local send_raw = debugger_send
 local is_connected = debugger_connected
-local copy_hook = debugger_copy_hook
+local restore_kill_hook = debugger_restore_hook
 
 local DBG_SOURCE = debug.getinfo(1, 'S').source
 local main_thread = coroutine.running()
 
--- This thread never runs. Like every new thread it has DFHack's own hook, which
--- lets kill-lua stop a script.
-local unused_thread = coroutine.create(function() end)
-
 local function restore_hook(co)
     debug.sethook(co)
-    pcall(copy_hook, unused_thread, co)    -- fails if the plugin was unloaded during a session
+    pcall(restore_kill_hook, co)    -- fails if the plugin was unloaded during a session
 end
 
 -- tunables
@@ -880,7 +876,7 @@ local function run_checked(chunk)
         return ok, res
     end)
     check_thread(co)
-    local resumed, ok, res = coroutine.resume(co)
+    local finished, resumed, ok, res = pcall(coroutine.resume, co)
     check_thread = nil
     for thread, hook in pairs(old_hooks) do
         if type(hook[1]) == 'function' then
@@ -890,6 +886,7 @@ local function run_checked(chunk)
         end
     end
     forget_readable_memory()    -- the expression may have made or deleted objects
+    if not finished then return false, resumed end    -- `kill-lua force`
     if not resumed then return false, ok end
     if coroutine.status(co) ~= 'dead' then return false, 'cannot yield here' end
     return ok, res, is_game_object(res) and all_marks[object_id(res)] or nil
@@ -1066,12 +1063,17 @@ local function drain_messages()
         if not active then activate() end
         handle_message(data)
     end
-    -- `kill-lua force` puts DFHack's hook on the main thread only
+    -- `kill-lua force` puts DFHack's hook on the main thread only. Lua does not show
+    -- a hook written in C++ as a function; a function is a hook of e.g. the profiler.
     local hook, _, count = debug.gethook(main_thread)
-    if active and hook ~= hook_fn then
-        install_thread_hook(main_thread)
-        -- count is 1 until a script was killed: let it kill the running one
-        if count == 1 then restore_hook((coroutine.running())) end
+    if active and type(hook) ~= 'function' then
+        if count == 1 then    -- until a script was killed: let it kill the running one
+            for co in pairs(thread_ids) do
+                if coroutine.status(co) ~= 'suspended' then restore_hook(co) end
+            end
+        elseif coroutine.running() == main_thread then
+            install_thread_hook(main_thread)
+        end
     end
 end
 
@@ -1116,6 +1118,7 @@ local in_hook = false
 local poll_counter = 0
 
 local function hook_impl(event, line, info)
+    in_hook = true    -- set in here, so that it is never left set if the stack is full
     local co = coroutine.running()
     -- info describes the frame that fired this event; if it is debugger code
     -- (e.g. the coroutine.create wrapper or captured_print running under a
@@ -1167,7 +1170,6 @@ function hook_fn(event, line)
         return
     end
     if in_hook then return end
-    in_hook = true
     -- the frame that triggered this event sits directly below this hook
     -- function (level 0 is the getinfo call itself, level 1 is hook_fn)
     local info = debug.getinfo(2, 'nSl')
@@ -1291,8 +1293,11 @@ end
 -- events that recursively drain the mailbox and reorder message handling.
 function poll()
     if in_hook then return end
-    in_hook = true
-    local ok, err = pcall(drain_messages)
+    local ok, err = pcall(function()
+        in_hook = true    -- set in here, so that kill-lua never leaves it set
+        drain_messages()
+        in_hook = false
+    end)
     in_hook = false
     if not ok then
         pcall(send_event, 'output', {

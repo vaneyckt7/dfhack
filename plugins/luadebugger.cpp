@@ -392,14 +392,14 @@ static int32_t debugger_port() {
     return server.get_port();
 }
 
-// debugger_copy_hook(from, to): gives the thread `to` the hook of the thread
-// `from`. Lua's own debug.sethook cannot do this for a hook written in C++.
-// The count is the one DFHack uses: `from` has 1 if it was made during a `kill-lua force`.
-static int debugger_copy_hook(lua_State *state) {
+// DFHack's own hook, which lets `kill-lua` stop a script
+static lua_Hook kill_hook = nullptr;
+
+// Gives a thread that hook again. Lua's own debug.sethook cannot do this for a
+// hook written in C++. The count is the one DFHack uses.
+static int debugger_restore_hook(lua_State *state) {
     luaL_checktype(state, 1, LUA_TTHREAD);
-    luaL_checktype(state, 2, LUA_TTHREAD);
-    auto from = lua_tothread(state, 1);
-    lua_sethook(lua_tothread(state, 2), lua_gethook(from), LUA_MASKCOUNT, 16384);
+    lua_sethook(lua_tothread(state, 1), kill_hook, LUA_MASKCOUNT, 16384);
     return 0;
 }
 
@@ -416,7 +416,7 @@ DFHACK_PLUGIN_LUA_COMMANDS {
     DFHACK_LUA_COMMAND(debugger_read_problem),
     DFHACK_LUA_COMMAND(debugger_cast_problem),
     DFHACK_LUA_COMMAND(debugger_field_names),
-    DFHACK_LUA_COMMAND(debugger_copy_hook),
+    DFHACK_LUA_COMMAND(debugger_restore_hook),
     DFHACK_LUA_END
 };
 
@@ -427,6 +427,7 @@ DFHACK_PLUGIN_LUA_COMMANDS {
 static command_result luadebugger_cmd(color_ostream &out, std::vector<std::string> &params);
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> &commands) {
+    kill_hook = lua_gethook(Core::getInstance().getLuaState(true));
     commands.push_back(PluginCommand(
         "luadebugger",
         "Remote Lua debugging server (DAP over TCP).",

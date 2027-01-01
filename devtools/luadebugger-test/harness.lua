@@ -84,14 +84,19 @@ function debugger_connected()
     return conn.connected
 end
 function debugger_port() return 43030 end
--- DFHack's own hook is not a Lua function, so this one stands in for it
-local function dfhack_hook() end
-local lua_hook_at_load = false  -- true: the module was loaded while luacov ran
-function debugger_copy_hook(_, to)
+-- This function stands in for DFHack's own hook. That one is written in C++, and Lua
+-- shows such a hook as the text 'external hook'.
+local function kill_hook() end
+do
+    local gethook = debug.gethook
+    function debug.gethook(co)
+        local hook, mask, count = gethook(co or coroutine.running())
+        return hook == kill_hook and 'external hook' or hook, mask, count
+    end
+end
+function debugger_restore_hook(co)
     if unloaded then error('plugin has been unloaded') end
-    -- Lua keeps the function of its own hooks elsewhere, so that is not copied
-    if lua_hook_at_load then return end
-    debug.sethook(to, dfhack_hook, '', 16384)
+    debug.sethook(co, kill_hook, '', 16384)
 end
 local on_forget = function() end
 function forget_readable_memory() on_forget() end
@@ -442,7 +447,7 @@ co_ok = coroutine.resume(co)
 
 do
     check(co_ok == true and not conn.connected, 'server stopped during the pause')
-    check(debug.gethook() == dfhack_hook, 'the main thread has the hook of DFHack again')
+    check(debug.gethook() == 'external hook', 'the main thread has the hook of DFHack again')
     check(print ~= kept_print and coroutine.create ~= kept_create,
           'original functions restored')
 
@@ -454,7 +459,7 @@ do
         _ = 2
         hook = debug.gethook()
     end))
-    check(ok and hook == dfhack_hook, 'kept coroutine.create gives the hook of DFHack back')
+    check(ok and hook == 'external hook', 'kept coroutine.create gives the hook of DFHack back')
 end
 
 clear_inbound()
@@ -465,7 +470,7 @@ req('initialize', {adapterID = 'harness'})
 req('evaluate', {expression = 'stop_server()'})
 local plain_print = print
 mod.poll()
-check(debug.gethook() == dfhack_hook and print == plain_print,
+check(debug.gethook() == 'external hook' and print == plain_print,
       'stop outside a pause ends the session')
 
 clear_inbound()
@@ -1027,7 +1032,7 @@ return done
     end
     local _, status = run_names(12, {evaluate('coroutine.status(old)')})
     debug.gethook = get_hook
-    check(status.body and status.body.result == '"suspended"' and get_hook(names_env.old) == dfhack_hook,
+    check(status.body and status.body.result == '"suspended"' and get_hook(names_env.old) == 'external hook',
           'a coroutine keeps the hook of DFHack')
 
     local evaluated_in, line_hook
@@ -1172,7 +1177,8 @@ return done
         end
     end
     run_lines()
-    check(debug.gethook() == nil, 'no hook is left after an unload')
+    check(debug.gethook() == nil and _G.print == real_print,
+          'no hook and no replaced function is left after an unload')
     unloaded = false
     clear_inbound()
 
@@ -1185,18 +1191,16 @@ return done
         run_lines()
         hook, main_hook = debug.gethook(), debug.gethook(main_thread)
     end))
-    check(hook == dfhack_hook and main_hook == dfhack_hook,
+    check(hook == 'external hook' and main_hook == 'external hook',
           'the session ends when the client leaves while a script keeps running')
     clear_inbound()
 
     conn.connected = true
-    mod.poll()
-    check(debug.gethook() == dfhack_hook, 'the hook stays until the client sends something')
     req('initialize', {adapterID = 'harness'})
     mod.poll()
     local line_hook, main = debug.gethook(), coroutine.running()
     local function hooks_after_force(count)
-        debug.sethook(main, dfhack_hook, '', count)
+        debug.sethook(main, kill_hook, '', count)
         local script_hook
         coroutine.resume(coroutine.create(function()
             run_lines()
@@ -1205,21 +1209,99 @@ return done
         return script_hook, debug.gethook(main)
     end
     local script_hook, main_hook = hooks_after_force(1)
-    check(script_hook == dfhack_hook and main_hook == line_hook,
+    check(script_hook == 'external hook' and main_hook == 'external hook',
           'kill-lua force reaches a script in its own thread')
     script_hook, main_hook = hooks_after_force(16384)
-    check(script_hook == line_hook and main_hook == line_hook,
+    check(script_hook == line_hook and main_hook == 'external hook',
           'a kill that is done takes no hook away')
-    debug.sethook(dfhack_hook, '', 16384)
     mod.poll()
     check(debug.gethook() == line_hook, 'breakpoints work again after kill-lua force')
 
-    lua_hook_at_load = true
+    -- a script that starts short coroutines: the kill has to reach the script itself
+    local outer_hook
+    local waiting = coroutine.create(function() coroutine.yield() end)
+    coroutine.resume(waiting)
+    coroutine.resume(coroutine.create(function()
+        local _ = 1
+        debug.sethook(main, kill_hook, '', 1)
+        coroutine.wrap(run_lines)()
+        outer_hook = debug.gethook()
+    end))
+    check(outer_hook == 'external hook', 'kill-lua force reaches a script that waits for its coroutine')
+    check(debug.gethook(waiting) == line_hook, 'a coroutine that does not run keeps its breakpoints')
+    mod.poll()
+
+    local function profiler_hook() end
+    debug.sethook(profiler_hook, 'cr')
+    mod.poll()
+    check(debug.gethook() == profiler_hook, 'a hook of the profiler is kept')
+    debug.sethook()
+    mod.poll()
+    check(debug.gethook() == line_hook, 'breakpoints work again after the profiler stops')
+
+    -- kill-lua force while a typed expression runs: the main thread gets the error
+    _G.force = function()
+        debug.sethook(main, function()
+            debug.sethook(main, kill_hook, '', 16384)
+            error('interrupted!', 0)
+        end, 'crl', 1)
+    end
+    drain_outbound()
+    req('evaluate', {expression = 'force()'})
+    mod.poll()
+    local killed = find(drain_outbound(), function(m) return m.command == 'evaluate' end)
+    check(killed and not killed.success and killed.message == 'interrupted!',
+          'kill-lua force during an expression is its answer')
+    mod.poll()
+    check(debug.gethook() == line_hook, 'breakpoints work after a kill during an expression')
     conn.connected = false
     mod.poll()
-    check(debug.gethook() == nil, 'no hook is left if a Lua hook ran when the module was loaded')
-    lua_hook_at_load = false
     clear_inbound()
+
+    -- __tostring can run a coroutine, which has its own hook
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    mod.poll()
+    drain_outbound()
+    _G.with_coroutine = setmetatable({}, {__tostring = function()
+        coroutine.wrap(run_lines)()
+        return 'with coroutine'
+    end})
+    coroutine.resume(coroutine.create(function()
+        for _ = 1, 200 do
+            if conn.connected and #inbound == 0 then
+                req('evaluate', {expression = 'with_coroutine'})
+                req('evaluate', {expression = '12'})
+                req('disconnect')
+            end
+        end
+    end))
+    local results = {}
+    for _, m in ipairs(drain_outbound()) do
+        if m.command == 'evaluate' then results[#results + 1] = m.body.result end
+    end
+    check(results[1] == 'with coroutine' and results[2] == '12',
+          'requests are answered in order if __tostring runs a coroutine')
+    conn.connected = false
+    mod.poll()
+    clear_inbound()
+
+    -- the size of the frames decides at which line of the hook the stack is full
+    local sessions_left = 0
+    for locals = 120, 160 do
+        conn.connected = true
+        req('initialize', {adapterID = 'harness'})
+        mod.poll()
+        coroutine.resume(coroutine.create(assert(load(
+            'local function f()' .. (' local _ = 1'):rep(locals) ..
+            '\n return 1 + f() end return f()'))))
+        conn.connected = false
+        mod.poll()
+        if _G.print ~= real_print then sessions_left = sessions_left + 1 end
+        clear_inbound()
+    end
+    check(sessions_left == 0, 'a session can end after a script with endless recursion')
+    drain_outbound()
 
     -- while the game runs, it may free an object before its fields are read
     conn.connected = true
