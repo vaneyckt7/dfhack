@@ -93,6 +93,8 @@ Template for new versions:
 - `tiletypes`: painted grass can now be grazed and grows back, and painting another material over grass removes the grass (issue #5235)
 - DFHack dialogs: when closing a dialog opens another dialog or tool, a running game now pauses while that is open and continues after it closes
 - `burrow`: burrows can now be given by their numeric ID, as documented
+- `autobutcher`: adult females are now always slaughtered oldest first and male kids youngest first; after the first scan, it was the other way around
+- `autobutcher`: ``target`` with ``all`` now also sets the default target counts for new races, as documented
 
 ## Misc Improvements
 - `autochop`: ``protect`` and ``unprotect`` without a burrow now set which trees to spare when chopping across the whole map, and unknown types are rejected

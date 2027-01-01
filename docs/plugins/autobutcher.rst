@@ -50,10 +50,12 @@ Usage
     Stop auto-adding new races to the watch list.
 ``autobutcher target <fk> <mk> <fa> <ma> all|new|<race> [<race> ...]``
     Set target counts for the specified races:
+
     - fk = number of female kids
     - mk = number of male kids
     - fa = number of female adults
-    - ma = number of female adults
+    - ma = number of male adults
+
     If you specify ``all``, then this command will set the counts for all races
     on your current watchlist (including the races which are currently set to
     'unwatched') and sets the new default for future watch commands. If you
