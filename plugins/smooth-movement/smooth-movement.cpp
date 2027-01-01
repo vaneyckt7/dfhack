@@ -835,6 +835,21 @@ void render_interpolated_world(df::renderer_2d_base *renderer) {
     previous_coverage = std::move(coverage);
 }
 
+// DF centers the interface, so thin margins remain around it. DF draws the map from the top left corner of the interface
+// on, so the map also covers the right and bottom margins. DF then hides it there under black squares, but never sets the
+// size of those squares: it is whatever was left on the stack, so the map can show in some frames and not in others.
+void black_out_margins(df::renderer_2d_base *renderer) {
+    // Not from origin_x/origin_y: those can be moved while the map is drawn.
+    const int32_t right = (renderer->cur_w + renderer->dispx_z * gps->dimx) / 2;
+    const int32_t bottom = (renderer->cur_h + renderer->dispy_z * gps->dimy) / 2;
+    const SDL_Rect margins[] = {{right, 0, renderer->cur_w - right, renderer->cur_h},
+                                {0, bottom, renderer->cur_w, renderer->cur_h - bottom}};
+    SDL_Renderer *sdl_renderer = static_cast<SDL_Renderer *>(renderer->sdl_renderer);
+    set_render_draw_color(sdl_renderer, 0, 0, 0, 255);
+    for (const SDL_Rect &margin : margins)
+        render_fill_rect(sdl_renderer, &margin);
+}
+
 struct renderer_hook : df::renderer_2d_base {
     typedef df::renderer_2d_base interpose_base;
     DEFINE_VMETHOD_INTERPOSE(void, update_all, ());
@@ -845,6 +860,7 @@ IMPLEMENT_VMETHOD_INTERPOSE(renderer_hook, update_all);
 void renderer_hook::interpose_fn_update_all() {
     // update_all is the existing UI stage, so world correction must run first.
     render_interpolated_world(this);
+    black_out_margins(this);
     INTERPOSE_NEXT(update_all)();
 }
 
