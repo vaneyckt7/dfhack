@@ -550,7 +550,9 @@ If you have Python installed, you can build just the changelogs without building
 the rest of the documentation by running the ``docs/gen_changelog.py`` script.
 This script provides additional options, including one to build individual
 changelogs for all DFHack versions - run ``python docs/gen_changelog.py --help``
-for details.
+for details. The individual changelogs are written to ``docs/changelogs`` in two
+formats: Markdown for GitHub (e.g. ``53.18-r1-github.txt``) and BBCode for Steam
+announcements (e.g. ``53.18-r1-steam.txt``).
 
 Changelog entries are obtained from ``changelog.txt`` files in multiple repos.
 This allows changes to be listed in the same repo where they were made. These

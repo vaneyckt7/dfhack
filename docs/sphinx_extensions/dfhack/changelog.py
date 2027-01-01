@@ -2,6 +2,7 @@ import collections
 import copy
 import itertools
 import os
+import re
 
 from sphinx.errors import ExtensionError, SphinxError, SphinxWarning
 
@@ -171,13 +172,13 @@ def consolidate_changelog(all_entries):
 
 
 
-def print_changelog(versions, all_entries, path, replace=True, prefix=''):
+def print_changelog(versions, all_entries, path, replace=True):
     # all_entries: version -> section -> entry
     with write_file_if_changed(path) as f:
         def write(line):
             if replace:
                 line = replace_text(line, REPLACEMENTS)
-            f.write(prefix + line + '\n')
+            f.write(line + '\n')
         for version in versions:
             sections = all_entries[version]
             if not sections:
@@ -205,6 +206,49 @@ def print_changelog(versions, all_entries, path, replace=True, prefix=''):
                         write('- ' + entry.feature)
                 write('')
             write('')
+
+
+def to_steam_bbcode(text):
+    # "\" and "[" are special in BBCode: escape them to show them as they are
+    text = re.sub(r'[\\[]', r'\\\g<0>', text)
+    # odd parts are the text between backticks
+    parts = re.split('`+(.+?)`+', text)
+    for i, part in enumerate(parts):
+        if i % 2 == 1:
+            parts[i] = '[c]' + part + '[/c]'
+        else:
+            part = re.sub(r'\*\*(.+?)\*\*', r'[b]\1[/b]', part.replace(r'\\_', '_'))
+            part = re.sub(r'\*(\S|\S.*?\S)\*', r'[i]\1[/i]', part)
+            parts[i] = re.sub(r'(?<![\w/])#(\d+)\b',
+                r'[url="https://github.com/DFHack/dfhack/issues/\1"]#\1[/url]', part)
+    return ''.join(parts)
+
+
+def print_steam_changelog(sections, path):
+    # all on one line: this is the form in which Steam's own editor saves an announcement
+    with write_file_if_changed(path) as f:
+        f.write('[h2]Changelog[/h2]')
+        for section in CHANGELOG_SECTIONS:
+            entries = sections[section]
+            if not entries:
+                continue
+            f.write('[h3]' + section + '[/h3][list]')
+            for entry in entries:
+                text = entry.feature
+                if len(entry.children) == 1:
+                    text += ': ' + entry.children[0].strip('- ')
+                elif entry.children:
+                    text += ':'
+                # convert the joined text: the entry may have been split at a ': ' between backticks
+                f.write('[*][p]' + to_steam_bbcode(text) + '[/p]')
+                if len(entry.children) > 1:
+                    f.write('[list]')
+                    for child in entry.children:
+                        f.write('[*][p]' + to_steam_bbcode(child) + '[/p][/*]')
+                    f.write('[/list]')
+                f.write('[/*]')
+            f.write('[/list]')
+        f.write('\n')
 
 
 def generate_changelog(all=False):
@@ -256,10 +300,8 @@ def generate_changelog(all=False):
             print_changelog([version], version_entries,
                 os.path.join(DOCS_ROOT, 'changelogs/%s-github.txt' % version),
                 replace=False)
-            print_changelog([version], version_entries,
-                os.path.join(DOCS_ROOT, 'changelogs/%s-reddit.txt' % version),
-                replace=False,
-                prefix='> ')
+            print_steam_changelog(version_entries[version],
+                os.path.join(DOCS_ROOT, 'changelogs/%s-steam.txt' % version))
 
     return entries
 

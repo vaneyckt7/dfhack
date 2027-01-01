@@ -181,7 +181,9 @@ branch back into ``develop`` and remove the release branch to clean up.
 Converting Markdown to BBcode
 -----------------------------
 
-Hopefully we can `automate <https://github.com/DFHack/dfhack/issues/3268>`_ this in the future, but for now, here is the procedure:
+The changelog part of the release notes is generated in BBcode: run ``python docs/gen_changelog.py --all`` in a checkout of the release tag (with submodules; the script needs Sphinx: ``pip install sphinx``) and copy the contents of ``docs/changelogs/<version>-steam.txt`` (``future-steam.txt`` for a beta release).
+
+Hopefully we can `automate <https://github.com/DFHack/dfhack/issues/3268>`_ the handwritten part in the future, but for now, here is the procedure:
 
 1. Get the markdown that you want to convert into some field on GitHub (can be a temporary text field that you then preview without saving)
 
@@ -199,7 +201,8 @@ Hopefully we can `automate <https://github.com/DFHack/dfhack/issues/3268>`_ this
 
     - Remove the "How do I download DFHack?" section -- people on Steam don't need it
     - Some ``<h3>`` elements aren't converted properly and need to be rewritten with square brackets
-    - Any monospaced text gets HTML tags instead of BBCode ``[code]`` tags, but you can't use them either since they force newlines. ``[tt]`` isn't supported. Any ``<code>`` tags just need to be removed entirely.
+    - Any monospaced text gets HTML ``<code>`` tags, which need to be replaced with ``[c]`` tags. Don't use ``[code]``, since it forces newlines.
+    - Replace the converted changelog with the generated one, which needs no fixing
     - Any ``<details>`` and ``<summary>`` tags need to be removed
 
 8. Copy it all back into the description field for the announcement
