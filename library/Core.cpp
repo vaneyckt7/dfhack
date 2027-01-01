@@ -1035,7 +1035,8 @@ Core::Core() :
     CoreSuspendMutex{},
     ownerThread{},
     toolCount{0},
-    waitPhase{0}
+    waitPhase{0},
+    waitStart{}
 {
     // init the console. This must be always the first step!
     plug_mgr = nullptr;
@@ -1663,20 +1664,26 @@ int Core::Update()
         perf_counters.incCounter(perf_counters.total_update_ms, start_ms);
     }
 
-    // Let all commands run that require CoreSuspender. The ones that ask from here on run after the next update.
-    if (toolCount != 0) {
-        ++waitPhase;
-        auto& suspend = MainThread::suspend();
-        suspend.unlock();
-        while (const size_t count = toolCount)
-            toolCount.wait(count);
-        suspend.lock();
-        ++waitPhase;
-        waitPhase.notify_all();
-    }
+    // Let all commands run that require CoreSuspender
+    runWaitingTools(MainThread::suspend());
 
     return 0;
 };
+
+// Threads that ask more than a few milliseconds after the start of this wait run after the next update
+void Core::runWaitingTools(CoreSuspenderBase& main_suspend)
+{
+    if (toolCount == 0)
+        return;
+    waitStart = std::chrono::steady_clock::now();
+    ++waitPhase;
+    main_suspend.unlock();
+    while (const size_t count = toolCount)
+        toolCount.wait(count);
+    main_suspend.lock();
+    ++waitPhase;
+    waitPhase.notify_all();
+}
 
 extern bool buildings_do_onupdate;
 void buildings_onStateChange(color_ostream &out, state_change_event event);

@@ -68,6 +68,7 @@ namespace DFHack
     class Core;
     class ServerMain;
     class CoreSuspender;
+    class CoreSuspenderBase;
     class HotkeyManager;
 
     namespace Lua { namespace Core {
@@ -361,8 +362,11 @@ namespace DFHack
         std::atomic<std::thread::id> ownerThread;
         std::atomic<size_t> toolCount;      // threads that want or have the core
         std::atomic<size_t> waitPhase;      // odd while the game waits for these threads
+        std::atomic<std::chrono::steady_clock::time_point> waitStart;
         std::atomic<bool> shutdown;
         //! \}
+
+        void runWaitingTools(CoreSuspenderBase& main_suspend);
 
         std::thread::id df_render_thread;
         std::thread::id df_simulation_thread;
@@ -379,6 +383,7 @@ namespace DFHack
         friend class CoreSuspenderBase;
         friend struct CoreSuspendClaimMain;
         friend struct CoreSuspendReleaseMain;
+        friend class CoreSuspenderTest;
     };
 
     class CoreSuspenderBase : protected std::unique_lock< decltype(Core::CoreSuspendMutex) > {
@@ -452,8 +457,9 @@ namespace DFHack
      * - Core::Update() makes sure that queued tools are run when it calls
      *   std::atomic::wait. The wait keeps Core::CoreSuspendMutex unlocked
      *   and waits until Core::toolCount is reduced back to zero.
-     *   Core::waitPhase is odd during this wait. Threads that ask now stay out until
-     *   it changes, so a steady stream of them cannot keep the game waiting.
+     *   Core::waitPhase is odd during this wait. Threads that ask after its first
+     *   milliseconds stay out until it changes, so a steady stream of them cannot
+     *   keep the game waiting.
      * - CoreSuspender::~CoreSuspender() first stores the previous Core::ownerThread
      *   back. In case of recursive call Core::ownerThread equals tid. If tis is
      *   zero then we are releasing the recursive_mutex which means suspend
@@ -522,10 +528,13 @@ namespace DFHack
             dec_tool_count();
         }
 
-        // true if the game waits for the threads that asked before this one
+        // true if the game only waits for the threads that asked before this one
         bool is_too_late(size_t phase)
         {
-            return phase % 2 == 1 && !core.isSuspended();
+            using namespace std::chrono;
+            // the first milliseconds are for a thread that asks many times in a row, such as a command file
+            return phase % 2 == 1 && !core.isSuspended() &&
+                steady_clock::now() - core.waitStart.load() > milliseconds(5);
         }
 
         void inc_tool_count()

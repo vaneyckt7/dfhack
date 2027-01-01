@@ -315,6 +315,13 @@ namespace DFHack::Lua {
     DFHACK_EXPORT bool Interrupt (bool force=false);
 
     /**
+     * Give a thread the debug hook that Interrupt() needs. The main thread has it
+     * from the start, and a new coroutine gets the hook of the thread that makes it.
+     */
+
+    DFHACK_EXPORT void SetInterruptHook (lua_State *L);
+
+    /**
      * Push utility functions
      */
     template<typename T> concept lua_integral = (std::is_integral_v<T> || std::is_enum_v<T>);

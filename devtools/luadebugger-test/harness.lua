@@ -1303,6 +1303,69 @@ return done
     check(sessions_left == 0, 'a session can end after a script with endless recursion')
     drain_outbound()
 
+    -- endless recursion through C functions has its own, much lower limit
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    mod.poll()
+    coroutine.resume(coroutine.create(function()
+        local t = setmetatable({}, {__index = function(t, k)
+            return t[k]
+        end})
+        return t.x
+    end))
+    check(type(debug.gethook()) == 'function', 'breakpoints work after an endless __index')
+    conn.connected = false
+    mod.poll()
+    check(_G.print == real_print, 'a session can end after an endless __index')
+    clear_inbound()
+
+    -- kill-lua can stop poll() at any step; the session must still be able to end
+    local stuck = {}
+    for step = 1, 1500 do
+        conn.connected = true
+        req('initialize', {adapterID = 'harness'})
+        mod.poll()
+        local _, mask = debug.gethook()
+        if _G.print == real_print or mask ~= 'l' then stuck[#stuck + 1] = 'no start ' .. step end
+        req('evaluate', {expression = '1'})
+        pcall(function()
+            debug.sethook(function()
+                debug.sethook(kill_hook, '', 16384)
+                error('interrupted!', 0)
+            end, '', step)
+            mod.poll()
+            debug.sethook(kill_hook, '', 16384)
+        end)
+        conn.connected = false
+        mod.poll()
+        if _G.print ~= real_print then stuck[#stuck + 1] = step end
+        clear_inbound()
+    end
+    check(#stuck == 0, 'a session can end after a kill at any step of poll: ' .. #stuck .. ' ' .. tostring(stuck[1]))
+
+    -- a console catches the error of a killed script and runs on
+    conn.connected = true
+    req('initialize', {adapterID = 'harness'})
+    mod.poll()
+    local console = coroutine.create(function()
+        coroutine.yield()
+        debug.sethook(kill_hook, '', 16384)
+        coroutine.yield()
+    end)
+    coroutine.resume(console)
+    coroutine.resume(console)
+    local profiled, profiler = coroutine.create(function() coroutine.yield() end), function() end
+    coroutine.resume(profiled)
+    debug.sethook(profiled, profiler, 'c')
+    debug.sethook(kill_hook, '', 16384)
+    mod.poll()
+    check(debug.gethook(profiled) == profiler, 'a profiler keeps its hook after a kill')
+    check(type(debug.gethook(console)) == 'function', 'breakpoints work in a console that runs on after a kill')
+    conn.connected = false
+    mod.poll()
+    clear_inbound()
+    drain_outbound()
+
     -- while the game runs, it may free an object before its fields are read
     conn.connected = true
     req('initialize', {adapterID = 'harness'})

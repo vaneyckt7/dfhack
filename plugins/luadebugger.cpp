@@ -392,14 +392,11 @@ static int32_t debugger_port() {
     return server.get_port();
 }
 
-// DFHack's own hook, which lets `kill-lua` stop a script
-static lua_Hook kill_hook = nullptr;
-
-// Gives a thread that hook again. Lua's own debug.sethook cannot do this for a
-// hook written in C++. The count is the one DFHack uses.
+// Gives a thread DFHack's own hook again, which lets `kill-lua` stop a script.
+// Lua's own debug.sethook cannot do this for a hook written in C++.
 static int debugger_restore_hook(lua_State *state) {
     luaL_checktype(state, 1, LUA_TTHREAD);
-    lua_sethook(lua_tothread(state, 1), kill_hook, LUA_MASKCOUNT, 16384);
+    Lua::SetInterruptHook(lua_tothread(state, 1));
     return 0;
 }
 
@@ -427,7 +424,6 @@ DFHACK_PLUGIN_LUA_COMMANDS {
 static command_result luadebugger_cmd(color_ostream &out, std::vector<std::string> &params);
 
 DFhackCExport command_result plugin_init(color_ostream &out, std::vector<PluginCommand> &commands) {
-    kill_hook = lua_gethook(Core::getInstance().getLuaState(true));
     commands.push_back(PluginCommand(
         "luadebugger",
         "Remote Lua debugging server (DAP over TCP).",

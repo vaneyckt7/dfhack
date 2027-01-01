@@ -1032,6 +1032,7 @@ local function handle_message(data)
         return
     end
     local ok2, resume = pcall(handler, req, req.arguments or {})
+    check_thread = nil    -- `kill-lua force` may have stopped a typed expression
     -- `evaluate` may have run `luadebugger stop`, and then poll() is not called
     -- again
     if not is_connected() then deactivate() end
@@ -1046,7 +1047,6 @@ end
 local hook_fn
 
 local function install_thread_hook(co)
-    co = co or main_thread
     debug.sethook(co, hook_fn, 'l')
     register_thread(co)
     if check_thread then check_thread(co) end    -- a typed expression started it
@@ -1072,7 +1072,9 @@ local function drain_messages()
                 if coroutine.status(co) ~= 'suspended' then restore_hook(co) end
             end
         elseif coroutine.running() == main_thread then
-            install_thread_hook(main_thread)
+            for co in pairs(thread_ids) do    -- also a console that caught the error and runs on
+                if type(debug.gethook(co)) ~= 'function' then install_thread_hook(co) end
+            end
         end
     end
 end
@@ -1175,6 +1177,8 @@ function hook_fn(event, line)
     local info = debug.getinfo(2, 'nSl')
     local ok, err = pcall(hook_impl, event, line, info)
     in_hook = false
+    -- a script with endless recursion: its own next call fails with the same error
+    if type(err) == 'string' and err:find('stack overflow') then return end
     if not ok then
         pcall(send_event, 'output', {
             category = 'stderr',
