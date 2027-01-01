@@ -76,6 +76,7 @@ Template for new versions:
 - `smooth-movement`: the thin margin to the right of and below the interface is now always black instead of flashing the edge of the map (issue #6009)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - `reveal`: ``unreveal`` in adventure mode now also hides the distant units and terrain that ``reveal`` made visible, and keeps the places the adventurer had already explored; ``revflood`` now works in adventure mode, to hide a map that was saved while revealed (issue #4554)
+- `suspendmanager`: now suspends stairs planned on a tree branch, twig, or floor that can only be reached from the stairs directly below; dwarves took these jobs and then stood still with the material forever (issue #4666)
 
 ## Misc Improvements
 - `autochop`: ``protect`` and ``unprotect`` without a burrow now set which trees to spare when chopping across the whole map, and unknown types are rejected

@@ -364,6 +364,96 @@ function test.is_kept_suspended()
     expect.false_(suspendmanager.isKeptSuspended(job))
 end
 
+-- find the middle of 3x3x3 tiles that nobody can walk on
+local function find_closed_off_site()
+    for _,block in ipairs(df.global.world.map.map_blocks) do
+        local x, y, z = block.map_pos.x + 7, block.map_pos.y + 7, block.map_pos.z
+        local usable = true
+        for dx = -1, 1 do for dy = -1, 1 do for dz = -1, 1 do
+            usable = usable and free_tile(x + dx, y + dy, z + dz) and
+                dfhack.maps.getWalkableGroup(xyz2pos(x + dx, y + dy, z + dz)) == 0
+        end end end
+        if usable then return x, y, z end
+    end
+end
+
+-- items without a material (e.g. body parts) make the job look like one planned by buildingplan
+local function find_reachable_free_item()
+    for _,item in ipairs(df.global.world.items.other.IN_PLAY) do
+        if item:getMaterial() ~= -1 and item.flags.on_ground and not item.flags.in_job and not item.flags.in_building and
+                dfhack.maps.getWalkableGroup(item.pos) ~= 0 then
+            return item
+        end
+    end
+end
+
+function test.stairs_only_reachable_from_below()
+    local x, y, z = find_closed_off_site()
+    expect.ne(nil, x, 'no closed off site')
+    if not x then return end
+    local material = find_reachable_free_item()
+    expect.ne(nil, material, 'no free item on a walkable tile')
+    if not material then return end
+    local material_group, other_group = dfhack.maps.getWalkableGroup(material.pos), 65535
+
+    local tiletype = df.tiletype
+    local saved = {}
+    local function set_tile(pos, tt, group)
+        local block = dfhack.maps.getTileBlock(pos)
+        local lx, ly = pos.x % 16, pos.y % 16
+        table.insert(saved, {block=block, lx=lx, ly=ly, tt=block.tiletype[lx][ly], group=block.walkable[lx][ly]})
+        block.tiletype[lx][ly] = tt
+        block.walkable[lx][ly] = group
+    end
+
+    local site, below, above, side = xyz2pos(x, y, z), xyz2pos(x, y, z - 1), xyz2pos(x, y, z + 1), xyz2pos(x + 1, y, z)
+    return dfhack.with_finalize(function()
+        for i = #saved, 1, -1 do
+            local tile = saved[i]
+            tile.block.tiletype[tile.lx][tile.ly] = tile.tt
+            tile.block.walkable[tile.lx][tile.ly] = tile.group
+        end
+    end, function()
+        set_tile(below, tiletype.ConstructedStairUD, material_group)
+        set_tile(site, tiletype.TreeTwigs, 0)
+        local bld = dfhack.buildings.constructBuilding{type=df.building_type.Construction,
+            subtype=df.construction_type.UpDownStair, pos=site, items={material}}
+        expect.ne(nil, bld, 'stairs not placed')
+        if not bld then return end
+        table.insert(created_buildings, bld)
+        local job = bld.jobs[0]
+        local function expect_suspended(expected, construction_type, comment)
+            bld.type = construction_type
+            dfhack.run_command_silent('suspendmanager', 'now')
+            expect.eq(expected, job.flags.suspend, comment)
+        end
+
+        local stairs = df.construction_type
+        expect_suspended(true, stairs.UpDownStair, 'up/down stairs on a twig')
+        expect_suspended(true, stairs.DownStair, 'down stairs on a twig')
+        expect_suspended(false, stairs.UpStair, 'up stairs are never built from below')
+
+        set_tile(above, tiletype.ConstructedStairD, material_group)
+        expect_suspended(false, stairs.UpDownStair, 'up/down stairs below reachable stairs')
+        expect_suspended(true, stairs.DownStair, 'down stairs below reachable stairs')
+
+        set_tile(side, tiletype.ConstructedFloor, material_group)
+        expect_suspended(false, stairs.DownStair, 'reachable from the side')
+
+        set_tile(side, tiletype.ConstructedFloor, other_group)
+        expect_suspended(true, stairs.DownStair, 'side not reachable with the material')
+        set_tile(below, tiletype.ConstructedStairUD, other_group)
+        expect_suspended(false, stairs.DownStair, 'not even the stairs below reachable with the material')
+        set_tile(side, tiletype.ConstructedFloor, material_group)
+        expect_suspended(false, stairs.DownStair, 'only the side reachable with the material')
+
+        set_tile(below, tiletype.ConstructedStairUD, material_group)
+        set_tile(side, tiletype.OpenSpace, 0)
+        set_tile(site, tiletype.OpenSpace, 0)
+        expect_suspended(false, stairs.DownStair, 'open space')
+    end)
+end
+
 function test.overlay_update_building()
     local overlay = suspendmanager.SuspendOverlay{}
     local job = {flags={suspend=true}}
