@@ -83,6 +83,7 @@ Template for new versions:
 - `dig`: autodigging a vein in damp dig mode now also designates the stone aquifer walls it exposes but does not dig for smoothing, so they stop leaking
 - `orders`: imported orders now always have to be validated by the manager again, and orders for reactions that don't exist in the current world (e.g. for another world's instruments) are skipped; exported files no longer contain the validated and active status (issue #4096)
 - `orders`: ``orders import`` now skips orders for items and reactions that your civilization doesn't know how to make, and prints which ones (issue #5618)
+- `logistics`: stockpiles with both autotrade and autoforbid enabled now keep their items forbidden until a caravan comes, then unforbid them and mark them for trade (issue #5846)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``
