@@ -91,8 +91,8 @@ local function get_known_tiles(block)
 end
 
 function test.adventure_unreveal_restores_known_tiles()
-    local blocks = df.global.world.map.map_blocks
-    local block = blocks[#blocks-1]
+    -- not just any entry of map_blocks: the liquids tests leave extra blocks there that share a position
+    local block = dfhack.maps.getTileBlock(dfhack.units.getPosition(dfhack.units.getCitizens(true)[1]))
     local tile, glyphs = block.designation[0][0], block.fog_of_war[0]
 
     -- one hidden tile, one shown tile, and one tile that the adventurer remembers
