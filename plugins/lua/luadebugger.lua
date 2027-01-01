@@ -266,15 +266,14 @@ local function make_var_ref(entry)
     return id
 end
 
--- True for game objects such as a unit, and for tables such as df.global that
--- look empty to next()
+-- True for tables such as df.global that look empty to next(), and for pens
 local function has_pairs(v)
     local mt = debug.getmetatable(v)
     return mt and rawget(mt, '__pairs') ~= nil
 end
 
 local function is_game_object(v)
-    return type(v) == 'userdata' and has_pairs(v)
+    return df.isvalid(v) == 'ref'
 end
 
 local function object_id(object)
@@ -505,6 +504,7 @@ local function var_entry(name, v)
         end
     else
         e.value = tostring_safe(v)
+        if has_pairs(v) then e.variablesReference = make_var_ref{kind = 'table', t = v} end
     end
     return e
 end
@@ -521,7 +521,7 @@ local function safe_pairs(t)
             return key, v
         end
     end
-    if type(t) ~= 'userdata' then return pairs(t) end
+    if not is_game_object(t) then return pairs(t) end
     local is_live = get_marks(t).is_live
     -- the debug console may have deleted it since it was shown
     local object_problem = debugger_read_problem(t, nil, is_live)
@@ -803,6 +803,10 @@ for _, library in ipairs{dfhack.BASE_G, string, table, math, utf8, coroutine, de
     end
 end
 lua_functions[ipairs{}] = true      -- the function that gets the next item
+-- these only give what a script put in the event, which can be a deleted object
+local event = dfhack.event.new()
+lua_functions[debug.getmetatable(event).__index] = true
+lua_functions[pairs(event)] = true
 -- these only look at the type and the address of an object
 for _, name in ipairs{'is_instance', 'isnull', 'isvalid', 'sizeof'} do
     lua_functions[df[name]] = true

@@ -12,8 +12,10 @@ local DIR = arg[0]:match('^(.*)[/\\][^/\\]*$') or '.'
 local real_print = print
 local real_write = io.write
 dfhack = { BASE_G=_G, is_core_context=true, run_script=function(n) return n end,
-    enable_script=function(n,e) return e end, interpreter=function() return nil end }
-df = {is_instance = print, isnull = print, isvalid = print, sizeof = print}
+    enable_script=function(n,e) return e end, interpreter=function() return nil end,
+    safecall=xpcall, event={new=function() return setmetatable({}, {
+        __index=type, __pairs=function() return next, {} end}) end} }
+df = {is_instance = print, isnull = print, isvalid = type, sizeof = print, new = print}
 mkmodule = function(n) return setmetatable({},{__index=_G}) end
 local json = dofile(DIR .. '/json_stub.lua')
 local real_require = require

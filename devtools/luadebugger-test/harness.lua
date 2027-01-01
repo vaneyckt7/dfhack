@@ -119,7 +119,11 @@ _G.df = {
         __pairs = function() return next, globals end,
     }),
     new = function() return {} end,
-    sizeof = function(v) return 100, address_of(v) end,
+    sizeof = function(v)
+        if type(v) == 'userdata' and not df.isvalid(v) then error('Invalid object metatable') end
+        return 100, address_of(v)
+    end,
+    isvalid = function(v) return type(v) == 'userdata' and debug.getmetatable(v)._kind and 'ref' or nil end,
 }
 -- some tests replace df.new() with a function that returns nil here
 dfhack.with_temp_object = function(object, fn) return fn(object or {}) end
@@ -173,9 +177,14 @@ df.assign = coroutine.isyieldable       -- takes anything and does nothing
 coroutine.isyieldable = nil
 local ignore = math.type        -- takes anything and gives nil
 math.type = nil
-df.is_instance, df.isnull, df.isvalid = ignore, ignore, ignore
+df.is_instance, df.isnull = ignore, ignore
 local copy_object = debug.getuservalue  -- also takes anything
 debug.getuservalue = nil
+-- getmetatable(event) returns event_meta.__metatable: the object that the event gives
+local event_meta = {__index = getmetatable}
+event_meta.__pairs = function(event) return event_meta.__index, event end
+_G.getmetatable = nil
+dfhack.event = {new = function() return setmetatable({}, event_meta) end}
 
 ------------------------------------------------------------------------
 -- load the debuggee
@@ -597,6 +606,7 @@ local function new_object(values, meta, set_value)
     end
     debug.setmetatable(o, {
         __metatable = meta.name or 'some_type',
+        _kind = meta._kind or 'struct',
         __pairs = function(object) return next_item, object, nil end,
         __ipairs = function(object) return next_item, object, nil end,
         __len = function()
@@ -758,6 +768,21 @@ do
     local entry = bad_list.body.variables[1]
     check(entry and entry.value:find('cannot list') ~= nil,
           'an object that cannot be listed shows why')
+
+    do
+        -- like a pen: a userdata with pairs() that is not a game object
+        local pen_fields = {fg = 7}
+        names_env.pen = debug.setmetatable(io.tmpfile(), {__index = pen_fields, __newindex = pen_fields,
+                                                          __pairs = function() return next, pen_fields end})
+        res, all, obj = run_names(12, {{'variables', {variablesReference = 3}}, evaluate('pen.fg')})
+        check(all.body.variables[#all.body.variables].name ~= '...' and obj.body and obj.body.result == '7',
+              'a pen does not hide the other variables')
+        res, obj, list, age = run_names(12, {
+            evaluate('pen'), {'variables', {variablesReference = 4}}, set(4, 'fg', '3')})
+        check(#list.body.variables == 1 and list.body.variables[1].name == 'fg' and
+              list.body.variables[1].value == '7' and pen_fields.fg == 3, 'a pen can be opened and edited')
+        names_env.pen = nil
+    end
 
     -- like df.global: a table that holds nothing itself
     names_env.global_table = setmetatable({}, {
@@ -1013,6 +1038,7 @@ return done
     coroutine.resume(names_env.paused_reader)
     names_env.wrapped_reader = coroutine.wrap(names_env.gone_field)
     names_env.wrapped_words = coroutine.wrap(function() return names_env.words end)
+    names_env.event, event_meta.__metatable = dfhack.event.new(), names_env.words
     for _, case in ipairs{
             {'#gone', 'gone'}, {'tostring(gone)', 'gone'}, {'pairs(gone)(gone)', 'gone'},
             {'-(half.name)', 'bad name'}, {'half["na" .. "me"]', 'bad name'},
@@ -1034,6 +1060,8 @@ return done
             {'api(api_get(blocks))', 'number expected'},
             {'api(safecall(function() return words end, print))', 'deleted'},
             {'api(wrapped_words())', 'deleted'},
+            {'api(event.item)', 'deleted'},
+            {'(function() for item in pairs(event) do api(item) end end)()', 'deleted'},
             {'api(({pcall(api_get, blocks)})[2])', 'number expected'},
             {'(function() df.delete(alive) end)()', 'nil', true},
             {'(function() df.delete(alive) api(alive) end)()', 'deleted'},
@@ -1293,7 +1321,7 @@ return done
     names_env.add_refs = calling(add_refs)
     names_env.break_refs = calling(function() problems[ref_list] = {[1] = 'gone'} end)
     names_env.new_ref = calling(function() end)
-    getmetatable(names_env.new_ref).__index = function() return refs[3] end
+    debug.getmetatable(names_env.new_ref).__index = function() return refs[3] end
     ref_meta.insert = function(_, _, value) ref_items[2], ref_meta.length = value, 3 end
     names_env.scatter = calling(function() problems[refs[2]] = {[SELF] = 'scattered'} end)
     names_env.unset_ref = calling(function() owner_fields.ref = false end)
@@ -1438,7 +1466,7 @@ return done
         end)
         names_env.empty_a = calling(function() places.one.a = false end)
         names_env.taking_a = names_env.giving(held.x)
-        getmetatable(names_env.taking_a).__index = function()
+        debug.getmetatable(names_env.taking_a).__index = function()
             places.one.a = false
             return held.x
         end
