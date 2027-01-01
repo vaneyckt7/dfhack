@@ -68,6 +68,7 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- ``Units::teleport``: a unit no longer lies down because of riders or dead units on the target tile, and a rider teleported off its mount now does when somebody stands there
 
 ## Misc Improvements
 
