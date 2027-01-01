@@ -51,9 +51,10 @@ jobs:
       stonesense: ${{ matrix.plugins == 'all' }}
       extras: ${{ matrix.plugins == 'all' }}
       docs: true
-      html: false
+      html: ${{ matrix.oldest-deps }}
       tests: true
       gcc-ver: ${{ matrix.gcc }}
+      oldest-deps: ${{ matrix.oldest-deps }}
     secrets: inherit
     strategy:
       fail-fast: false
@@ -61,8 +62,10 @@ jobs:
         include:
         - gcc: 11 # baseline compatibility with ubuntu LTS 22.04
           plugins: "default"
+          oldest-deps: true
         - gcc: 12 # highest available in ubuntu 22.04
           plugins: "all"
+          oldest-deps: false
 
   test-windows:
     name: Run Windows test suite
