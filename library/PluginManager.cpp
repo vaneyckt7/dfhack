@@ -422,10 +422,9 @@ bool Plugin::unload(color_ostream &con)
     if (state == PS_LOADED)
     {
         // Calls in flight must finish before unloading, and they may need the core
-        // (a plugin command waiting for it) or the RPC server (a remote client's
-        // binding lasts until it disconnects, and its requests wait for the lock
-        // every request holds). A caller that holds either could wait for them
-        // forever, so refuse. While access is held no call can start, so the count
+        // (a plugin command waiting for it). A remote client's binding lasts until it
+        // disconnects, which the client that asks for the unload cannot do before
+        // this request ends. Either caller could wait forever, so refuse. While access is held no call can start, so the count
         // cannot change until PS_UNLOADING stops new calls.
         if (caller_blocks_calls && suspend && access->refcount > 0)
         {

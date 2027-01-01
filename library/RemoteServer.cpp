@@ -102,6 +102,8 @@ namespace DFHack {
 
     static thread_local bool holds_access = false;
 
+    // Shared, so that requests do not wait for each other: one can run for long (a script), or wait for the
+    // core while another client has it suspended. Only block() waits for all of them.
     struct BlockGuard {
         std::shared_lock<std::shared_mutex> lock;
         BlockGuard() :
@@ -278,7 +280,7 @@ bool ServerConnection::waitForRequest()
     const auto fd = socket->GetSocketDescriptor();
     while (true) {
         {
-            std::lock_guard<std::mutex> lock{ServerMain::access_};
+            std::shared_lock<std::shared_mutex> lock{ServerMain::access_};
             if (ServerMain::blocked_)
                 return false;
         }
