@@ -1036,7 +1036,8 @@ Core::Core() :
     CoreSuspendMutex{},
     CoreWakeup{},
     ownerThread{},
-    toolCount{0}
+    toolCount{},
+    openGroup{0}
 {
     // init the console. This must be always the first step!
     plug_mgr = nullptr;
@@ -1664,9 +1665,14 @@ int Core::Update()
         perf_counters.incCounter(perf_counters.total_update_ms, start_ms);
     }
 
-    // Let all commands run that require CoreSuspender
-    CoreWakeup.wait(MainThread::suspend(),
-            [this]() -> bool {return this->toolCount.load() == 0;});
+    // Let all commands run that require CoreSuspender now. The ones that ask for it from here on are
+    // in the other group: they can run too, but the game does not wait for them until the next update.
+    const size_t group = openGroup;
+    openGroup = 1 - group;
+    // A ConditionalCoreSuspender that gives up does not have the mutex, so its wakeup can come
+    // just before the wait starts: look again after a while.
+    while (!CoreWakeup.wait_for(MainThread::suspend(), std::chrono::milliseconds(100),
+            [&] { return toolCount[group] == 0; })) {}
 
     return 0;
 };

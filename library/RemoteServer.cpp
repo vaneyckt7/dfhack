@@ -86,7 +86,7 @@ bool sendRemoteMessage(CSimpleSocket *socket, int16_t id,
                         const ::google::protobuf::MessageLite *msg, bool size_ready);
 
 std::shared_mutex ServerMain::access_{};
-bool ServerMain::blocked_{};
+std::atomic<bool> ServerMain::blocked_{};
 
 namespace {
     struct BlockedException : std::exception {
@@ -558,6 +558,8 @@ void ServerMainImpl::threadFn(std::promise<bool> promise, int port)
 
 void ServerMain::block()
 {
-    std::lock_guard<std::shared_mutex> lock{access_};
+    // First, so that new requests end at once and cannot keep this waiting
     blocked_ = true;
+    // Wait for the requests that are running
+    std::lock_guard<std::shared_mutex> lock{access_};
 }

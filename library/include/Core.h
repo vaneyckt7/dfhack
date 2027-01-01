@@ -32,6 +32,7 @@ distribution.
 #include "modules/Filesystem.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -361,7 +362,9 @@ namespace DFHack
         std::recursive_timed_mutex CoreSuspendMutex;
         std::condition_variable_any CoreWakeup;
         std::atomic<std::thread::id> ownerThread;
-        std::atomic<size_t> toolCount;
+        // Tools that want the core, in two groups. Each update closes one group and waits for it.
+        std::array<std::atomic<size_t>, 2> toolCount;
+        std::atomic<size_t> openGroup;      // tools that ask now go in this group
         std::atomic<bool> shutdown;
         //! \}
 
@@ -447,19 +450,24 @@ namespace DFHack
      * - Startup setups Core::SuspendMutex to unlocked states
      * - Core::Init locks Core::SuspendMutex until the thread exits or that thread
      *   calls Core::Shutdown or Core::~Core.
-     * - Other thread request core suspend by atomic incrementation of Core::toolCount
+     * - Other thread request core suspend by atomic incrementation of Core::toolCount,
+     *   in the group that is open at that moment,
      *   and then locking Core::CoreSuspendMutex. After locking CoreSuspendMutex
      *   success callers exchange their std::thread::id to Core::ownerThread.
      * - Core::Update() makes sure that queued tools are run when it calls
      *   Core::CoreWakup::wait. The wait keeps Core::CoreSuspendMutex unlocked
-     *   and waits until Core::toolCount is reduced back to zero.
+     *   and waits until Core::toolCount of the group that was open is reduced back
+     *   to zero. Tools that ask later are in the other group, so a steady stream of
+     *   them cannot keep the game waiting.
      * - CoreSuspender::~CoreSuspender() first stores the previous Core::ownerThread
      *   back. In case of recursive call Core::ownerThread equals tid. If tis is
      *   zero then we are releasing the recursive_mutex which means suspend
      *   context is over. It is time to reset lua.
      *   The last step is to decrement Core::toolCount and wakeup main thread if
-     *   no more tools are queued trying to acquire the
-     *   Core::CoreSuspenderMutex.
+     *   no more tools of that group are queued trying to acquire the
+     *   Core::CoreSuspenderMutex. The decrement happens before the mutex is unlocked:
+     *   the main thread checks the count with the mutex locked, so it cannot miss the
+     *   wakeup between its check and its sleep.
      *
      * The public API for CoreSuspender only supports construction and destruction;
      * all other locking operations are reserved
@@ -467,6 +475,7 @@ namespace DFHack
 
     class CoreSuspender : protected CoreSuspenderBase {
         using parent_t = CoreSuspenderBase;
+        size_t group{};     // the index in Core::toolCount
     public:
         CoreSuspender() : CoreSuspender{Core::getInstance()} {}
 
@@ -499,30 +508,29 @@ namespace DFHack
             inc_tool_count();
             if (parent_t::try_lock())
                 return true;
-            dec_tool_count();
+            if (dec_tool_count())
+                core.CoreWakeup.notify_one();
             return false;
         }
 
         void unlock()
         {
+            const bool is_last = dec_tool_count();
             parent_t::unlock();
-            dec_tool_count();
+            if (is_last)
+                core.CoreWakeup.notify_one();
         }
 
         void inc_tool_count()
         {
-            core.toolCount.fetch_add(1, std::memory_order_relaxed);
+            group = core.openGroup;
+            ++core.toolCount[group];
         }
 
-        void dec_tool_count()
+        // true if no other tool of the group wants the core: the main thread can continue
+        bool dec_tool_count()
         {
-            /* Notify core to continue when all queued tools have completed
-             * 0 = None wants to own the core
-             * 1+ = There are tools waiting core access
-             * fetch_add returns old value before subtraction
-             */
-            if (core.toolCount.fetch_add(-1, std::memory_order_relaxed) == 1)
-                core.CoreWakeup.notify_one();
+            return --core.toolCount[group] == 0;
         }
     };
 

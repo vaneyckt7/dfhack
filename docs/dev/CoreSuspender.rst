@@ -88,22 +88,30 @@ The state lives on ``Core`` (see ``library/include/Core.h``):
 - ``ownerThread`` — atomic ``std::thread::id`` of whoever currently owns the
   suspend context. Powers ``Core::isSuspended()``. Empty when the mutex is
   unlocked.
-- ``toolCount`` — atomic count of threads that *want* the lock, incremented
+- ``toolCount`` — atomic counts of threads that *want* the lock, incremented
   **before** blocking on the mutex. This ordering is the crux of the
   protocol: a tool that is still waiting on the mutex already counts, so the
   simulation thread can never observe "no work pending" while a tool is on
-  its way in.
+  its way in. There are two counts, for two groups of tools.
+- ``openGroup`` — the group (0 or 1) that a tool joins when it asks for the
+  lock.
 
 Once per frame, at the end of ``Core::Update()``, the simulation thread runs::
 
-    CoreWakeup.wait(MainThread::suspend(),
-                    [this] { return toolCount.load() == 0; });
+    const size_t group = openGroup;
+    openGroup = 1 - group;
+    while (!CoreWakeup.wait_for(MainThread::suspend(), std::chrono::milliseconds(100),
+            [&] { return toolCount[group] == 0; })) {}
+
+So it waits for the tools that asked since the last frame. Tools that ask during
+the wait join the other group: they can run as well, but the next frame does not
+wait for them. Otherwise two or more threads that keep asking would stop the game.
 
 ``condition_variable_any::wait`` evaluates the predicate *before* releasing
 the mutex, so when nothing is queued this is a single atomic load — the yield
 has no measurable cost in the common case. If any tool has incremented
-``toolCount``, the wait releases ``CoreSuspendMutex`` and parks the thread
-until the count drains to zero.
+the group's ``toolCount``, the wait releases ``CoreSuspendMutex`` and parks the
+thread until the count drains to zero.
 
 A ``CoreSuspender`` therefore does:
 
@@ -114,9 +122,10 @@ A ``CoreSuspender`` therefore does:
 - *Destruct:* restore the previous ``ownerThread``. If there was no previous
   owner (i.e. this was the outermost release), run ``Lua::Core::Reset()``,
   which verifies the shared ``lua_State`` stack is empty — every suspension
-  gets a clean Lua context. Then release the mutex and decrement
-  ``toolCount``; when it reaches zero, ``CoreWakeup`` is notified and the
-  simulation thread resumes its frame loop.
+  gets a clean Lua context. Then decrement ``toolCount`` and release the mutex,
+  in that order, so that the simulation thread cannot miss the change; when the
+  count reached zero, ``CoreWakeup`` is notified and the simulation thread
+  resumes its frame loop.
 
 Because the underlying mutex is recursive, nested ``CoreSuspender``
 construction on the same thread is legal and cheap; only the outermost
@@ -135,7 +144,7 @@ What holding the lock guarantees:
   asserts ``isSuspended()``, and the ``DFHack::Lua::Core::*`` helpers assume
   it.
 - All queued tools complete before the next simulation frame begins — the
-  simulation thread waits for ``toolCount == 0``, not for a specific tool.
+  simulation thread waits for the whole group, not for a specific tool.
 
 What it does *not* guarantee:
 

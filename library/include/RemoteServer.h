@@ -250,7 +250,7 @@ namespace  DFHack
 
     class ServerMain {
         static std::shared_mutex access_;
-        static bool blocked_;
+        static std::atomic<bool> blocked_;
         friend struct BlockGuard;
         friend class ServerConnection;
 
