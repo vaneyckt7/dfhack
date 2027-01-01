@@ -427,9 +427,9 @@ end
 
 -- A list can have names for its indexes. Returns the index for a name, else the key.
 local function index_of(object, key)
-    local enum = type(key) == 'string' and object ~= df.global and
-        object._kind == 'container' and object._enum
-    return enum and enum[key] or key
+    local enum = type(key) == 'string' and object._kind == 'container' and object._enum
+    local index = enum and enum[key]    -- can be a field of the enum itself, such as _kind
+    return type(index) == 'number' and index or key
 end
 
 -- True if the source was found through the object: then it cannot show that the object
@@ -891,7 +891,6 @@ local function run_checked(chunk)
 
     -- object[key] is about to be read.
     local function check_index(object, key)
-        key = index_of(object, key)
         local marks = check_read(object, key)
         local value = object[key]
         if is_game_object(value) then
@@ -906,7 +905,6 @@ local function run_checked(chunk)
     local function check_next(object, key)
         check_read(object)
         if object._kind ~= 'container' then return end
-        key = index_of(object, key)
         local index = key and key + 1 or 0
         if index < #object then check_index(object, index) end
     end
@@ -995,6 +993,7 @@ local function run_checked(chunk)
     end
 
     local store     -- the last write of a game object: {f, object, key, value}
+    local filled    -- the write of a table that just started: {owner, key, is_live, is_new}
 
     local function check_call(event)
         linked_objects.is_fresh = false     -- the expression ran, so it may have added one
@@ -1003,6 +1002,9 @@ local function run_checked(chunk)
             if not is_connected() then error('the debug session ended', 0) end
             return
         end
+        -- a write that failed has no event, so `filled` only counts for the next one
+        local was_filled = filled
+        filled = nil
         local info = debug.getinfo(2, 'fS')
         local f = info.func
         if event == 'return' then
@@ -1013,18 +1015,35 @@ local function run_checked(chunk)
             return
         end
         local _, object = debug.getlocal(2, 1)
+        -- owner[key] = {...} and owner:insert(key, {...}) call this next, for the object there
+        if f == df.assign and was_filled and is_game_object(object) then
+            local owner, key, is_live, is_new = table.unpack(was_filled)
+            -- a new object can have the address of a deleted one, and so its marks
+            if is_new then all_marks[object_id(object)] = nil end
+            mark_value(owner, key, object, is_live)
+        end
         if is_game_object(object) or object == df.global then
             local _, key = debug.getlocal(2, 2)
             local _, value = debug.getlocal(2, 3)
+            key = index_of(object, key)
             local mt = debug.getmetatable(object)
             if f == mt.__index then return check_index(object, key) end
             store = nil     -- that write is done, or failed
-            if is_game_object(value) and
-               (f == mt.__newindex or object._kind == 'container' and f == object.insert) then
-                store = {f, object, index_of(object, key), value}
+            local is_write = f == mt.__newindex
+            local marks = is_write and check_read(object, key)
+            if is_write then check_in_game(marks, 'writing to it') end
+            if (is_game_object(value) or type(value) == 'table') and (is_write or
+                object._kind == 'container' and f == object.insert) then
+                if type(value) == 'table' then
+                    -- insert() fills the object before it puts it in the list
+                    filled = is_write and {object, key, marks.is_live,
+                                           object[key] == nil} or {df.global, nil, true, true}
+                else
+                    check_in_game(get_marks(value), 'storing it')
+                    store = {f, object, key, value}
+                end
             end
-            if f == mt.__newindex then
-                check_in_game(check_read(object, key), 'writing to it')
+            if is_write then
                 return check_value(value, f)
             elseif object ~= df.global then
                 if f == mt.__len or f == mt.__tostring then
@@ -1165,21 +1184,17 @@ request_handlers.setVariable = function(req, args)
             local level = user_base_for(entry.co) + entry.rel
             t = frame_func_env(entry.co, level) or dfhack.BASE_G
         end
-        if type(t) == 'userdata' and not get_marks(t).in_game then
-            error('it may be deleted, so writing to it can damage the game. ' ..
-                  'If the game still has it, open it from df.global', 0)
-        end
         local key = find_key(t, args.name)
         if type(t) == 'userdata' and type(parsed) == 'string' then
             parsed = dfhack.utf2df(parsed)
         end
-        -- {} deletes the items of a list, also if the write fails halfway
-        deletion_count = deletion_count + 1
-        forget_readable_memory()    -- {new=true} makes an object
-        t[key] = parsed
-        parsed = t[key]    -- a small field of a game object stores 4464 for 70000
-        if is_game_object(parsed) and (is_game_object(t) or t == df.global) then
-            mark_value(t, index_of(t, key), parsed, get_marks(t).is_live)
+        ok, parsed = run_checked(function()
+            t[key] = parsed
+            return t[key]    -- a small field of a game object stores 4464 for 70000
+        end)
+        if not ok then
+            send_response(req, nil, false, parsed)
+            return
         end
     else
         local level = user_base_for(entry.co) + entry.rel

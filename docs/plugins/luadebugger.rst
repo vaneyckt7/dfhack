@@ -131,11 +131,13 @@ Notes and limitations
   object that is not in the game's list, or a part such as ``local name =
   unit.name``: open it from ``df.global`` instead. The same goes for a job that a
   function such as ``dfhack.job.removeJob(job)`` took out of the game's list earlier
-  during this pause. The debugger cannot see everything that a function does: if one
-  puts a new object in another object and a later one deletes it there, it still
+  during this pause. An object that is refused here cannot be put in a field of
+  another object either. The debugger cannot see everything that a function does: if
+  one puts a new object in another object and a later one deletes it there, it still
   counts as safe during that pause. So does an object that a function deleted before
   the debugger ever saw it, if the game still has a pointer to it. Parts with only
-  plain values, such as positions, are allowed.
+  plain values, such as positions, may be passed to a function, but not put in a field
+  or a list.
   Lua code that DFHack starts for an expression, such as
   ``dfhack.run_command('...')`` or showing a screen, is not checked.
 - A typed expression runs in its own coroutine, so ``debug.traceback()`` does not

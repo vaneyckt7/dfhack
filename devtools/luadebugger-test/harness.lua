@@ -169,6 +169,8 @@ _G.rawget = nil
 _G.safecall, dfhack.safecall, _G.xpcall = xpcall, xpcall, pcall
 df.delete = os.clock
 os.clock = nil
+df.assign = coroutine.isyieldable       -- takes anything and does nothing
+coroutine.isyieldable = nil
 local ignore = math.type        -- takes anything and gives nil
 math.type = nil
 df.is_instance, df.isnull, df.isvalid = ignore, ignore, ignore
@@ -607,13 +609,14 @@ local function new_object(values, meta, set_value)
         end,
         __index = function(_, k)
             if meta[k] ~= nil then return meta[k] end
-            if k == '_enum' or k == '_kind' or k == 'erase' or k == 'resize' then return nil end
+            if k == '_enum' or k == '_kind' or k == 'erase' or k == 'resize' or
+               k == 'insert' then return nil end
             if k == '_type' then error('no field _type') end    -- reads no memory
             if meta._enum and type(k) == 'string' then k = meta._enum[k] end
             local problem = problem_of(o, k, true)
             if problem then crash(k) end
             if values[k] == nil then error('no field ' .. tostring(k)) end
-            return values[k]
+            return values[k] or nil     -- false stands for an empty pointer
         end,
         __newindex = set_value,
     })
@@ -849,9 +852,9 @@ return done
     local units = {}
     local unit_list = new_game_list(units)
     local unit_type = {get_vector = function() return unit_list end}
-    local part_fields = {nickname = 'Urist'}
+    local part_fields = {nickname = 'Urist', friend = false}
     local part = new_object(part_fields, nil, function(_, k, v) part_fields[k] = v end)
-    names_env.dead = new_object({name = part, age = 40}, {_type = unit_type})
+    names_env.dead = new_object({name = part, age = 40}, {_type = unit_type}, function() end)
     names_env.alive = new_object({name = part, friend = names_env.dead},
                                  {_type = unit_type})
     names_env.old_job = new_object({}, {_type = df.job})
@@ -921,9 +924,9 @@ return done
     res, _, refused, _, refused_part = run_names(12, {
         evaluate('dead'), set(4, 'age', '1'), {'variables', {variablesReference = 4}},
         set(5, 'nickname', '"x"')})
-    check(not refused.success and refused.message:find('damage') ~= nil,
+    check(not refused.success and refused.message:find('writing') ~= nil,
           'an object outside the list cannot be edited')
-    check(not refused_part.success and refused_part.message:find('damage') ~= nil,
+    check(not refused_part.success and refused_part.message:find('writing') ~= nil,
           'and neither can a part of it')
 
     -- a part can be edited only if it was reached from an object in the game
@@ -1041,7 +1044,7 @@ return done
             {'with_method.run', 'deleted'},
             {'(function() alive.name.friend = dead end)()', 'deleted'},
             {'(function() alive.name.friend = {dead} end)()', 'deleted'},
-            {'(function() alive.name.friend = position end)()', 'nil', true},
+            {'(function() alive.name.friend = position end)()', 'deleted'},
             {'error(gone)', 'tostring failed'}, {'nil', 'nil', true}, {'false', 'false', true},
             {'df.isnull(dead)', 'nil', true},
             {'(function() part.nickname = "x" end)()', 'deleted'},
@@ -1249,7 +1252,7 @@ return done
         __len = function() return 1 end, __index = function() end,
         __newindex = function() head_fields.next = third end})
     names_env.added = new_link(false, second)
-    df.global.add_link = new_object({}, nil, function() head_fields.next = names_env.added end)
+    df.global.add_link = new_object({}, nil, function(_, _, _) head_fields.next = names_env.added end)
     for expression, wanted in pairs{
             ['local a = game.world.jobs.list.next local b = a.next api_get(remove_link) api(b)'] =
                 'number expected',
@@ -1344,7 +1347,7 @@ return done
         part_fields.nickname = 'Urist'
         requests[3] = set(4, 'nickname', '"x"')
         local _, _, _, edit = run_names(12, requests)
-        check(not edit.success and edit.message:find('damage') ~= nil and
+        check(not edit.success and edit.message:find('writing') ~= nil and
               part_fields.nickname == 'Urist', 'a part of a removed object cannot be edited')
     end
     units[1], units[2] = names_env.alive, nil
@@ -1396,6 +1399,7 @@ return done
     local items, items_meta = {[0] = item}, {_kind = 'container', length = 1}
     local box_fields = {items = new_object(items, items_meta)}
     df.global.box = new_object(box_fields, nil, function(_, k, value)
+        df.assign(box_fields[k], value)     -- like DFHack
         items[0], items_meta.length = nil, 0
         if value[1] then error('bad item') end
     end)
@@ -1424,11 +1428,13 @@ return done
             names_env['new_' .. name] = names_env.giving(held[name])
         end
         local plain = new_object({x = 1})
-        local names = {CORAL = 0, GLASS = 1, [0] = 'CORAL', 'GLASS'}
+        local names = {CORAL = 0, GLASS = 1, [0] = 'CORAL', 'GLASS', _kind = 'enum-type'}
         local mats = {}
         df.global.mats = new_object(mats, {_kind = 'container', length = 2, _enum = names},
                                     function(_, key, value)
-            mats[type(key) == 'string' and names[key] or key] = value
+            local is_object = value == held.x or value == names_env.dead
+            mats[names[key] or key] = is_object and value or held.x
+            if not is_object then df.assign(held.x, value) end
         end)
         names_env.empty_a = calling(function() places.one.a = false end)
         names_env.taking_a = names_env.giving(held.x)
@@ -1440,9 +1446,9 @@ return done
         names_env.empty_mats = calling(function() mats[1] = names_env.dead end)
         names_env.break_y = calling(function() problems[held.y] = {[SELF] = 'gone'} end)
         local function set_number(_, _, value)
-            if type(value) ~= 'number' then error('number needed') end
+            return value + 0    -- an error without a call, like that of DFHack
         end
-        df.global.broken = new_object({n = 1}, nil, set_number)
+        df.global.broken = new_object({n = 1, o = false}, nil, set_number)
         names_env.with_x = new_object({x = 1})
         debug.setuservalue(names_env.with_x, held.x)
         -- a unit that joins the game's list, and an object that stores a copy
@@ -1466,7 +1472,7 @@ return done
                 return item or nil
             end
             fill[#fill + 1] = function() items[0], meta.length = held.x, 1 end
-            df.global[name] = new_object(items, meta, function()
+            df.global[name] = new_object(items, meta, function(_, _, _)
                 items[0], meta.length = nil, 0
             end)
         end
@@ -1544,8 +1550,11 @@ return done
                     'number expected',
                 ['local x = api_get(new_x) game.mats.GLASS = x api_get(empty_mats) api(x)'] =
                     'deleted',
+                ['error(game.mats._kind)'] = 'container',   -- also a field of the enum
                 ['for _ in pairs(game.mats) do end for _ in ipairs(game.mats) do end error("done")'] =
                     'done',
+                ['game.mats.GLASS = {new=true} local x = api_get(new_x) api_get(blocks) api(x)'] =
+                    'number expected',
                 -- a variable, a name and a value are not a write
                 ['local x = api_get(new_x) local y = game.one.b local k = "a" local v = x ' ..
                      'api_get(break_y) return error("done")'] = 'done',
@@ -1554,6 +1563,8 @@ return done
                      'api_get(blocks) api(x)'] = 'number expected',
                 ['local x = api_get(new_x) pcall(function() game.broken.n = x end) ' ..
                      'game.broken.n = 1 api_get(blocks) api(x)'] = 'number expected',
+                ['local x, assign = api_get(new_x), df.assign df.delete(x) ' ..
+                     'pcall(function() game.broken.o = {} end) assign(x, {})'] = 'deleted',
                 -- what the debugger knew about an object before a function gives it
                 ['local x = game.one.a api(api_get(taking_a))'] = 'number expected',
                 ['local x = game.one.a api_get(giving(x)) api_get(empty_a) api(x)'] = 'deleted',
@@ -1614,12 +1625,46 @@ return done
 
         -- an edit can make a new object, such as {new=true} for an empty pointer
         local made_fields = {made = false}
-        df.global.maker = new_object(made_fields, nil, function() made_fields.made = held.x end)
-        local _, _, made, edit_made = run_names(12, {
-            evaluate('game.maker'), set(4, 'made', '{new=true}'), set(5, 'a', '1')})
-        check(made.success and edit_made.success and places.x.a == 1,
-              'an object made by an edit can be edited')
-        for _, name in ipairs{'one', 'two', 'mats', 'maker', 'new_unit', 'broken', 'erased',
+        df.global.maker = new_object(made_fields, nil, function(_, _, value)
+            if value and not made_fields.made then made_fields.made = held.x end
+            if value then df.assign(made_fields.made, value) else made_fields.made = false end
+        end)
+        do
+            local _, _, made, edit_made = run_names(12, {
+                evaluate('game.maker'), set(4, 'made', '{new=true}'), set(5, 'a', '1')})
+            check(made.success and edit_made.success and places.x.a == 1,
+                  'an object made by an edit can be edited')
+        end
+        do  -- a typed write makes objects too, also at the address of a deleted one
+            local made_items, made_meta = {}, {_kind = 'container', length = 0}
+            made_meta.insert = function(_, _, value)
+                df.assign(held.y, value)
+                held.y.a = 1    -- DFHack fills the object before it is in the list
+                made_items[0], made_meta.length = held.y, 1
+            end
+            df.global.made_items = new_object(made_items, made_meta)
+            local delete = 'df.delete(game.maker.made) game.maker.made = nil '
+            for _, case in ipairs{
+                    {delete .. 'game.maker.made = {new=true} api(game.maker.made)', 'number expected'},
+                    {'df.delete(game.maker.made) game.maker.made = {a=1}', 'deleted'},
+                    {'game.made_items:insert("#", position)', 'storing it'},
+                    {'pcall(api, new_y) local y = api_get(new_y) df.delete(y) ' ..
+                         'game.made_items:insert("#", {new=true}) api(game.made_items[0])',
+                     'number expected'}} do
+                made_fields.made = held.x
+                local _, answer = run_names(12, {evaluate('(function() ' .. case[1] .. ' end)()')})
+                check(answer.message:find(case[2]) ~= nil,
+                      case[1] .. ' gives ' .. case[2] .. ' (got ' .. answer.message .. ')')
+            end
+            made_fields.made = held.x
+            local _, _, _, _, made_again, edit_again = run_names(12, {
+                evaluate('game.maker'), evaluate('game.maker.made'),
+                evaluate('(function() ' .. delete .. 'end)()'),
+                set(4, 'made', '{new=true}'), set(6, 'a', '2')})
+            check(made_again.success and edit_again.success and places.x.a == 2,
+                  'an edit can make an object at the address of a deleted one')
+        end
+        for _, name in ipairs{'one', 'two', 'mats', 'maker', 'made_items', 'new_unit', 'broken', 'erased',
                                'resized', 'structs', 'bits'} do
             df.global[name] = nil
         end
@@ -1702,20 +1747,41 @@ return done
           'items are shown with the names of their indexes')
 
     -- lists that can only be read when the game still has them
-    local scattered = new_object({[0] = 7}, {_kind = 'container'})
+    local scattered = new_object({[0] = 7}, {_kind = 'container'}, function() end)
     problems[scattered] = {[SELF] = 'scattered'}
-    local union = new_object({list = scattered})
+    local union = new_object({list = scattered}, nil,
+                             function(_, _, value) df.assign(scattered, value) end)
     unsure[union] = true
     names_env.owner = new_object({list = scattered})
     df.global.owner, df.global.union = names_env.owner, union
+    -- insert() fills the lists of the new object too
+    local filled_owner = names_env.owner
+    df.global.owners = new_object({}, {_kind = 'container', insert = function(_, _, value)
+        df.assign(filled_owner, value)
+        filled_owner.list[0] = nil
+    end})
     check(inside(evaluate('owner'), {'variables', {variablesReference = 4}})
           .list.variablesReference == 0, 'a scattered list is not read')
+    -- a write to a list that the game still has
+    local kept_part = new_object({list = scattered})
+    df.global.keeper = new_object({part = kept_part}, nil, function(_, _, value)
+        df.assign(kept_part, value)
+        scattered[0] = value.list and kept_part.list
+    end)
+    df.global.named = new_object({[0] = names_env.half},
+        {_kind = 'container', _enum = {FIRST = 0, [0] = 'FIRST'}}, function() end)
+    problems[df.global.named] = {[0] = 'bad first'}
     local bad_part = new_object({x = 1})
     problems[bad_part] = {[SELF] = 'bad part'}
     df.global.bad_part = bad_part
     for expression, wanted in pairs{
             ['#game.owner.list'] = '1', ['#owner.list'] = 'scattered',
             ['#game.union.list'] = 'scattered', ['api(game.bad_part)'] = 'bad part',
+            ['(function() game.union.list = {} end)()'] = 'scattered',
+            ['(function() game.owners:insert(0, {list={}}) return 1 end)()'] = '1',
+            ['(function() game.keeper.part = {list={}} return 1 end)()'] = '1',
+            ['(function() game.named.FIRST = {} end)()'] = 'bad first',
+            ['(function() game.named.FIRST = 1 end)()'] = 'bad first',
             ['#holder.items.FIRST'] = 'bad first'} do
         problems[names_env.holder.items][0] = 'bad first'
         local _, answer = run_names(12, {evaluate(expression)})
