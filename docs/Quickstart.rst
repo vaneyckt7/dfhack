@@ -150,7 +150,8 @@ the current action. You can click anywhere on the screen that is not a DFHack
 window to unfocus the window and let it just sit in the background. It won't
 respond to key presses or mouse clicks until you click on it again to give it
 focus. If no DFHack windows are focused, you can right click directly on a
-window to close it without left clicking to focus it first.
+window to close it without left clicking to focus it first. Hit Ctrl-Tab to
+move the focus to the next DFHack window with the keyboard.
 
 DFHack windows are draggable from the title bar or from anywhere on the window
 that doesn't have a mouse-clickable widget on it. Many are resizable as well

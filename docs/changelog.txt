@@ -57,6 +57,7 @@ Template for new versions:
 ## New Tools
 
 ## New Features
+- Core: press Ctrl-Tab to give keyboard focus to the next open DFHack window (issue #2584)
 
 ## Fixes
 - `autolabor`: no longer crashes DF on a make job whose workshop is gone or that has no job items
@@ -79,6 +80,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``gui.focusNextZScreen``: new function that gives keyboard focus to the next open ZScreen
 
 ## Removed
 
