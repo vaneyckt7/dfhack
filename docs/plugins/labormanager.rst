@@ -95,6 +95,10 @@ Dwarves on active military duty, in meetings, or assigned to burrows are
 left untouched. Children are unaffected: their chores are governed by the
 vanilla chores settings.
 
+Labormanager never makes squad members miners, woodcutters, or hunters, even
+when they are off duty, because the tools for these labors conflict with their
+uniform. Squad members that you add to those work details yourself stay there.
+
 .. warning::
 
     While labormanager is enabled it will overwrite the membership of its

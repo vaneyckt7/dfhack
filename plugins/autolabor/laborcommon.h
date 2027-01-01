@@ -70,6 +70,9 @@ inline bool is_unskilled(df::unit_labor l) {
 // does the labor require a tool (and thus churn equipment when toggled)?
 bool is_exclusive_labor(df::unit_labor l);
 
+// is the unit in a squad (on duty or not) and the labor's tool in the way of its uniform?
+bool squad_blocks_labor(df::unit *u, df::unit_labor l);
+
 struct BuildingScan {
     bool has_butchers = false;
     bool has_fishery = false;
