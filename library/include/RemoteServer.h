@@ -28,6 +28,7 @@ distribution.
 #include "Core.h"
 
 #include <future>
+#include <shared_mutex>
 
 class CPassiveSocket;
 class CActiveSocket;
@@ -248,7 +249,7 @@ namespace  DFHack
     };
 
     class ServerMain {
-        static std::mutex access_;
+        static std::shared_mutex access_;
         static bool blocked_;
         friend struct BlockGuard;
         friend class ServerConnection;

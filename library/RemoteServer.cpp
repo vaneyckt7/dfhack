@@ -85,7 +85,7 @@ bool readFullBuffer(CSimpleSocket *socket, void *buf, int size);
 bool sendRemoteMessage(CSimpleSocket *socket, int16_t id,
                         const ::google::protobuf::MessageLite *msg, bool size_ready);
 
-std::mutex ServerMain::access_{};
+std::shared_mutex ServerMain::access_{};
 bool ServerMain::blocked_{};
 
 namespace {
@@ -103,7 +103,7 @@ namespace DFHack {
     static thread_local bool holds_access = false;
 
     struct BlockGuard {
-        std::lock_guard<std::mutex> lock;
+        std::shared_lock<std::shared_mutex> lock;
         BlockGuard() :
             lock{ServerMain::access_}
         {
@@ -556,6 +556,6 @@ void ServerMainImpl::threadFn(std::promise<bool> promise, int port)
 
 void ServerMain::block()
 {
-    std::lock_guard<std::mutex> lock{access_};
+    std::lock_guard<std::shared_mutex> lock{access_};
     blocked_ = true;
 }
