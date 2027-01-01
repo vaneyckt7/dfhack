@@ -65,11 +65,14 @@ Template for new versions:
 - Translation: names and professions that start with an accented letter (e.g. ``é``, ``ö``) are now capitalized like DF does, instead of left lowercase (issue #2855)
 - `prospector`: ``prospect -s trees`` now lists the wood in trees instead of a total of 0 when shrubs are not also shown (issue #5347)
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
+- `forceequip`: the reason why nothing was equipped is now shown in `gui/launcher` instead of only in the DFHack console (issue #5236)
+- `forceequip`: forbidden items are now skipped, as documented
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 
 ## Misc Improvements
+- `forceequip`: can now equip the selected unit, without the keyboard cursor (issue #5236)
 
 ## Documentation
 - Lua API: the persisted-state example skips the arena by checking ``dfhack.world.isFortressMode()`` instead of ``df.global.gamemode``

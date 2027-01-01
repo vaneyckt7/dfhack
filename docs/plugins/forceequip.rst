@@ -8,8 +8,12 @@ forceequip
 This tool is typically used to equip specific clothing/armor items onto a dwarf,
 but can also be used to put armor onto a war animal or to add unusual items
 (such as crowns) to any unit. Make sure the unit you want to equip is standing
-on the target items, which must be on the ground and be unforbidden. If multiple
-units are standing on the same tile, the first one will be equipped.
+on the target items, which must be on the ground and be unforbidden.
+
+Select the unit, or place the keyboard cursor on it. A selected or followed unit
+is used even if the cursor is somewhere else. If no unit is selected and multiple units
+are standing at the cursor, the first one will be equipped. A unit in a cage is
+only used if nobody is standing on the same tile.
 
 The most reliable way to set up the environment for this command is to pile
 target items on a tile of floor with a garbage dump activity zone or the
@@ -57,12 +61,12 @@ Examples
 --------
 
 ``forceequip``
-    Attempts to equip all of the clothing and armor under the cursor onto the
-    unit under the cursor, following game rules regarding which item can be
+    Attempts to equip all of the clothing and armor under the unit onto the
+    unit, following game rules regarding which item can be
     equipped on which body part and only equipping 1 item onto each body part.
     Items owned by other dwarves are ignored.
 ``forceequip v bp QQQ``
-    List the bodyparts of the selected unit.
+    List the bodyparts of the unit.
 ``forceequip bp LH``
     Equips an appropriate item onto the unit's left hand.
 ``forceequip m bp LH``
@@ -76,7 +80,8 @@ Examples
     end up around his neck. For precise control, remember that you can
     selectively forbid some of the items that are piled on the ground.
 ``forceequip s``
-    Equips the item currently selected in the k menu, if possible.
+    Equips the selected item, if possible. Since the item is what is selected,
+    the unit is the first one standing on the item, wherever the cursor is.
 ``forceequip s m i bp HD``
     Equips the selected item onto the unit's head. Ignores all restrictions and
     conflicts. If you know exactly what you want to equip, and exactly where you
@@ -95,8 +100,7 @@ Options
     Modifies the 1-item-per-bodypart limit, allowing each part to receive 2, 3,
     or 4 pieces of gear.
 ``s``, ``selected``
-    Equip only the item currently selected in the k menu and ignore all other
-    items in the tile.
+    Equip only the selected item and ignore all other items in the tile.
 ``bp``, ``bodypart <body part code>``
     Specify which body part should be equipped.
 ``v``, ``verbose``
