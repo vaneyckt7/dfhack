@@ -101,6 +101,87 @@ function test.queue_order_material()
                 expect.table_eq(wood_order, get_order(), 'quality filter only')
                 buildingplan.setMaterialMaskFilter(bed, -1, -1, 0, {'silk'})
                 expect.table_eq({'silk'}, get_order().material_category, 'material filter')
+                buildingplan.setMaterialMaskFilter(bed, -1, -1, 0, {'wood', 'metal'})
+                expect.table_eq(wood_order, get_order(), 'prefer the default material')
+                buildingplan.setMaterialMaskFilter(bed, -1, -1, 0, {'silk', 'metal'})
+                expect.table_eq({job='ConstructBed', amount_total=2, material='IRON'}, get_order(), 'one kind of material')
+                buildingplan.setMaterialMaskFilter(bed, -1, -1, 0, {'silk', 'yarn'})
+                expect.table_eq({'silk'}, get_order().material_category, 'one material category')
+                buildingplan.setMaterialMaskFilter(bed, -1, -1, 0, {'gem'})
+                local num_orders = run_command.call_count
+                planneroverlay.PlannerOverlay.queue_order(overlay, 1)
+                expect.eq(num_orders, run_command.call_count, 'no order without a material')
             end)
         end)
+end
+
+-- expected: the name of the order for each item of the building, or false if it cannot be ordered
+local function check_item_orders(building_type, subtype, expected, mat_cats, heat_safety)
+    local uibs = df.global.buildreq
+    local old_type, old_subtype, old_custom = uibs.building_type, uibs.building_subtype, uibs.custom_type
+    dfhack.with_finalize(
+        function()
+            uibs.building_type, uibs.building_subtype, uibs.custom_type = old_type, old_subtype, old_custom
+            buildingplan.setHeatSafetyFilter(building_type, subtype, -1, 0)
+        end,
+        function()
+            uibs.building_type, uibs.building_subtype, uibs.custom_type = building_type, subtype, -1
+            buildingplan.setHeatSafetyFilter(building_type, subtype, -1, heat_safety or 0)
+            for idx, want in ipairs(expected) do
+                local name = ('%s %d item %d'):format(df.building_type[building_type], subtype, idx)
+                buildingplan.clearFilter(building_type, subtype, -1, idx-1)
+                buildingplan.setMaterialMaskFilter(building_type, subtype, -1, idx-1, mat_cats or {})
+                local overlay = {subviews={['item'..idx]={available=0, quantity=1, desc='thing'}}}
+                local orders = df.global.world.manager_orders.all
+                local num_orders = #orders
+                local announce = mock.func()
+                mock.patch(dfhack.gui, 'showAnnouncement', announce, function()
+                    planneroverlay.PlannerOverlay.queue_order(overlay, idx)
+                end)
+                buildingplan.clearFilter(building_type, subtype, -1, idx-1)
+                expect.eq(1, announce.call_count, name)
+                local order = #orders > num_orders and orders[num_orders]
+                expect.eq(want, order and dfhack.job.getManagerOrderName(order), name)
+                if order then
+                    orders:erase(num_orders)
+                    order:delete()
+                end
+            end
+        end)
+end
+
+function test.queue_order_items()
+    local bt, siege = df.building_type, df.siegeengine_type
+    check_item_orders(bt.Trap, df.trap_type.WeaponTrap, {'Make rock mechanisms', 'Make menacing wooden spike'})
+    check_item_orders(bt.Weapon, -1, {'Make menacing wooden spike'})
+    check_item_orders(bt.Floodgate, -1, {'Make rock floodgate'})
+    check_item_orders(bt.ScrewPump, -1, {'Make rock blocks', 'Make enormous wooden corkscrew', 'Make wooden pipe section'})
+    check_item_orders(bt.SiegeEngine, siege.Catapult, {'Make catapult parts'})
+    check_item_orders(bt.SiegeEngine, siege.Ballista, {'Make ballista parts'})
+    check_item_orders(bt.SiegeEngine, siege.BoltThrower,
+        {'Make bolt thrower parts', 'Make wooden bin', 'Make rock mechanisms', 'Forge iron chain'})
+    check_item_orders(bt.WindowGem, -1, {'Cut green glass'})
+    check_item_orders(bt.WindowGem, -1, {'Cut green glass'}, {'stone', 'glass'})
+    check_item_orders(bt.WindowGem, -1, {false}, {'stone'})
+    check_item_orders(bt.NestBox, -1, {'Make rock nest box'})
+    check_item_orders(bt.Hive, -1, {'Make rock hive'})
+    check_item_orders(bt.Bookcase, -1, {'Make rock bookcase'})
+    check_item_orders(bt.DisplayFurniture, -1, {'Make rock pedestal'})
+    check_item_orders(bt.OfferingPlace, -1, {'Make rock altar'})
+    check_item_orders(bt.Support, -1, {'Make rock blocks'})
+    -- logs, metal bars and instruments have no single job to order
+    check_item_orders(bt.AxleVertical, -1, {false})
+    check_item_orders(bt.BarsFloor, -1, {false})
+    check_item_orders(bt.Instrument, -1, {false})
+    -- with a heat safety filter (1 is fire, 2 is magma)
+    local iron_pump = {'Make iron blocks', 'Forge enormous iron corkscrew', 'Forge iron pipe section'}
+    check_item_orders(bt.ScrewPump, -1, iron_pump, nil, 1)
+    check_item_orders(bt.ScrewPump, -1, iron_pump, nil, 2)
+    check_item_orders(bt.Floodgate, -1, {'Make green glass floodgate'}, {'stone', 'wood', 'glass'}, 2)
+    check_item_orders(bt.Floodgate, -1, {false}, {'wood'}, 2)
+    check_item_orders(bt.WindowGlass, -1, {'Make iron window'}, {'stone', 'metal'}, 2)
+    check_item_orders(bt.WindowGem, -1, {'Cut green glass'}, nil, 2)
+    check_item_orders(bt.Furnace, df.furnace_type.MagmaSmelter, {'Make iron blocks'})
+    check_item_orders(bt.Furnace, df.furnace_type.Smelter, {'Make rock blocks'})
+    check_item_orders(bt.Furnace, df.furnace_type.Smelter, {'Make iron blocks'}, {'wood', 'metal'})
 end

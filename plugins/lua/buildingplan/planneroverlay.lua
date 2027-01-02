@@ -29,18 +29,26 @@ local ITEM_TO_JOB = {
     [df.item_type.BUCKET] = 'MakeBucket', [df.item_type.ANIMALTRAP] = 'MakeAnimalTrap',
     [df.item_type.CHAIN] = 'MakeChain', [df.item_type.FLASK] = 'MakeFlask',
     [df.item_type.GOBLET] = 'MakeGoblet', [df.item_type.BLOCKS] = 'ConstructBlocks',
+    [df.item_type.FLOODGATE] = 'ConstructFloodgate', [df.item_type.TRAPPARTS] = 'ConstructMechanisms',
+    [df.item_type.PIPE_SECTION] = 'MakePipeSection', [df.item_type.BIN] = 'ConstructBin',
+    [df.item_type.CATAPULTPARTS] = 'ConstructCatapultParts', [df.item_type.BALLISTAPARTS] = 'ConstructBallistaParts',
+    [df.item_type.BOLT_THROWER_PARTS] = 'ConstructBoltThrowerParts', [df.item_type.SMALLGEM] = 'CutGlass',
+    [df.item_type.TRAPCOMP] = 'MakeTrapComponent', [df.item_type.TOOL] = 'MakeTool',
 }
 
 local JOB_DEFAULTS = {
     ConstructBed='wood', ConstructTractionBench='wood', MakeCage='wood',
     MakeBarrel='wood', MakeBucket='wood', MakeAnimalTrap='wood',
-    ForgeAnvil='iron', MakeChain='iron', MakeFlask='iron', MakeWindow='glass'
+    MakePipeSection='wood', ConstructBin='wood', MakeTrapComponent='wood',
+    ConstructCatapultParts='wood', ConstructBallistaParts='wood', ConstructBoltThrowerParts='wood',
+    ForgeAnvil='metal', MakeChain='metal', MakeFlask='metal', MakeWindow='glass', CutGlass='glass'
 }
 
-local VALID_MAT_CATS = {
-    wood=true, bone=true, shell=true, horn=true, pearl=true, tooth=true,
-    leather=true, silk=true, yarn=true, cloth=true, plant=true
-}
+-- the material categories that can be ordered, tried in this order if the item's default one is not selected
+local ORDER_CATS = {'stone', 'wood', 'metal', 'glass', 'cloth', 'silk', 'yarn'}
+-- iron and glass are always magma safe, stone sometimes, and the others never
+local HEAT_SAFE_CATS = {'metal', 'glass', 'stone'}
+local CAT_MATERIALS = {stone='INORGANIC', metal='IRON', glass='GLASS_GREEN'}
 
 reset_counts_flag = false
 editing_filters_flag = false
@@ -1131,6 +1139,39 @@ function PlannerOverlay:clear_filter(idx)
     desc=require('plugins.buildingplan').clearFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, idx-1)
 end
 
+local function get_order_item_type(filter)
+    if filter.item_type and filter.item_type ~= -1 then
+        return filter.item_type
+    elseif filter.vector_id == df.job_item_vector_id.ANY_WEAPON or filter.vector_id == df.job_item_vector_id.ANY_SPIKE then
+        -- a menacing spike fits both weapon traps and upright weapons, and squads don't take it as equipment
+        return df.item_type.TRAPCOMP
+    elseif filter.flags2 and filter.flags2.building_material then
+        return df.item_type.BLOCKS
+    end
+end
+
+-- returns the first matching trap component or tool that the fort's civilization knows how to make
+local function get_order_item_subtype(item_type, filter)
+    if filter.item_subtype and filter.item_subtype ~= -1 then return filter.item_subtype end
+    local civ = df.historical_entity.find(df.global.plotinfo.civ_id)
+    if not civ then return end
+    if item_type == df.item_type.TRAPCOMP then
+        local flag = filter.flags2 and filter.flags2.screw and 'IS_SCREW' or 'IS_SPIKE'
+        for _, subtype in ipairs(civ.resources.trapcomp_type) do
+            if df.itemdef_trapcompst.find(subtype).flags[flag] then return subtype end
+        end
+    else
+        for _, subtype in ipairs(civ.resources.tool_type) do
+            local def = df.itemdef_toolst.find(subtype)
+            if not def.flags.NO_DEFAULT_JOB and utils.linear_index(def.tool_use, filter.has_tool_use) then return subtype end
+        end
+    end
+end
+
+local function announce_cannot_order(desc)
+    dfhack.gui.showAnnouncement('Cannot queue a work order for ' .. desc .. '.', COLOR_RED, true)
+end
+
 function PlannerOverlay:queue_order(idx)
     local item = self.subviews['item'..tostring(idx)]
     if not item or not item.available or not item.quantity or item.available >= item.quantity then return end
@@ -1139,64 +1180,59 @@ function PlannerOverlay:queue_order(idx)
 
     local filter = get_cur_filters()[idx]
 
-    local job_name = "ConstructBlocks"
-    local item_type = nil
-    if filter.item_type and filter.item_type ~= -1 then
-        item_type = filter.item_type
-    elseif filter.vector_id and filter.vector_id ~= -1 then
-        local mapping_vector = {
-            [df.job_item_vector_id.ANY_WEAPON] = df.item_type.WEAPON,
-            [df.job_item_vector_id.ANY_ARMOR] = df.item_type.ARMOR,
-        }
-        item_type = mapping_vector[filter.vector_id]
+    local desc = item.desc or "item"
+    local item_type = get_order_item_type(filter)
+    local job_name = ITEM_TO_JOB[item_type]
+    local item_subtype
+    if item_type == df.item_type.TRAPCOMP or item_type == df.item_type.TOOL then
+        item_subtype = get_order_item_subtype(item_type, filter)
+        if not item_subtype then job_name = nil end
     end
-
-    if item_type and ITEM_TO_JOB[item_type] then
-        job_name = ITEM_TO_JOB[item_type]
+    if not job_name then
+        announce_cannot_order(desc)
+        return
     end
 
     local order_json = {
         job = job_name,
+        item_subtype = item_subtype,
         amount_total = missing
     }
 
     local buildingplan = require('plugins.buildingplan')
-    local cats_list = {}
-    if buildingplan.hasFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, idx - 1) then
-        local cats = buildingplan.getMaterialMaskFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, idx - 1)
-        for cat, enabled in pairs(cats) do
-            -- when no material category is set, every category is reported as enabled
-            if enabled and not cats.unset then
-                table.insert(cats_list, cat)
+    local cats = buildingplan.getMaterialMaskFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type, idx - 1)
+    local default_cat, order_cats = JOB_DEFAULTS[job_name] or 'stone', ORDER_CATS
+    if filter.flags2 and filter.flags2.magma_safe or
+        buildingplan.getHeatSafetyFilter(uibs.building_type, uibs.building_subtype, uibs.custom_type) > 0
+    then
+        order_cats = HEAT_SAFE_CATS
+        if default_cat ~= 'glass' then default_cat = 'metal' end
+    elseif filter.flags2 and filter.flags2.fire_safe then
+        -- rock stays the default for fire-safe buildings such as smelters: iron blocks would need a smelter first
+        order_cats = HEAT_SAFE_CATS
+        if default_cat == 'wood' then default_cat = 'metal' end
+    end
+    -- only order one category: a job needs an item of every category in its order, e.g. both a log and cloth
+    -- when no material category is set, every category is reported as enabled
+    local order_cat = cats[default_cat] and default_cat
+    if not order_cat and job_name ~= 'CutGlass' then -- only glass can be cut
+        for _, cat in ipairs(order_cats) do
+            if cats[cat] then
+                order_cat = cat
+                break
             end
         end
     end
-
-    if #cats_list == 0 then
-        -- df manager requires a material category for generic jobs or it queues "unknown material" orders
-        table.insert(cats_list, JOB_DEFAULTS[job_name] or 'stone')
+    if not order_cat then
+        -- no selected category can be ordered (e.g. gem or clay)
+        announce_cannot_order(desc)
+        return
     end
-
-    local mat_cats = {}
-    for _, cat in ipairs(cats_list) do
-        if VALID_MAT_CATS[cat] then
-            table.insert(mat_cats, cat)
-        elseif cat == 'stone' then
-            order_json.material = "INORGANIC"
-        elseif cat == 'glass' then
-            order_json.material = "GLASS_GREEN"
-        elseif cat == 'metal' or cat == 'iron' then
-            order_json.material = "IRON"
-        end
-    end
-
-    if #mat_cats > 0 then
-        order_json.material_category = mat_cats
-    end
+    order_json.material = CAT_MATERIALS[order_cat]
+    if not order_json.material then order_json.material_category = {order_cat} end
 
     dfhack.run_command_silent('workorder', json.encode(order_json))
 
-    local desc = item.desc or "item"
     dfhack.gui.showAnnouncement('Work order queued for ' .. tostring(missing) .. ' ' .. desc .. '.', COLOR_YELLOW, true)
 end
 
