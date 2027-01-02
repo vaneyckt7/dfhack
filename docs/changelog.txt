@@ -79,6 +79,7 @@ Template for new versions:
 
 ## Lua
 - ``dfhack.persistent.saveSiteData``, ``dfhack.persistent.saveSiteDataString``: when no site is loaded (e.g. in the arena), save nothing instead of raising an error
+- ``syndrome-util``: ``infectWithSyndrome`` adds syndromes at full strength and picks the affected body parts like DF does, so illnesses such as dizziness and pain now have an effect (except ``LOCALIZED`` ones, which need a point of contact); an effect with a ``PROB`` below 100 only happens with that chance; the ``ResetDuration`` and ``AddDuration`` policies also restart effects that have already ended
 
 ## Removed
 

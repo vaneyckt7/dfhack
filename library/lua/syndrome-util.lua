@@ -4,6 +4,8 @@
 
 local _ENV = mkmodule("syndrome-util")
 local utils = require("utils")
+--math.random gives the same numbers after every game start
+local rng = dfhack.random.new()
 
 function findUnitSyndrome(unit,syn_id)
  for index,syndrome in ipairs(unit.syndromes.active) do
@@ -85,6 +87,91 @@ function eraseSyndromes(unit,syndromeId)
  return count
 end
 
+--the quantity DF gives a symptom for a full dose of venom; most interactions in the vanilla raws ask for the same
+local FULL_QUANTITY = 1000
+
+local target_mode = df.creature_interaction_effect_target_mode
+
+local function partMatches(part,mode,key)
+ if mode == target_mode.BY_TYPE then
+  return df.body_part_raw_flags[key] and part.flags[key]
+ elseif mode == target_mode.BY_TOKEN then
+  return part.token == key
+ end
+ return key == "ALL" or part.category == key
+end
+
+--fills the same lists in the same order as DF; symptomByTargets holds the symptoms that this infection already filled
+local function addTargets(unit,effect,symptom,symptomByTargets)
+ --a localized effect only hits the parts that touched the contagion, and there are none here
+ if effect.flags.LOCALIZED then return end
+ local target_bp,target_layer,target_quantity = symptom.target_bp,symptom.target_layer,symptom.target_quantity
+ --looking up insert is slow, and some syndromes have thousands of targets
+ local insertBp,insertLayer,insertQuantity = target_bp.insert,target_layer.insert,target_quantity.insert
+ local function add(bp,tl)
+  insertBp(target_bp,"#",bp)
+  insertLayer(target_layer,"#",tl)
+  insertQuantity(target_quantity,"#",FULL_QUANTITY)
+ end
+ local raceTissues = df.creature_raw.find(unit.race).tissue
+ local vascularOnly,muscularOnly = effect.flags.VASCULAR_ONLY,effect.flags.MUSCULAR_ONLY
+ --returns whether the part has a layer that the effect can hit
+ local function addLayers(bp,part,wanted)
+  local added = false
+  local layers = part.layers
+  for tl = #layers-1,0,-1 do
+   if (wanted == "ALL" or wanted == raceTissues[layers[tl].tissue_id].id) and
+     (not vascularOnly or layers[tl].vascular ~= 0) and
+     (not muscularOnly or raceTissues[layers[tl].tissue_id].flags.MUSCULAR)
+   then
+    add(bp,tl)
+    added = true
+   end
+  end
+  return added
+ end
+ local modes,keys,tissues = effect:getTargetModes(),effect:getTargetKeys(),effect:getTargetTissues()
+ --read the targets from the game once, last one first
+ local targets = {}
+ local targetsKey = ("%s:%s"):format(vascularOnly,muscularOnly)
+ for i = #modes-1,0,-1 do
+  table.insert(targets,{mode=modes[i],key=keys[i].value,tissue=tissues[i].value})
+  targetsKey = ("%s:%d:%s:%s"):format(targetsKey,modes[i],keys[i].value,tissues[i].value)
+ end
+ --healing syndromes often have many effects with the same targets
+ local filled = symptomByTargets[targetsKey]
+ if filled then
+  for _,list in ipairs{"target_bp","target_layer","target_quantity","target_delay","target_ticks"} do
+   df.assign(symptom[list],filled[list])
+  end
+  return
+ end
+ symptomByTargets[targetsKey] = symptom
+ local parts = unit.body.body_plan.body_parts
+ for bp = #parts-1,0,-1 do
+  local part = parts[bp]
+  --only the last target that hits something on this part counts
+  for _,target in ipairs(targets) do
+   if partMatches(part,target.mode,target.key) then
+    if target.tissue == "RESERVED_WHOLE_PART" then
+     add(bp,-1)
+     break
+    elseif addLayers(bp,part,target.tissue) then
+     break
+    end
+   end
+  end
+ end
+ --resize fills these with 0
+ symptom.target_delay:resize(#target_bp)
+ symptom.target_ticks:resize(#target_bp)
+end
+
+--DF disables a symptom when it ends, but also when its chance roll failed: that one has no quantity and no targets
+local function enableEndedSymptom(symptom)
+ if symptom.quantity > 0 or #symptom.target_bp > 0 then symptom.flags.disabled = false end
+end
+
 --target is a df.unit, syndrome is a df.syndrome, resetPolicy is one of syndromeUtil.ResetPolicy
 --if the target has an instance of the syndrome already, the reset policy takes effect
 --returns true if the unit did not have the syndrome before calling and false otherwise
@@ -97,26 +184,42 @@ function infectWithSyndrome(target,syndrome,resetPolicy)
   unitSyndrome.year_time = df.global.cur_year_tick
   unitSyndrome.ticks = 0
   unitSyndrome.wound_id = -1
+  local symptomByTargets = {}
   for k,v in ipairs(syndrome.ce) do
    local symptom = df.active_creature_interaction_effectst:new()
-   symptom.quantity = 0
+   if rng:random(100) >= v.prob then
+    symptom.flags.disabled = true
+   elseif v:isUntargeted() then
+    symptom.quantity = FULL_QUANTITY
+   else
+    addTargets(target,v,symptom,symptomByTargets)
+   end
    symptom.delay = 0
    symptom.ticks = 0
-   symptom.flags.active = true
    unitSyndrome.symptoms:insert("#",symptom)
   end
   target.syndromes.active:insert("#",unitSyndrome)
  elseif resetPolicy == ResetPolicy.DoNothing then
  elseif resetPolicy == ResetPolicy.ResetDuration then
   for k,symptom in ipairs(oldSyndrome.symptoms) do
+   enableEndedSymptom(symptom)
+   --an effect with a START waits again; DF sets this when it starts
+   if syndrome.ce[k].start > 0 then symptom.flags.active = false end
    symptom.ticks = 0
+   for i in ipairs(symptom.target_ticks) do symptom.target_ticks[i] = 0 end
   end
   oldSyndrome.ticks = 0
  elseif resetPolicy == ResetPolicy.AddDuration then
   for k,symptom in ipairs(oldSyndrome.symptoms) do
-   --really it's syndrome.ce[k].end, but lua doesn't like that because keywords
-   if syndrome.ce[k]["end"] ~= -1 then
-    symptom.ticks = symptom.ticks - syndrome.ce[k]["end"]
+   local effect = syndrome.ce[k]
+   --really it's effect.end, but lua doesn't like that because keywords
+   if effect["end"] ~= -1 then
+    enableEndedSymptom(symptom)
+    --DF only stretches effects in fortress mode
+    local stretch = df.global.gamemode == df.game_mode.DWARF and effect.dwf_stretch or 1
+    local duration = (effect["end"] - effect.start) * stretch
+    symptom.ticks = symptom.ticks - duration
+    for i,ticks in ipairs(symptom.target_ticks) do symptom.target_ticks[i] = ticks - duration end
    end
   end
  else qerror("Bad reset policy: " .. resetPolicy)
