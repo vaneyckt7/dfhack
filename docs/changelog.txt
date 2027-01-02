@@ -86,6 +86,7 @@ Template for new versions:
 - `burrow`: burrows can now be given by their numeric ID, as documented
 - `burrow`: ``set``, ``add`` and ``remove`` now report a missing or unknown source burrow and change nothing; before, a mistyped name after ``set`` emptied the target burrow, and so did naming the target itself as a source
 - Core: config files in ``dfhack-config`` are no longer overwritten with the default files at startup when they are symlinks, are in a symlinked folder, or have names that differ from the defaults only in upper/lower case
+- `tiletypes`: no longer removes water or magma when the painted combination has no matching tile type (e.g. ``special SMOOTH`` on a soil floor) or when stone walls are painted under a constructed floor
 
 ## Misc Improvements
 
