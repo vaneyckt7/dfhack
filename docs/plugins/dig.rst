@@ -221,11 +221,12 @@ cancellation due to warmth or dampness (respectively). This is very useful when
 digging beneath a lake or just above a magma flow.
 
 If you also have one of the vanilla autodig modes enabled, the warm/damp dig
-marker will be propagated along with the autodig designation. This allows you
-to, for example, easily autodig a mineral vein that goes through a light
-aquifer. When damp dig is propagated this way, stone aquifer walls that are
-exposed but not dug are also designated for smoothing so they stop leaking.
-Soil walls cannot be smoothed.
+marker and the dig priority will be propagated along with the autodig
+designation. This allows you to, for example, easily autodig a mineral vein
+that goes through a light aquifer. Tiles that you have already designated for
+digging keep their designation and priority. When damp dig is propagated this
+way, stone aquifer walls that are exposed but not dug are also designated for
+smoothing so they stop leaking. Soil walls cannot be smoothed.
 
 If you have already designated a z-level when you realize you need warm or damp
 dig protection (e.g. you have run into a light aquifer and want to continue

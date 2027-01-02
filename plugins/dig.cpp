@@ -316,7 +316,8 @@ static bool is_damp(const df::coord &pos) {
 //
 
 static void propagate_if_material_match(color_ostream& out, MapExtras::MapCache & mc,
-    int16_t mat, bool warm, bool damp, const df::coord & pos)
+    int16_t mat, int32_t priority, const std::unordered_map<df::coord, df::job *> & dig_jobs,
+    bool warm, bool damp, const df::coord & pos)
 {
     auto block = Maps::getTileBlock(pos);
     if (!block)
@@ -333,10 +334,12 @@ static void propagate_if_material_match(color_ostream& out, MapExtras::MapCache 
     if (!des || !occ || !is_wall(pos))
         return;
 
-    if (des->bits.hidden && ((warm && is_warm(pos)) || (damp && is_damp(pos)))) {
+    // like DF, keep an existing dig designation. DF clears it when it posts the job for the tile
+    if (!des->bits.dig && !dig_jobs.contains(pos) && des->bits.hidden && ((warm && is_warm(pos)) || (damp && is_damp(pos)))) {
         des->bits.dig = df::tile_dig_designation::Default;
         des->bits.smooth = 0; // may have been set from a different vein beside this one
         occ->bits.dig_auto = true;
+        mc.setPriorityAt(pos, priority);
     }
 
     if (warm) {
@@ -349,13 +352,13 @@ static void propagate_if_material_match(color_ostream& out, MapExtras::MapCache 
     }
 }
 
-static void smooth_aquifer_wall(const df::coord & pos) {
+static void smooth_aquifer_wall(MapExtras::MapCache & mc, int32_t priority, const df::coord & pos) {
     auto block = Maps::getTileBlock(pos);
     if (!block)
         return;
 
     auto des = Maps::getTileDesignation(pos);
-    if (des->bits.dig || !is_aquifer(pos, des) || !isStoneMaterial(*Maps::getTileType(pos)))
+    if (des->bits.dig || des->bits.smooth || !is_aquifer(pos, des) || !isStoneMaterial(*Maps::getTileType(pos)))
         return;
 
     // the wall may already have a job to dig it out, or a smoothing job from another vein tile beside it
@@ -365,6 +368,7 @@ static void smooth_aquifer_wall(const df::coord & pos) {
     }
 
     des->bits.smooth = 1;
+    mc.setPriorityAt(pos, priority);
     block->flags.bits.designated = true;
 }
 
@@ -377,21 +381,29 @@ static void do_autodig(color_ostream& out, bool warm, bool damp, const df::coord
     DEBUG(log,out).print("processing autodig tile at ({},{},{}), warm:{}, damp:{}, mat:{}\n",
         pos.x, pos.y, pos.z, warm, damp, mat);
 
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord(-1, -1, 0));
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord( 0, -1, 0));
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord( 1, -1, 0));
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord(-1,  0, 0));
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord( 1,  0, 0));
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord(-1,  1, 0));
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord( 0,  1, 0));
-    propagate_if_material_match(out, mc, mat, warm, damp, pos + df::coord( 1,  1, 0));
+    // DF keeps the priority on the tile while it is being dug
+    int32_t priority = mc.priorityAt(pos);
+    if (priority <= 0)
+        priority = 4000;
+
+    std::unordered_map<df::coord, df::job *> dig_jobs;
+    fill_dig_jobs(dig_jobs);
+
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord(-1, -1, 0));
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord( 0, -1, 0));
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord( 1, -1, 0));
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord(-1,  0, 0));
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord( 1,  0, 0));
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord(-1,  1, 0));
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord( 0,  1, 0));
+    propagate_if_material_match(out, mc, mat, priority, dig_jobs, warm, damp, pos + df::coord( 1,  1, 0));
 
     if (damp) {
         // aquifers do not leak diagonally. vein walls that will be dug are already designated above
-        smooth_aquifer_wall(pos + df::coord( 0, -1, 0));
-        smooth_aquifer_wall(pos + df::coord(-1,  0, 0));
-        smooth_aquifer_wall(pos + df::coord( 1,  0, 0));
-        smooth_aquifer_wall(pos + df::coord( 0,  1, 0));
+        smooth_aquifer_wall(mc, priority, pos + df::coord( 0, -1, 0));
+        smooth_aquifer_wall(mc, priority, pos + df::coord(-1,  0, 0));
+        smooth_aquifer_wall(mc, priority, pos + df::coord( 1,  0, 0));
+        smooth_aquifer_wall(mc, priority, pos + df::coord( 0,  1, 0));
     }
 }
 
