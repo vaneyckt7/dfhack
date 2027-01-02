@@ -89,6 +89,8 @@ Template for new versions:
 - `tiletypes`: no longer removes water or magma when the painted combination has no matching tile type (e.g. ``special SMOOTH`` on a soil floor) or when stone walls are painted under a constructed floor
 - Core: closing a DFHack window while another DFHack window is above it no longer freezes the game until the other window is closed too
 - `dig`: warm and damp autodig now give the tiles they designate the priority of the tile being dug instead of none, which DF dug first. Tiles already designated for digging keep their designation and priority
+- `buildingplan`: work orders queued from the planner overlay with an item filter that doesn't limit the material (e.g. only the quality) now ask for the default material of the item (e.g. wood for beds) instead of a mix of unrelated materials
+- `buildingplan`: the planner overlay's "Queue order" button no longer fails for weapons or orders stone blocks for items it doesn't know (e.g. floodgates and mechanisms); it orders the right item, or announces that it can't. Filters with several materials selected (e.g. wood and metal, or cloth and silk) no longer queue orders that can never be completed, and wood and cloth are no longer ordered for buildings that need heat-safe items
 
 ## Misc Improvements
 - `dig`: autodigging a vein in damp dig mode now also designates the stone aquifer walls it exposes but does not dig for smoothing, so they stop leaking

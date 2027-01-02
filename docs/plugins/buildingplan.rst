@@ -220,7 +220,20 @@ selecting your desired item types and filters, press :kbd:`Ctrl`:kbd:`q` (or cli
 
 `buildingplan` will attempt to automatically determine the correct job (e.g. making
 a wooden bed if you are planning a bed) and will respect the material categories
-you have selected in your filters.
+you have selected in your filters. If you have selected several, only one is
+ordered: the item's default material if it is one of them, otherwise the first
+selected one of stone, wood, metal, glass, cloth, silk, and yarn. If the building
+must be magma safe, or you have set "Building safety", only iron, glass, or stone
+is ordered, in that order (windows are still glass if you have selected it).
+Wood and cloth are also never ordered for buildings that must be fire safe, such
+as smelters. Not every stone is heat safe, so if stone is ordered, the finished
+item may still not be usable.
+
+If a building accepts several kinds of items, one is chosen for you: a menacing
+spike for weapon traps and upright weapons, a pedestal for display furniture, and
+cut green glass for gem windows (which needs raw green glass). If there is no
+suitable work order, such as for logs, metal bars, or instruments, an
+announcement tells you so and nothing is queued.
 
 Building status
 ---------------
