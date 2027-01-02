@@ -938,8 +938,8 @@ static bool paintTileProcessing(MapExtras::Block* block, const df::coord2d& bloc
     if (target.skyview > -1)
         des.bits.outside = target.skyview;
 
-    // Remove liquid from walls, etc
-    if (type != (df::tiletype)-1 && !DFHack::FlowPassable(type))
+    // Remove liquid from walls, etc. The tile can differ from type: no match, or stone painted under a construction
+    if (!DFHack::FlowPassable(block->tiletypeAt(blockPos)))
     {
         des.bits.flow_size = 0;
         //des.bits.liquid_type = DFHack::liquid_water;

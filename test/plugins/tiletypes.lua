@@ -104,6 +104,56 @@ function test.painting_trunk_removes_tree()
     end)
 end
 
+function test.liquid_is_removed_only_by_a_painted_wall()
+    local block = df.global.world.map.map_blocks[0]
+    local pos = copyall(block.map_pos)
+    local des = block.designation[0][0]
+    local orig_tt, orig_des = block.tiletype[0][0], des.whole
+    dfhack.with_finalize(function()
+        block.tiletype[0][0] = orig_tt
+        des.whole = orig_des
+        reset_cursor()
+    end, function()
+        block.tiletype[0][0] = df.tiletype.SoilFloor1
+        des.flow_size = 7
+        -- there is no smooth soil floor, so the tile stays as it is
+        paint_at(pos, {'special SMOOTH'})
+        expect.eq(df.tiletype.SoilFloor1, block.tiletype[0][0])
+        expect.eq(7, des.flow_size)
+        paint_at(pos, WALL_SPEC)
+        expect.eq(df.tiletype_shape.WALL, df.tiletype.attrs[block.tiletype[0][0]].shape)
+        expect.eq(0, des.flow_size)
+    end)
+end
+
+function test.stone_painted_under_constructed_floor_keeps_liquid()
+    local block = df.global.world.map.map_blocks[0]
+    local pos = copyall(block.map_pos)
+    local des = block.designation[0][0]
+    local orig_tt, orig_des = block.tiletype[0][0], des.whole
+    local construction = df.construction:new()
+    construction.pos:assign(pos)
+    construction.original_tile = df.tiletype.StoneFloor1
+    expect.true_(dfhack.constructions.insert(construction))
+    dfhack.with_finalize(function()
+        local constructions = df.global.world.event.constructions
+        for i = #constructions - 1, 0, -1 do
+            if constructions[i] == construction then constructions:erase(i) end
+        end
+        construction:delete()
+        block.tiletype[0][0] = orig_tt
+        des.whole = orig_des
+        reset_cursor()
+    end, function()
+        block.tiletype[0][0] = df.tiletype.ConstructedFloor
+        des.flow_size = 7
+        paint_at(pos, {'stone GRANITE', 'shape WALL', 'special NORMAL'})
+        expect.eq(df.tiletype.ConstructedFloor, block.tiletype[0][0])
+        expect.eq(df.tiletype_shape.WALL, df.tiletype.attrs[construction.original_tile].shape)
+        expect.eq(7, des.flow_size)
+    end)
+end
+
 function test.tiletypes_needs_console()
     local _, status = dfhack.run_command_silent('tiletypes')
     expect.eq(CR_NEEDS_CONSOLE, status)
