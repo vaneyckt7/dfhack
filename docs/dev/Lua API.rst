@@ -5383,7 +5383,9 @@ It adds the following methods:
 
   Called by the native code when the screen is fully destroyed and removed
   from the display stack. Place code that absolutely must be called whenever
-  the screen is removed by any means here.
+  the screen is removed by any means here. Another DFHack screen may be on top
+  at this point, so to close a DF screen here, dismiss that screen (for example
+  ``dfhack.gui.getDFViewscreen(true)``) and not the topmost one.
 
 * ``screen:onResize``, ``screen:onRender``
 
