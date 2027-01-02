@@ -69,6 +69,7 @@ Template for new versions:
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - `burrow`: burrows can now be given by their numeric ID, as documented
+- `burrow`: ``set``, ``add`` and ``remove`` now report a missing or unknown source burrow and change nothing; before, a mistyped name after ``set`` emptied the target burrow, and so did naming the target itself as a source
 
 ## Misc Improvements
 

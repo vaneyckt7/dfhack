@@ -143,6 +143,7 @@ rawset_default(_ENV, dfhack.burrows)
 
 local function set_add_remove(mode, which, params, _)
     local target_burrow = table.remove(params, 1)
+    if #params == 0 then qerror('no source burrow given') end
     _ENV[('burrow_%s_%s'):format(mode, which)](target_burrow, params)
 end
 

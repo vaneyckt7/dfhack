@@ -122,6 +122,40 @@ function test.units_add_copies_from_other_burrow()
     end, 'DFHACK_TEST_BURROW_SRC')
 end
 
+function test.bad_source_changes_nothing()
+    with_burrow(function(src)
+        burrow.parse_commandline('tiles', 'box-add', src.name, '20,20,120', '21,21,120')
+        with_burrow(function(dst)
+            burrow.parse_commandline('tiles', 'box-add', dst.name, '10,10,120', '12,12,120')
+            local unit = dfhack.units.getCitizens()[1]
+            if unit then dfhack.burrows.setAssignedUnit(dst, unit, true) end
+            for _, mode in ipairs{'tiles', 'units'} do
+                for _, command in ipairs{'set', 'add', 'remove'} do
+                    expect.error_match('burrow not found: DFHACK_TEST_TYPO', function()
+                        burrow.parse_commandline(mode, command, dst.name, src.name, dst.name, 'DFHACK_TEST_TYPO')
+                    end)
+                    expect.error_match('no source burrow given', function()
+                        burrow.parse_commandline(mode, command, dst.name)
+                    end)
+                end
+                -- the target itself as the source, e.g. Inside instead of the keyword INSIDE
+                burrow.parse_commandline(mode, 'set', dst.name, dst.name)
+            end
+            expect.error_match('table expected', function() burrow.burrow_tiles_add(dst, src.id) end)
+            expect.error_match('burrow not found: INSIDE', function()
+                burrow.parse_commandline('units', 'set', dst.name, 'INSIDE')
+            end, 'keywords only select tiles')
+            expect.true_(assigned(dst, 10, 10, 120))
+            expect.false_(assigned(dst, 20, 20, 120))
+            if unit then expect.true_(dfhack.burrows.isAssignedUnit(dst, unit)) end
+
+            burrow.parse_commandline('tiles', 'set', dst.name, src.name)
+            expect.false_(assigned(dst, 10, 10, 120))
+            expect.true_(assigned(dst, 20, 20, 120))
+        end, 'DFHACK_TEST_BURROW_DST')
+    end, 'DFHACK_TEST_BURROW_SRC')
+end
+
 function test.help_and_bad_mode_return_false()
     expect.false_(burrow.parse_commandline('help'))
     expect.false_(burrow.parse_commandline('--help'))

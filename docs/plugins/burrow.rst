@@ -32,8 +32,8 @@ auto-expanded), the final ``+`` does not need to be specified on the
 commandline. A number is only taken as an ID if no burrow has that number as its
 name. IDs start at 0, so the unnamed burrow that is shown as "Burrow 1" has ID 0.
 
-For ``set``, ``add``, or ``remove`` commands, instead of a burrow, you can
-specify one of the following all-caps keywords:
+For ``tiles set``, ``tiles add``, or ``tiles remove`` commands, instead of a
+source burrow, you can specify one of the following all-caps keywords:
 
 - ``ABOVE_GROUND``
 - ``SUBTERRANEAN``
@@ -45,6 +45,9 @@ specify one of the following all-caps keywords:
 - ``REVEALED``
 
 to add or remove tiles with the corresponding properties.
+
+If no source burrow is given, or one of them does not exist, ``set``, ``add``,
+and ``remove`` print an error and change nothing.
 
 Flood fill selects tiles spreading out from a starting tile if they:
 
