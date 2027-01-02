@@ -109,3 +109,20 @@ end
 function test.missing_target()
     expect.false_(seedwatch.parse_commandline('all'))
 end
+
+function test.seeds_without_plant()
+    local seeds = df.global.world.items.other.SEEDS
+    if #seeds == 0 then return end
+    local item = seeds[0]
+    local mat_type, mat_index = item.mat_type, item.mat_index
+    dfhack.with_finalize(function()
+        item.mat_type, item.mat_index = mat_type, mat_index
+    end, function()
+        -- no material, a material that is not a plant, and a plant that is not in the raws
+        for _, mat in ipairs{{-1, -1}, {0, 0}, {df.builtin_mats.PLANT_1, #df.global.world.raws.plants.all}} do
+            item.mat_type, item.mat_index = mat[1], mat[2]
+            -- would crash DF if seedwatch read the missing plant
+            expect.true_(seedwatch.parse_commandline('status'))
+        end
+    end)
+end
