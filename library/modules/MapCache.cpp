@@ -70,6 +70,7 @@ distribution.
 #include "df/world_underground_region.h"
 #include "df/z_level_flags.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <map>
@@ -297,6 +298,9 @@ static df::block_square_event_designation_priorityst *getPriorityEvent(df::map_b
             return NULL;
 
         auto event = df::allocate<df::block_square_event_designation_priorityst>();
+        // keep orders already waiting in the block at the default priority: DF digs tiles with 0 before priority 1
+        for (auto &column : event->priority)
+            std::ranges::fill(column, 4000);
         block->block_events.push_back((df::block_square_event*)event);
         return event;
     }
