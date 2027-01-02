@@ -76,6 +76,7 @@ Template for new versions:
 - `preserve-rooms`: a room linked to a noble or administrative role is now also given to a holder whose spouse has never been in the fort
 - `preserve-rooms`: a role holder whose unit has lost track of its room no longer gets a second room linked to the same role
 - `preserve-rooms`: a tomb linked to a noble or administrative role no longer stays with the old holder when their spouse takes over the role
+- `spectate`: ``auto-unpause`` no longer changes the announcement settings while `spectate` is disabled, and the player's own announcement settings are no longer lost or reverted (e.g. after quitting to the title screen while `spectate` is enabled)
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
 - ``dfhack.designations``, `autochop`, `getplants`: thick trees that were marked for chopping by hand on any trunk tile are now recognized as marked, and unmarking them works (issue #4203)
 - ``dfhack.designations``, `autochop`, `getplants`: trees that were marked for chopping on a trunk tile above the ground level are now recognized as marked, and unmarking them works

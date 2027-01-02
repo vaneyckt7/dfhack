@@ -17,6 +17,7 @@
 #include "df/viewscreen_dwarfmodest.h"
 #include "df/world.h"
 
+#include <optional>
 #include <random>
 
 using namespace DFHack;
@@ -93,71 +94,37 @@ static struct Configuration {
 // AnnouncementSettings
 
 static class AnnouncementSettings {
-    bool was_in_settings = false; // whether we were in the vanilla settings screen last update
-
-    const size_t announcement_flag_arr_size = sizeof(decltype(df::announcements::flags)) / sizeof(df::announcement_flags);
-    std::unique_ptr<uint32_t *> saved;
-
-    void save_settings(color_ostream &out) {
-        if (!saved)
-            saved = std::make_unique<uint32_t *>(new uint32_t[announcement_flag_arr_size]);
-        DEBUG(control,out).print("saving announcement settings\n");
-        for (size_t i = 0; i < announcement_flag_arr_size; ++i)
-            (*saved)[i] = d_init->announcements.flags[i].whole;
-    }
-
-public:
-    void reset(color_ostream &out, bool skip_restore) {
-        was_in_settings = false;
-
-        if (saved) {
-            if (!skip_restore)
-                restore_settings(out);
-            delete[] *saved;
-            saved.reset();
-        }
-    }
-
-    void on_update(color_ostream &out) {
-        if (Gui::matchFocusString("dwarfmode/Settings")) {
-            if (!was_in_settings) {
-                DEBUG(cycle,out).print("settings screen active; restoring announcement settings\n");
-                restore_settings(out);
-                was_in_settings = true;
-            }
-        } else if (was_in_settings) {
-            was_in_settings = false;
-            if (config.auto_unpause) {
-                DEBUG(cycle,out).print("settings screen now inactive; disabling announcement pausing\n");
-                save_and_scrub_settings(out);
-            }
-        }
-    }
-
-    void restore_settings(color_ostream &out) {
-        if (!saved || was_in_settings)
-            return;
-        DEBUG(control,out).print("restoring saved announcement settings\n");
-        for (size_t i = 0; i < announcement_flag_arr_size; ++i)
-            d_init->announcements.flags[i].whole = (*saved)[i];
-    }
+    std::optional<df::announcements> saved; // only set while the live settings are scrubbed
 
     // remove pausing, popups, and recentering from all announcements
     // saves first so the original settings can be restored
     void save_and_scrub_settings(color_ostream &out) {
-        if (Gui::matchFocusString("dwarfmode/Settings")) {
-            DEBUG(control,out).print("not modifying announcement settings; vanilla settings screen is active\n");
+        if (saved)
             return;
-        }
-
-        save_settings(out);
-
-        DEBUG(control,out).print("scrubbing announcement settings\n");
+        DEBUG(control,out).print("saving and scrubbing announcement settings\n");
+        saved = d_init->announcements;
         for (auto& flag : d_init->announcements.flags) {
             flag.bits.DO_MEGA = false;
             flag.bits.PAUSE = false;
             flag.bits.RECENTER = false;
         }
+    }
+
+public:
+    void restore_settings(color_ostream &out) {
+        if (!saved)
+            return;
+        DEBUG(control,out).print("restoring saved announcement settings\n");
+        d_init->announcements = *saved;
+        saved.reset();
+    }
+
+    void update(color_ostream &out) {
+        // the player must see and edit their own settings in the vanilla settings screen, also when a DFHack window is on top
+        if (config.auto_unpause && !Gui::matchFocusString("dwarfmode/Settings", Gui::getDFViewscreen()))
+            save_and_scrub_settings(out);
+        else
+            restore_settings(out);
     }
 } announcement_settings;
 
@@ -304,9 +271,9 @@ DFhackCExport command_result plugin_init(color_ostream &out, std::vector <Plugin
     return CR_OK;
 }
 
-static void on_disable(color_ostream &out, bool skip_restore_settings = false) {
+static void on_disable(color_ostream &out) {
     EventManager::unregisterAll(plugin_self);
-    announcement_settings.reset(out, skip_restore_settings);
+    announcement_settings.restore_settings(out);
 }
 
 static bool is_squads_open() {
@@ -335,15 +302,15 @@ DFhackCExport command_result plugin_enable(color_ostream &out, bool enable) {
         DEBUG(control,out).print("{} from the API; persisting\n",
                                 is_enabled ? "enabled" : "disabled");
         if (enable) {
-            config.reset();
-            if (!Lua::CallLuaModuleFunction(out, "plugins.spectate", "refresh_cpp_config")) {
-                WARN(control,out).print("Failed to refresh config\n");
-            }
             if (is_squads_open()) {
                 out.printerr("Cannot enable {} while the squads screen is open.\n", plugin_name);
                 Lua::CallLuaModuleFunction(out, "plugins.spectate", "show_squads_warning");
                 is_enabled = false;
                 return CR_FAILURE;
+            }
+            config.reset();
+            if (!Lua::CallLuaModuleFunction(out, "plugins.spectate", "refresh_cpp_config")) {
+                WARN(control,out).print("Failed to refresh config\n");
             }
             INFO(control,out).print("Spectate mode enabled!\n");
             EventManager::registerListener(EventManager::EventType::UNIT_NEW_ACTIVE, new_unit_handler);
@@ -381,7 +348,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_chan
             DEBUG(control,out).print("world unloaded; disabling {}\n",
                                     plugin_name);
             is_enabled = false;
-            on_disable(out, true);
+            on_disable(out);
             unit_history.reset();
             recent_units.reset();
         }
@@ -393,7 +360,7 @@ DFhackCExport command_result plugin_onstatechange(color_ostream &out, state_chan
 }
 
 DFhackCExport command_result plugin_onupdate(color_ostream &out) {
-    announcement_settings.on_update(out);
+    announcement_settings.update(out);
 
     if (plotinfo->follow_unit < 0 || plotinfo->follow_item > -1 || is_squads_open()) {
         DEBUG(cycle,out).print("auto-disengage triggered\n");
@@ -564,12 +531,9 @@ static void spectate_setSetting(color_ostream &out, string name, int val) {
     DEBUG(control,out).print("entering spectate_setSetting {} = {}\n", name, val);
 
     if (name == "auto-unpause") {
-        if (val && !config.auto_unpause) {
-            announcement_settings.save_and_scrub_settings(out);
-        } else if (!val && config.auto_unpause) {
-            announcement_settings.restore_settings(out);
-        }
         config.auto_unpause = val;
+        if (is_enabled)
+            announcement_settings.update(out);
     } else if (name == "cinematic-action") {
         config.cinematic_action = val;
     } else if (name == "include-animals") {
