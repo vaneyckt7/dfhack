@@ -49,6 +49,13 @@ function test.reset_feature()
     expect.true_(output:find('unknown feature', 1, true) ~= nil)
 end
 
+-- also true if the spouse never came to the fort, which unit.relationship_ids does not show
+local function has_spouse_link(hf)
+    for _, link in ipairs(hf.histfig_links) do
+        if df.histfig_hf_link_spousest:is_instance(link) then return true end
+    end
+end
+
 -- calls fn with two married citizens, each with a bedroom as their only room, and a function that takes one of them
 -- off the map or brings them back
 local function with_couple(fn)
@@ -56,7 +63,8 @@ local function with_couple(fn)
     local units, hfs, zones, old_rooms = {}, {}, {}, {}
     for _, unit in ipairs(dfhack.units.getCitizens(true)) do
         local hf = df.historical_figure.find(unit.hist_figure_id)
-        if #units < 2 and hf and hf.info and hf.info.whereabouts and unit.relationship_ids.Spouse == -1 then
+        if #units < 2 and hf and hf.info and hf.info.whereabouts and unit.relationship_ids.Spouse == -1
+            and not has_spouse_link(hf) then
             table.insert(units, unit)
             table.insert(hfs, hf)
         end
