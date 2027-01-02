@@ -80,6 +80,8 @@ Template for new versions:
 - ``dfhack.designations``, `autochop`, `getplants`: thick trees that were marked for chopping by hand on any trunk tile are now recognized as marked, and unmarking them works (issue #4203)
 - ``dfhack.designations``, `autochop`, `getplants`: trees that were marked for chopping on a trunk tile above the ground level are now recognized as marked, and unmarking them works
 - `dig`: setting the priority of a tile no longer makes dwarves dig other waiting designations in the same map block first
+- `burrow`: burrows can now be given by their numeric ID, as documented
+- `burrow`: ``set``, ``add`` and ``remove`` now report a missing or unknown source burrow and change nothing; before, a mistyped name after ``set`` emptied the target burrow, and so did naming the target itself as a source
 
 ## Misc Improvements
 

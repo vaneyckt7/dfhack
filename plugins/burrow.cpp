@@ -252,14 +252,17 @@ static bool get_bounds(lua_State *L, int idx, df::coord &pos1, df::coord &pos2) 
 }
 
 static df::burrow* get_burrow(lua_State *L, int idx) {
-    df::burrow *burrow = NULL;
     if (lua_isuserdata(L, idx))
-        burrow = Lua::GetDFObject<df::burrow>(L, idx);
-    else if (lua_isstring(L, idx))
-        burrow = Burrows::findByName(luaL_checkstring(L, idx), true);
-    else if (lua_isinteger(L, idx))
-        burrow = df::burrow::find(luaL_checkinteger(L, idx));
-    return burrow;
+        return Lua::GetDFObject<df::burrow>(L, idx);
+    // lua_isstring is also true for numbers
+    if (lua_type(L, idx) == LUA_TSTRING) {
+        if (auto burrow = Burrows::findByName(lua_tostring(L, idx), true))
+            return burrow;
+    }
+    // IDs typed on the commandline are strings; lua_tointegerx only accepts a string if all of it is a number
+    int is_int = 0;
+    lua_Integer id = lua_tointegerx(L, idx, &is_int);
+    return is_int && id == int32_t(id) ? df::burrow::find(id) : NULL;
 }
 
 static void copyTiles(df::burrow *target, df::burrow *source, bool enable) {
@@ -327,12 +330,7 @@ static void setTilesByDesignation(df::burrow *target, df::tile_designation d_mas
     }
 }
 
-static bool setTilesByKeyword(df::burrow *target, std::string name, bool enable) {
-    CHECK_NULL_POINTER(target);
-
-    df::tile_designation mask;
-    df::tile_designation value;
-
+static bool getDesignationByKeyword(const string &name, df::tile_designation &mask, df::tile_designation &value) {
     if (name == "ABOVE_GROUND")
         mask.bits.subterranean = true;
     else if (name == "SUBTERRANEAN")
@@ -352,7 +350,6 @@ static bool setTilesByKeyword(df::burrow *target, std::string name, bool enable)
     else
         return false;
 
-    setTilesByDesignation(target, mask, value, enable);
     return true;
 }
 
@@ -389,6 +386,28 @@ static int burrow_tiles_clear(lua_State *L) {
     return 0;
 }
 
+// raises an error if an element of the list at index 2 is not a burrow (or a tile keyword, if allowed), so that a
+// mistyped name is found before any burrow is changed; returns whether the target is one of the sources
+static bool check_sources(lua_State *L, df::burrow *target, bool allow_keywords) {
+    luaL_checktype(L, 2, LUA_TTABLE);
+    bool has_target = false;
+    lua_pushnil(L);   // first key
+    while (lua_next(L, 2)) {
+        df::tile_designation mask, value;
+        // lua_tostring would turn a numeric ID into a string
+        bool is_keyword = allow_keywords && lua_type(L, -1) == LUA_TSTRING &&
+            getDesignationByKeyword(lua_tostring(L, -1), mask, value);
+        if (!is_keyword) {
+            auto burrow = get_burrow(L, -1);
+            if (!burrow)
+                luaL_error(L, "burrow not found: %s", luaL_tolstring(L, -1, NULL));
+            has_target |= burrow == target;
+        }
+        lua_pop(L, 1);  // remove value, leave key
+    }
+    return has_target;
+}
+
 static void tiles_set_add_remove(lua_State *L, bool do_set, bool enable) {
     df::burrow *target = get_burrow(L, 1);
     if (!target) {
@@ -396,15 +415,18 @@ static void tiles_set_add_remove(lua_State *L, bool do_set, bool enable) {
         return;
     }
 
-    if (do_set)
+    bool has_target = check_sources(L, target, true);
+
+    if (do_set && !has_target)
         Burrows::clearTiles(target);
 
     lua_pushnil(L);   // first key
     while (lua_next(L, 2)) {
-        if (!lua_isstring(L, -1) || !setTilesByKeyword(target, luaL_checkstring(L, -1), enable)) {
-            if (auto burrow = get_burrow(L, -1))
-                copyTiles(target, burrow, enable);
-        }
+        df::tile_designation mask, value;
+        if (lua_type(L, -1) == LUA_TSTRING && getDesignationByKeyword(lua_tostring(L, -1), mask, value))
+            setTilesByDesignation(target, mask, value, enable);
+        else
+            copyTiles(target, get_burrow(L, -1), enable);
         lua_pop(L, 1);  // remove value, leave key
     }
 }
@@ -653,13 +675,14 @@ static void units_set_add_remove(lua_State *L, bool do_set, bool enable) {
         return;
     }
 
-    if (do_set)
+    bool has_target = check_sources(L, target, false);
+
+    if (do_set && !has_target)
         Burrows::clearUnits(target);
 
     lua_pushnil(L);   // first key
     while (lua_next(L, 2)) {
-        if (auto burrow = get_burrow(L, -1))
-            copyUnits(target, burrow, enable);
+        copyUnits(target, get_burrow(L, -1), enable);
         lua_pop(L, 1);  // remove value, leave key
     }
 }
