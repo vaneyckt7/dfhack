@@ -168,7 +168,8 @@ DFhackCExport command_result plugin_onupdate (color_ostream &out) {
 // plugin_save_world_data is called when the game might be about to save,
 // plugin_save_site_data is called when the game might be about to save and a site is loaded,
 // plugin_load_world_data is called whenever a new world is loaded, and
-// plugin_load_site_data is called whenever a new site is loaded.
+// plugin_load_site_data is called whenever a new site is loaded, before plugin_onstatechange gets SC_MAP_LOADED. When a
+// saved game is loaded in a site, it is also called before plugin_onstatechange gets SC_WORLD_LOADED.
 //
 // If the plugin is loaded or unloaded while a world is active, plugin_load_*_data or
 // plugin_save_*_data will be called immediately as appropriate.

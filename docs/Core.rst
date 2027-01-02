@@ -189,6 +189,9 @@ A world being loaded can mean a fortress, an adventurer, or legends mode.
 These files are best used for non-persistent commands, such as setting
 a `bugfix-tag-index` script to run on `repeat`.
 
+Put commands that need a fort, such as ``enable seedwatch``, in `onMapLoad.init` instead: when you start a new fort,
+the files described here run before there is a map.
+
 
 .. _onMapLoad.init:
 

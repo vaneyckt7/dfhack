@@ -65,6 +65,7 @@ Template for new versions:
 - Translation: names and professions that start with an accented letter (e.g. ``é``, ``ö``) are now capitalized like DF does, instead of left lowercase (issue #2855)
 - `prospector`: ``prospect -s trees`` now lists the wood in trees instead of a total of 0 when shrubs are not also shown (issue #5347)
 - Core: fixed a hang when specifying DFHack commands on the DF command line (e.g. ``"Dwarf Fortress.exe" +load-save region1``)
+- Core: ``enable`` and settings commands for plugins that save their state with the fort (e.g. ``enable seedwatch``) are no longer undone when they are run from ``onLoad.init`` for a saved fort
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - `preserve-rooms`: citizens who leave the map now keep their rooms, instead of the rooms being given to their spouse or disabled (issue #5189)

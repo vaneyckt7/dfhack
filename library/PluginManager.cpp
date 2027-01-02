@@ -1193,6 +1193,9 @@ void PluginManager::doLoadWorldData(color_ostream &out)
 
 void PluginManager::doLoadSiteData(color_ostream &out)
 {
+    if (!World::IsSiteLoaded())
+        return;
+
     for (auto it = begin(); it != end(); ++it)
     {
         command_result cr = it->second->load_site_data(out);
