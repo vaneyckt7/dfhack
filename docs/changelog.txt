@@ -68,6 +68,8 @@ Template for new versions:
 - `edgescroll`: the map now stops at the same places as when it is scrolled with the keyboard, also without graphics
 - `buildingplan`: no longer tries to save its quick filters on loading an arena
 - ``dfhack.items.getOuterContainerRef`` and ``dfhack.units.getOuterContainerRef``: the ``type`` field is now the ``df.specific_ref_type`` value instead of ``true``
+- ``dfhack.designations``, `autochop`, `getplants`: thick trees that were marked for chopping by hand on any trunk tile are now recognized as marked, and unmarking them works (issue #4203)
+- ``dfhack.designations``, `autochop`, `getplants`: trees that were marked for chopping on a trunk tile above the ground level are now recognized as marked, and unmarking them works
 
 ## Misc Improvements
 

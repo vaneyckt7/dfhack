@@ -1240,14 +1240,15 @@ df::plant *Maps::getPlantAtTile(int32_t x, int32_t y, int32_t z)
         if (x_index < 0 || x_index >= t.dim_x || y_index < 0 || y_index >= t.dim_y || z_dis >= t.body_height)
             continue;
 
+        // Levels can be missing when the tree data is corrupt
         if (z_dis < 0)
         {
             if (z_dis < -(t.roots_depth))
                 continue;
-            else if ((t.roots[-1 - z_dis][x_index + y_index * t.dim_x].whole & 0x7F) != 0) // Any non-blocked
+            else if (t.roots && t.roots[-1 - z_dis] && (t.roots[-1 - z_dis][x_index + y_index * t.dim_x].whole & 0x7F) != 0) // Any non-blocked
                 return plant;
         }
-        else if ((t.body[z_dis][x_index + y_index * t.dim_x].whole & 0x7F) != 0) // Any non-blocked
+        else if (t.body && t.body[z_dis] && (t.body[z_dis][x_index + y_index * t.dim_x].whole & 0x7F) != 0) // Any non-blocked
             return plant;
     }
 
