@@ -1335,11 +1335,8 @@ bool Core::InitSimulationThread()
         con.printerr("Failed to create config directory: '{}'\n", getConfigPath());
 
     // copy over default config files if necessary
-    std::map<std::filesystem::path, bool> config_files;
     std::map<std::filesystem::path, bool> default_config_files;
-    if (Filesystem::listdir_recursive(getConfigPath(), config_files, 10, false) != 0)
-        con.printerr("Failed to list directory: '{}'\n", getConfigPath());
-    else if (Filesystem::listdir_recursive(getConfigDefaultsPath(), default_config_files, 10, false) != 0)
+    if (Filesystem::listdir_recursive(getConfigDefaultsPath(), default_config_files, 10, false) != 0)
         con.printerr("Failed to list directory: '{}'\n", getConfigDefaultsPath());
     else
     {
@@ -1361,12 +1358,15 @@ bool Core::InitSimulationThread()
             if (entry.second)
                 continue;
             std::filesystem::path filename = entry.first;
-            if (!config_files.contains(filename))
+            std::filesystem::path dest_file = getConfigPath() / filename;
+            // ask the disk, as a listing misses files in symlinked folders and names that differ only in case.
+            // a symlink counts as a file even when its target is gone, and a failed lookup does not mean there is no file
+            std::error_code ec;
+            if (std::filesystem::symlink_status(dest_file, ec).type() == std::filesystem::file_type::not_found)
             {
                 std::filesystem::path src_file = getConfigDefaultsPath() / filename;
                 if (!Filesystem::isfile(src_file))
                     continue;
-                std::filesystem::path dest_file = getConfigPath() / filename;
                 std::ifstream src(src_file, std::ios::binary);
                 std::ofstream dest(dest_file, std::ios::binary);
                 if (!src.good() || !dest.good())
