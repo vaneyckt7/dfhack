@@ -200,3 +200,47 @@ function test.no_input_loop_in_children_of_focus_owner()
     test_children({0}, grandparent)
     test_children({1}, parent)
 end
+
+function test.dismissed_screens_below_another_are_removed()
+    local bottom, middle, top = gui.ZScreen{}, gui.ZScreen{}, gui.ZScreen{}
+    bottom.onShow = mock.func()
+    bottom:show()
+    middle:show()
+    top:show()
+    return dfhack.with_finalize(
+        function() top:dismiss() end,
+        function()
+            bottom:dismiss()
+            middle:dismiss()
+            -- DF removes one screen per frame, and earlier tests can leave many dismissed screens behind
+            delay_until(function() return not bottom:isShown() and not middle:isShown() end, 1000)
+            expect.true_(top:isActive())
+            expect.eq(1, bottom.onShow.call_count, 'raising a dismissed screen must not call onShow')
+        end)
+end
+
+function test.dismissed_df_screen_is_removed_before_dismissed_screen_below_it()
+    local bottom, middle, top = gui.ZScreen{}, gui.ZScreen{}, gui.ZScreen{}
+    local df_screen = df.viewscreen_titlest:new()
+    local df_screen_removed_first
+    bottom.onDestroy = function()
+        local screen = df.global.gview.view.child
+        while screen and screen ~= df_screen do screen = screen.child end
+        df_screen_removed_first = not screen
+    end
+    bottom:show()
+    dfhack.screen.show(df_screen)
+    middle:show()
+    top:show()
+    return dfhack.with_finalize(
+        function()
+            middle:dismiss()
+            top:dismiss()
+        end,
+        function()
+            bottom:dismiss()
+            dfhack.screen.dismiss(df_screen)
+            delay_until(function() return not bottom:isShown() end, 1000)
+            expect.true_(df_screen_removed_first, 'DF would show the dismissed DF screen again')
+        end)
+end

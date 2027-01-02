@@ -845,17 +845,19 @@ void dfhack_viewscreen::logic()
     // Various stuff works poorly unless always repainting
     Screen::invalidate();
 
-    // if the DF screen immediately beneath the DFHack viewscreens is waiting to
-    // be dismissed, raise it to the top so DF never gets stuck
-    auto *p = parent;
+    // DF only removes a dismissed screen when it is on top, and a dismissed DFHack screen passes neither logic nor
+    // input on to the screens below it. raise the dismissed DFHack screens beneath this one, and the DF screen
+    // immediately beneath them if it is dismissed too, so DF never gets stuck.
+    // only the topmost screen does this. a ZScreen also runs the logic of the screen beneath it, and raising from there
+    // too would put a dismissed DFHack screen above the DF screen. DF would then show the DF screen again for a frame
+    auto *p = child ? nullptr : parent;
     while (p) {
-        bool is_df_screen = !is_instance(p);
         auto *next_p = p->parent;
-        if (is_df_screen && Screen::isDismissed(p)) {
-            DEBUG(screen).print("raising dismissed DF viewscreen {}\n", static_cast<void*>(p));
+        if (Screen::isDismissed(p)) {
+            DEBUG(screen).print("raising dismissed viewscreen {}\n", static_cast<void*>(p));
             Screen::raise(p);
         }
-        if (is_df_screen)
+        if (!is_instance(p))
             break;
         p = next_p;
     }
@@ -1178,6 +1180,9 @@ void dfhack_lua_viewscreen::feed(std::set<df::interface_key> *keys)
 
 void dfhack_lua_viewscreen::onShow()
 {
+    // a dismissed screen is raised only so that DF removes it
+    if (Screen::isDismissed(this)) return;
+
     lua_pushstring(DFHack::Core::getInstance().getLuaState(), "onShow");
     safe_call_lua(do_notify, 1, 0);
 }
