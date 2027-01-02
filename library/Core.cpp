@@ -1606,6 +1606,8 @@ void Core::doUpdate(color_ostream &out)
 
         if (isMapLoaded() != had_map)
         {
+            if (new_mapdata)
+                plug_mgr->doLoadSiteData(out);
             onStateChange(out, new_mapdata ? SC_MAP_LOADED : SC_MAP_UNLOADED);
         }
     }
@@ -1865,6 +1867,9 @@ void Core::onStateChange(color_ostream &out, state_change_event event)
         auto L = DFHack::Core::getInstance().getLuaState();
         Lua::StackUnwinder top(L);
         Lua::CallLuaModuleFunction(con, "script-manager", "reload", std::make_tuple(true));
+        // a saved game appears together with its map; load its site data now, or it would overwrite what onLoad.init sets
+        if (isMapLoaded())
+            plug_mgr->doLoadSiteData(out);
         if (world && world->cur_savegame.save_dir.size())
         {
             std::string save_dir = "save/" + world->cur_savegame.save_dir;
@@ -1901,10 +1906,6 @@ void Core::onStateChange(color_ostream &out, state_change_event event)
         }
         break;
     }
-    case SC_MAP_LOADED:
-        if (World::IsSiteLoaded())
-            plug_mgr->doLoadSiteData(out);
-        break;
     case SC_PAUSED:
         if (!perf_counters.getIgnorePauseState()) {
             perf_counters.elapsed_ms += p->getTickCount() - perf_counters.baseline_elapsed_ms;

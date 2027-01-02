@@ -82,6 +82,9 @@ with open(test_init_file, 'w') as f:
     f.write('''
     test --resume -- lua scr.breakdown_level=df.interface_breakdown_types.%s
     ''' % ('NONE' if args.no_quit else 'QUIT'))
+onload_init_file = os.path.join(init_path, 'onLoad.dfhackzzz_test.init')
+with open(onload_init_file, 'w') as f:
+    f.write('disable autoslab\n')  # the test save has it enabled; checked by test/plugins/autoslab.lua
 
 test_config_file = 'test_config.json'
 with open(test_config_file, 'w') as f:
@@ -133,6 +136,8 @@ finally:
     shutil.copyfile(init_txt_path + '.orig', init_txt_path)
     if os.path.isfile(test_init_file):
         os.remove(test_init_file)
+    if os.path.isfile(onload_init_file):
+        os.remove(onload_init_file)
     if not args.keep_status and os.path.isfile(test_status_file):
         os.remove(test_status_file)
     print('Cleanup done')
