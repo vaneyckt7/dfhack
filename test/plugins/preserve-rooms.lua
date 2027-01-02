@@ -49,11 +49,11 @@ function test.reset_feature()
     expect.true_(output:find('unknown feature', 1, true) ~= nil)
 end
 
--- calls fn with two married citizens, each with a bedroom of their own, and a function that takes one of them off the map or
--- brings them back
+-- calls fn with two married citizens, each with a bedroom as their only room, and a function that takes one of them
+-- off the map or brings them back
 local function with_couple(fn)
     local active = df.global.world.units.active
-    local units, hfs, zones = {}, {}, {}
+    local units, hfs, zones, old_rooms = {}, {}, {}, {}
     for _, unit in ipairs(dfhack.units.getCitizens(true)) do
         local hf = df.historical_figure.find(unit.hist_figure_id)
         if #units < 2 and hf and hf.info and hf.info.whereabouts and unit.relationship_ids.Spouse == -1 then
@@ -97,7 +97,21 @@ local function with_couple(fn)
                 end
             end
         end
+        for _, room in ipairs(old_rooms) do dfhack.buildings.setOwner(room.zone, room.owner) end
     end, function()
+        -- a scan must not give them a room that is linked to a role
+        pr.preserve_rooms_resetFeatureState('track-roles')
+        -- gives back a room that is still reserved for one of them
+        pr.preserve_rooms_setFeature(true, 'track-missions')
+        pr.preserve_rooms_cycle()
+        -- ask the zones, as a unit can have lost a room from its own list
+        for _, zone in ipairs(df.global.world.buildings.other.ANY_ZONE) do
+            local owner = dfhack.buildings.getOwner(zone)
+            if owner == units[1] or owner == units[2] then
+                table.insert(old_rooms, {zone=zone, owner=owner})
+                dfhack.buildings.setOwner(zone, nil)
+            end
+        end
         for i, unit in ipairs(units) do
             unit.relationship_ids.Spouse = units[3 - i].id
             hfs[i].histfig_links:insert('#', {new=df.histfig_hf_link_spousest, target_hf=hfs[3 - i].id, link_strength=100})
@@ -108,7 +122,6 @@ local function with_couple(fn)
             zones[i].spec_sub_flag.active = true
             dfhack.buildings.setOwner(zones[i], unit)
         end
-        pr.preserve_rooms_setFeature(true, 'track-missions')
         pr.preserve_rooms_cycle()
         fn(units, zones, set_on_map, hfs)
     end)
