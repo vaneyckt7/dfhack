@@ -287,18 +287,16 @@ static void scan_seeds(color_ostream &out, unordered_map<int32_t, int32_t> *acce
     Units::getCitizens(citizens, true);
 
     for (auto &item : world->items.other[items_other_id::SEEDS]) {
-        MaterialInfo mat(item);
-        if (mat.plant->index < 0 || !mat.isPlant())
-            continue;
-        auto plant = df::plant_raw::find(mat.plant->index);
+        // null if the material is not a plant, or is a plant that is not in the raws
+        auto plant = MaterialInfo(item).plant;
         if (!plant || plant->flags.is_set(df::enums::plant_raw_flags::TREE))
             continue;
         if ((bad_flags.whole & item->flags.whole) || !is_accessible_item(item, citizens)) {
             if (inaccessible_counts)
-                ++(*inaccessible_counts)[mat.plant->index];
+                ++(*inaccessible_counts)[plant->index];
         } else {
             if (accessible_counts)
-                ++(*accessible_counts)[mat.plant->index];
+                ++(*accessible_counts)[plant->index];
         }
     }
 }
